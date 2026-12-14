@@ -2,7 +2,11 @@
 
 Date: 2026-12-14. This is development evidence, not a formal review or distribution approval.
 
-## Current repair artifact
+## Current repair 2 artifact
+
+The current internal package is `0.15.1-local.17`, source `417dfb2123defe253b573994a13685d6d5710286`, superseding local.14. Size: 457469679 bytes. SHA-256: `8da62c70941b55d30a9b6896f7f056bd1a6f5266ae89957df98cc6cbb083d439`. It confirms durable instance selection before recovery resumes writers. Filesystem fault/restart regressions and real Docker post-rollback writes across reload pass. The normal DMG helper ran out of disk space; direct compressed image creation from the signed app, mounted signature/release verification and part hashes pass. See `review-repair-2.md` for exact exits, including the failed helper. Existing internal acceptance and signing deferrals remain unchanged.
+
+## Previous repair 1 artifact (superseded)
 
 The current internal test package is `0.15.1-local.14`, built from `de1d973b7477957fcdcb9d3a76ef28c369553e5d`, and supersedes `0.15.1-local.11`. Size: 438260145 bytes. SHA-256: `53502916a63a89c7c646bb1c3e94b6591b155796a35e444f50d2f79f8ff9428b`. It fixes the snapshot-to-activation write window and retries unhealthy services. Actual Docker upgrade from local.11, core persistence, historical execution preservation, failure recovery and the browser capture pass again. See `review-repair-1.md` for current checks and limits. It remains ad-hoc signed and unnotarized; the approved acceptance deferrals remain in force.
 

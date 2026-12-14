@@ -82,13 +82,11 @@ Independent test: capture desktop, frontend, backend and container traffic for i
 - [x] R004 Exercise both optional-source controls independently using synthetic pinned metadata and mocked fetch; no organizational network source is invented or enabled in the installer. Actual enabled-source traffic acceptance remains deferred.
 - [x] R005 Run the updated real Docker upgrade/write-pause fixture, package a replacement smoke DMG, record checks and update the version handoff for another review. The previous smoke package does not contain these fixes. See `review-repair-1.md`; replacement version is `0.15.1-local.14`.
 
-## Dependencies and parallel execution
-
 ## Review repair 2
 
 - [x] R006 Durably rewrite and read back the original selection before recovery resumes writers; keep recovery pending on persistence failure and retry it before Start can open services. Confirm directory-entry durability when loading after restart.
-- [x] R007 Add real-filesystem fault injection before replacement and after actual rename, rollback/write/restart checks, and persistent sync failure with blocked retry/restart. Local regressions: 22 passed.
-- [ ] R008 Recheck frontend/build and real Docker post-rollback writes across configuration reload, replace the internal smoke artifact, and export/save the latest review inputs. Preserve the fixed base, both review rounds and existing acceptance deferrals.
+- [x] R007 Add real-filesystem fault injection before replacement and after actual rename, rollback/write/restart checks, and persistent sync failure with blocked retry/restart. Local regressions: 23 passed, including fail-closed directory ENOENT handling.
+- [x] R008 Recheck frontend/build and real Docker post-rollback writes across configuration reload, replace the internal smoke artifact, and export/save the latest review inputs. Preserve the fixed base, both review rounds and existing acceptance deferrals. See `review-repair-2.md`; replacement version is `0.15.1-local.17`.
 
 ## Dependencies and parallel execution
 
