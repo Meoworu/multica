@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createGzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(desktop, "../..");
@@ -18,6 +19,8 @@ function run(command, args, cwd = root) {
 }
 if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Build the local edition on an Apple silicon Mac");
 const head = run("git", ["rev-parse", "HEAD"]);
+const upstream = "02ca98ad7d42814f01e632afb1bc457109caf689";
+const patches = run("git", ["rev-list", "--reverse", `${upstream}..${head}`]).split("\n").filter(Boolean);
 if (run("git", ["status", "--porcelain"])) throw new Error("Commit source changes before building a release");
 const context = run("docker", ["context", "show"]);
 if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith("unix://")) throw new Error("Remote Docker is not supported");
@@ -25,15 +28,38 @@ const endpoint = JSON.parse(run("docker", ["context", "inspect", context, "--for
 if (!endpoint.startsWith("unix://")) throw new Error("Remote Docker is not supported");
 const docker = (args) => run("docker", ["--context", context, ...args]);
 await mkdir(resources, { recursive: true });
-const version = JSON.parse(await readFile(resolve(desktop, "package.json"), "utf8")).version;
+const version = `${JSON.parse(await readFile(resolve(desktop, "package.json"), "utf8")).version}-local.${patches.length}`;
 const tags = { backend: `multica-local-backend:${head}`, frontend: `multica-local-web:${head}`, postgres: "pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061" };
 docker(["build", "--platform", "linux/arm64", "--build-arg", `VERSION=${version}`, "--build-arg", `COMMIT=${head}`, "--tag", tags.backend, "--file", "Dockerfile", "."]);
-docker(["build", "--platform", "linux/arm64", "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);
+docker(["build", "--platform", "linux/arm64", "--build-arg", `NEXT_PUBLIC_APP_VERSION=${version}`, "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);
 docker(["pull", "--platform", "linux/arm64", tags.postgres]);
 const images = Object.fromEntries(Object.entries(tags).map(([key, tag]) => [key, docker(["image", "inspect", "--format", "{{.Id}}", tag])]));
 if (Object.values(images).some((image) => !/^sha256:[a-f0-9]{64}$/.test(image))) throw new Error("Release image IDs are invalid");
 const migration = Math.max(...(await readdir(resolve(root, "server/migrations"))).filter((name) => /^\d+_.*\.up\.sql$/.test(name)).map((name) => Number(name.split("_")[0])));
-await writeFile(resolve(resources, "release.json"), JSON.stringify({ schema: 1, version, head, migration, postgresMajor: 17, architecture: "arm64", images }, null, 2));
+await writeFile(resolve(resources, "release.json"), JSON.stringify({ schema: 1, version, head, upstream, patches, migration, postgresMajor: 17, architecture: "arm64", images }, null, 2));
+const licenses = JSON.parse(run("pnpm", ["licenses", "list", "--json"]));
+const dependencies = [];
+await mkdir(resolve(resources, "licenses"), { recursive: true });
+for (const [license, packages] of Object.entries(licenses)) {
+  if (!Array.isArray(packages)) continue;
+  for (const entry of packages) {
+    const notices = new Set();
+    for (const path of entry.paths ?? []) {
+      const source = resolve(root, path);
+      let files;
+      try { files = await readdir(source, { withFileTypes: true }); } catch { continue; }
+      for (const file of files) {
+        if (!file.isFile() || !/^(licen[sc]e|notice|copyright)([._-].*)?$/i.test(file.name)) continue;
+        const content = await readFile(resolve(source, file.name));
+        const digest = createHash("sha256").update(content).digest("hex");
+        await writeFile(resolve(resources, "licenses", `${digest}.txt`), content);
+        notices.add(`licenses/${digest}.txt`);
+      }
+    }
+    dependencies.push({ name: entry.name, versions: entry.versions, license, notices: [...notices] });
+  }
+}
+await writeFile(resolve(resources, "third-party-inventory.json"), JSON.stringify({ scope: "source workspace dependency inventory; includes packages beyond the shipped local app", dependencies }, null, 2));
 await copyFile(resolve(root, "deploy/local/compose.yml"), resolve(resources, "compose.yml"));
 const saved = spawn("docker", ["--context", context, "image", "save", ...Object.values(tags)], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
 const completed = once(saved, "close");
@@ -42,6 +68,6 @@ if ((await completed)[0] !== 0) throw new Error("Bundling local images failed");
 if (!resourcesOnly) {
   run("pnpm", ["exec", "electron-vite", "build", "--config", "electron.vite.local.config.ts"], desktop);
   const overrides = smoke ? ["-c.mac.identity=null", "-c.mac.notarize=false"] : [];
-  run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.local.yml", "--mac", "--arm64", "--publish", "never", ...overrides], desktop);
+  run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.local.yml", `-c.extraMetadata.version=${version}`, "--mac", "--arm64", "--publish", "never", ...overrides], desktop);
 }
 console.log(`Local release ${head} prepared${smoke ? " (unsigned smoke build; not distribution acceptance)" : ""}`);

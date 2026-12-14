@@ -1,0 +1,138 @@
+// Explicit opt-in runtime verification; never part of the default test command.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { build } from "esbuild";
+
+if (process.env.MULTICA_RUN_LOCAL_WORKBENCH_TEST !== "1") throw new Error("Set MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 for this isolated Docker fixture");
+const root = resolve(import.meta.dirname, "..");
+const scratch = await mkdtemp(join(root, ".multica/runtime-"));
+await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/docker.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
+const { parseRelease, newInstance, writePrivateJSON, findLocalDocker, LocalManager, backup, restore, initializeBlankWorkspace } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
+const resources = join(root, "apps/desktop/resources/local");
+const release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
+const data = join(scratch, "data");
+await mkdir(data);
+const previous = process.env.MULTICA_LOCAL_PREVIOUS_RELEASE ? parseRelease(JSON.parse(await readFile(resolve(root, process.env.MULTICA_LOCAL_PREVIOUS_RELEASE), "utf8"))) : release;
+const instance = newInstance(previous);
+async function unusedPort() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+instance.webPort = await unusedPort(); instance.apiPort = await unusedPort();
+assert.notEqual(instance.webPort, instance.apiPort);
+await writePrivateJSON(join(data, "instance.json"), instance);
+const manager = new LocalManager(await findLocalDocker(), data, resources, instance);
+const projects = new Set([manager.project]);
+let cookie = "";
+let csrf = "";
+let workspace;
+let authCookies = [];
+async function login() {
+  const headers = await manager.signIn();
+  authCookies = headers;
+  cookie = headers.map((header) => header.split(";")[0]).join("; ");
+  const header = headers.find((value) => value.startsWith("multica_csrf_session=")) ?? headers.find((value) => value.startsWith("multica_csrf="));
+  csrf = header?.split(";")[0].split("=").slice(1).join("=") ?? "";
+}
+async function api(path, method = "GET", body) {
+  const response = await fetch(`${manager.apiURL}${path}`, {
+    method, headers: { Cookie: cookie, Origin: manager.url, "X-CSRF-Token": csrf, ...(workspace ? { "X-Workspace-ID": workspace.id } : {}), ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }) },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+  });
+  assert.ok(response.ok, `${method} ${path}: status ${response.status}: ${(await response.clone().text()).slice(0, 250)}`);
+  return response;
+}
+try {
+  await manager.start();
+  const container = await manager.container("backend");
+  await manager.start();
+  assert.equal(await manager.container("backend"), container);
+  assert.equal((await fetch(`${manager.apiURL}/auth/send-code`, { method: "POST", headers: { Origin: manager.url } })).status, 403);
+  await login();
+  assert.equal((await (await api("/api/me")).json()).email, "owner@local.invalid");
+  const initialization = await initializeBlankWorkspace(manager, authCookies);
+  assert.equal(initialization.status, "skipped");
+  workspace = (await (await api("/api/workspaces")).json()).find((value) => value.id === initialization.workspaceId);
+  assert.ok(workspace.id);
+  const issue = await (await api("/api/issues", "POST", { title: "Local persistence fixture" })).json();
+  assert.ok(issue.id);
+  await api(`/api/issues/${issue.id}/comments`, "POST", { content: "Local comment fixture" });
+  await api(`/api/workspaces/${workspace.id}`, "PATCH", { settings: { local_runtime_fixture: true } });
+  const form = new FormData();
+  form.set("file", new Blob(["local attachment fixture\n"], { type: "text/plain" }), "fixture.txt");
+  form.set("issue_id", issue.id);
+  const attachment = await (await api("/api/upload-file", "POST", form)).json();
+  assert.ok(attachment.id);
+  const before = await (await api(`/api/attachments/${attachment.id}/content`)).text();
+  assert.match(before, /local attachment fixture/);
+  await manager.stop(); await manager.start(); await login();
+  assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+  assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
+  const archive = join(scratch, "fixture.multicabackup");
+  await backup(manager, archive);
+  await restore(manager, archive, release);
+  projects.add(manager.project);
+  await login();
+  assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+  assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
+  assert.equal((await (await api(`/api/workspaces/${workspace.id}`)).json()).settings.local_runtime_fixture, true);
+  const comments = await (await api(`/api/issues/${issue.id}/comments`)).json();
+  assert.ok(JSON.stringify(comments).includes("Local comment fixture"));
+  assert.equal(manager.instance.release.head, release.head);
+  const stream = manager.docker.stream.bind(manager.docker);
+  const active = manager.instance.id;
+  manager.docker.stream = (args) => args.includes("pg_restore") ? spawn(process.execPath, ["-e", "process.stdin.resume(); process.stdin.on('end',()=>process.exit(1))"], { stdio: ["pipe", "pipe", "pipe"] }) : stream(args);
+  try { await assert.rejects(restore(manager, archive, release)); } finally { manager.docker.stream = stream; }
+  assert.equal(manager.instance.id, active);
+  assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+  const original = manager.instance.id;
+  const manifestPath = join(archive, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.files[0].sha256 = "0".repeat(64);
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(restore(manager, archive, release));
+  assert.equal(manager.instance.id, original);
+  assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+  if (process.env.MULTICA_LOCAL_CAPTURE === "1") {
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+      const cookieValues = cookie.split("; ").map((pair) => { const index = pair.indexOf("="); return { name: pair.slice(0, index), value: pair.slice(index + 1), domain: "127.0.0.1", path: "/" }; });
+      await context.addCookies(cookieValues);
+      const outside = [];
+      const requests = [];
+      await context.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        requests.push({ scheme: url.protocol, host: url.hostname, port: url.port, path: url.pathname });
+        if (![manager.url, manager.apiURL].includes(url.origin)) { outside.push(url.hostname); return route.abort(); }
+        return route.continue();
+      });
+      const page = await context.newPage();
+      await page.goto(`${manager.url}/${workspace.slug}/issues`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      await page.getByText("Local persistence fixture", { exact: true }).first().waitFor({ timeout: 60_000 });
+      await page.screenshot({ path: join(root, ".multica/local-workbench.png"), fullPage: true });
+      await writeFile(join(root, ".multica/local-network-capture.json"), JSON.stringify({ outside, requests }, null, 2));
+      assert.deepEqual(outside, []);
+    } finally { await browser.close(); }
+  }
+  console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, backup/restore, staged-failure rollback and corrupt-backup preservation; source ${previous.head} -> ${release.head}`);
+} finally {
+  try { await manager.stop(); } finally {
+    projects.add(manager.project);
+    for (const id of await readdir(join(data, "instances"))) if (/^[a-f0-9]{32}$/.test(id)) projects.add(`multica-local-${id}`);
+    for (const project of projects) {
+      const current = manager.instance;
+      manager.instance = { ...current, id: project.replace("multica-local-", "") };
+      try { await manager.compose(["down"]); } finally { manager.instance = current; }
+    }
+    await rm(scratch, { recursive: true, force: true });
+  }
+}

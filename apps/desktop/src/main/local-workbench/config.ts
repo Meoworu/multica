@@ -6,6 +6,8 @@ export interface LocalRelease {
   schema: 1;
   version: string;
   head: string;
+  upstream: string;
+  patches: string[];
   postgresMajor: 17;
   migration: number;
   architecture: "arm64";
@@ -45,10 +47,13 @@ export function parseRelease(value: unknown): LocalRelease {
   }
   if (typeof raw.migration !== "number" || !Number.isSafeInteger(raw.migration) || raw.migration < 0) throw new Error("Invalid release migration version");
   const digest = /^sha256:[a-f0-9]{64}$/;
+  if (!Array.isArray(raw.patches)) throw new Error("Missing release patch inventory");
   return {
     schema: 1,
     version: text(raw.version, /^[a-zA-Z0-9][a-zA-Z0-9.+-]{0,80}$/),
     head: text(raw.head, /^[a-f0-9]{40}$/),
+    upstream: text(raw.upstream, /^[a-f0-9]{40}$/),
+    patches: raw.patches.map((patch) => text(patch, /^[a-f0-9]{40}$/)),
     postgresMajor: 17,
     migration: raw.migration,
     architecture: "arm64",

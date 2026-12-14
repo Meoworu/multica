@@ -1,11 +1,13 @@
 import { app, BrowserWindow, dialog, Menu, session } from "electron";
 import { join } from "node:path";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { parseRelease, loadInstance, type LocalRelease } from "./config";
 import { findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { backup } from "./backup";
 import { restore } from "./restore";
+import { initializeBlankWorkspace } from "./initialize";
+import { removeInstallation } from "./uninstall";
 import { onlinePreferences, saveOnlinePreferences, checkPublisherSource, offlineDefaults } from "./online";
 
 app.setName("Multica Local");
@@ -47,7 +49,8 @@ async function signIn(current: LocalManager): Promise<void> {
     });
   }
   await session.defaultSession.cookies.flushStore();
-  await window?.loadURL(current.url);
+  const initialized = await initializeBlankWorkspace(current, cookies);
+  await window?.loadURL(`${current.url}${initialized.path}`);
 }
 
 async function selectBackupPath(): Promise<string | undefined> {
@@ -104,14 +107,12 @@ function menu(): void {
       { label: "Remove Local Installation…", click: () => action(async (current) => {
         const result = await dialog.showMessageBox({ type: "warning", message: "Keep or delete local workbench data?", detail: "Deleting removes all workbench instances stored by this local application. Separately saved backup bundles are retained. Remove the app from Applications yourself after quitting.", buttons: ["Cancel", "Keep Data and Quit", "Delete Data…"], defaultId: 0, cancelId: 0 });
         if (result.response === 0) return;
-        await current.stop();
         if (result.response === 2) {
           const confirm = await dialog.showMessageBox({ type: "warning", message: "Permanently delete all local workbench data?", buttons: ["Cancel", "Delete All Local Data"], defaultId: 0, cancelId: 0 });
           if (confirm.response !== 1) return;
-          await current.compose(["down"]);
-          await rm(root, { recursive: true });
+          await removeInstallation(current, "delete");
           await session.defaultSession.clearStorageData();
-        }
+        } else await removeInstallation(current, "keep");
         exiting = true; app.quit();
       }) },
       { type: "separator" },

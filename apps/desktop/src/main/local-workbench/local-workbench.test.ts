@@ -11,8 +11,10 @@ import { LocalManager } from "./manager";
 import { fileDigest, inspectBackup, safeBackupPath } from "./backup";
 import { createLoopbackRelay } from "./relay";
 import { optionalDownload, offlineDefaults } from "./online";
+import { initializeBlankWorkspace } from "./initialize";
+import { removeInstallation } from "./uninstall";
 
-const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
+const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 const directories: string[] = [];
 async function temporary(): Promise<string> { const path = await mkdtemp(join(tmpdir(), "multica-local-test-")); directories.push(path); return path; }
 afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
@@ -99,4 +101,47 @@ it("keeps independent network controls off and makes no disabled download reques
   expect(fetcher).not.toHaveBeenCalled();
   await expect(optionalDownload(true, "https://example.invalid/resource?business=data", "a".repeat(64))).rejects.toThrow("Invalid");
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("initializes a blank workspace idempotently without runtime or template installation", async () => {
+  const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
+  const workspace = { id: "00000000-0000-4000-8000-000000000001", slug: "local-fixture", name: "Fixture", created_at: "2026-01-01T00:00:00Z" };
+  const requests: string[] = [];
+  let created = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    requests.push(`${options.method} ${new URL(url).pathname}`);
+    if (new URL(url).pathname === "/api/workspaces" && options.method === "GET") return Response.json(created ? [workspace] : []);
+    if (options.method === "POST" && new URL(url).pathname === "/api/workspaces") { created = true; return Response.json(workspace, { status: 201 }); }
+    return Response.json({});
+  }));
+  const first = await initializeBlankWorkspace(manager, []);
+  expect(await initializeBlankWorkspace(manager, [])).toEqual(first);
+  expect(first).toMatchObject({ version: 1, workspaceId: workspace.id, status: "skipped", path: "/local-fixture/issues" });
+  expect(requests.filter((request) => request === "POST /api/workspaces")).toHaveLength(1);
+  await expect(initializeBlankWorkspace(manager, [], "unsupported-template")).rejects.toThrow("blank");
+});
+
+it("does not create another workspace when a list response is malformed", async () => {
+  const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
+  const fetcher = vi.fn(async () => Response.json({ unexpected: true }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(initializeBlankWorkspace(manager, [])).rejects.toThrow("without creating another");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("keeps data by default and deletes only instance-owned Docker resources after an explicit delete choice", async () => {
+  const root = await temporary();
+  const instance = newInstance(release);
+  await mkdir(join(root, "instances", instance.id), { recursive: true });
+  await writePrivateJSON(join(root, "instance.json"), instance);
+  const docker = new LocalDocker("/missing-test-docker", "test");
+  const run = vi.spyOn(docker, "run").mockResolvedValue("");
+  const manager = new LocalManager(docker, root, "/missing-test-resources", instance);
+  vi.spyOn(manager, "stop").mockResolvedValue(undefined);
+  await removeInstallation(manager, "keep");
+  expect(JSON.parse(await readFile(join(root, "instance.json"), "utf8"))).toEqual(instance);
+  expect(run).not.toHaveBeenCalled();
+  await removeInstallation(manager, "delete");
+  await expect(readFile(join(root, "instance.json"))).rejects.toThrow();
+  for (const args of run.mock.calls) expect(args[0]).toContain(`label=com.docker.compose.project=multica-local-${instance.id}`);
 });

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -38,9 +39,10 @@ func TestLocalOwnerChallengeConcurrencyReplayAndExpiry(t *testing.T) {
 		t.Fatal("local challenge fixture already exists; refusing to alter it")
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email=$1`, localworkbench.OwnerEmail)
-		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email=$1`, localworkbench.OwnerEmail)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email=$1`, localworkbench.OwnerEmail)
+		cleanupCtx := context.WithoutCancel(ctx)
+		testPool.Exec(cleanupCtx, `DELETE FROM verification_code WHERE email=$1`, localworkbench.OwnerEmail)
+		testPool.Exec(cleanupCtx, `DELETE FROM verification_code_lockout WHERE email=$1`, localworkbench.OwnerEmail)
+		testPool.Exec(cleanupCtx, `DELETE FROM "user" WHERE email=$1`, localworkbench.OwnerEmail)
 	})
 	issue := func() (string, error) {
 		connection, err := testPool.Acquire(ctx)

@@ -29,12 +29,12 @@ export async function restore(manager: LocalManager, source: string, release: Lo
     const deadline = Date.now() + 180_000;
     let ready = false;
     while (Date.now() < deadline) {
-      try { await manager.docker.run(["exec", postgres, "pg_isready", "-U", "multica", "-d", "multica"], 10_000); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 1_000)); }
+      try { await manager.docker.run(["exec", postgres, "pg_isready", "-h", "127.0.0.1", "-U", "multica", "-d", "multica"], 10_000); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 1_000)); }
     }
     if (!ready) throw new Error("Staged database did not start");
     const dump = manifest.files.find((file) => file.path === "database.dump");
     if (!dump || await fileDigest(join(source, "database.dump")) !== dump.sha256) throw new Error("Database backup changed during restore");
-    const child = manager.docker.stream(["exec", "-i", postgres, "pg_restore", "-U", "multica", "-d", "multica", "--no-owner", "--exit-on-error"]);
+    const child = manager.docker.stream(["exec", "-i", postgres, "pg_restore", "-h", "127.0.0.1", "-U", "multica", "-d", "multica", "--clean", "--if-exists", "--no-owner", "--exit-on-error"]);
     child.stdout.resume(); child.stderr.resume();
     const completed = once(child, "close");
     await pipeline(createReadStream(join(source, "database.dump")), child.stdin);
