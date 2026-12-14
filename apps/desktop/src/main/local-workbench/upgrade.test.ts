@@ -10,6 +10,7 @@ import { LocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { backup } from "./backup";
 import { upgrade } from "./upgrade";
+import { restore } from "./restore";
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.2", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 818, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -71,7 +72,7 @@ async function fixture(failure?: "snapshot" | "preflight" | "restore") {
       if (failure === "preflight") throw new Error("Synthetic preflight failure");
     }
   });
-  return { manager, previous, starts, write, records, paused, resume, destination: join(root, "snapshot.multicabackup") };
+  return { manager, previous, starts, write, records, paused, resume, writable, destination: join(root, "snapshot.multicabackup") };
 }
 
 it("keeps upgrade writers paused from snapshot through durable activation without losing acknowledged records", async () => {
@@ -215,5 +216,91 @@ it("does not initialize another identity when confirming an existing selection f
     return handle;
   });
   await expect(loadInstance(f.manager.root, release)).rejects.toThrow("directory entry failure");
+  expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"))).toEqual(f.previous);
+});
+
+it("recovers the original data on cold start after selector sync and pre-rename rollback both fail", async () => {
+  const f = await fixture();
+  await f.write("in-old-backup");
+  await backup(f.manager, f.destination);
+  await f.write("acknowledged-after-backup");
+  f.resume();
+  const realOpen = actualFilesystem.open;
+  let replacementSeen = false;
+  let fault = true;
+  vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+    if (fault && replacementSeen && String(args[0]).startsWith(join(f.manager.root, "instance.json."))) {
+      throw Object.assign(new Error("Synthetic rollback create failure"), { code: "ENOSPC" });
+    }
+    const handle = await realOpen(...args);
+    if (String(args[0]) === f.manager.root) {
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, "sync").mockImplementation(async () => {
+        const selected = JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"));
+        if (fault && !replacementSeen && selected.id !== f.previous.id) {
+          replacementSeen = true;
+          throw Object.assign(new Error("Synthetic selector sync failure"), { code: "EIO" });
+        }
+        await sync();
+      });
+    }
+    return handle;
+  });
+  await expect(restore(f.manager, f.destination, release)).rejects.toThrow("remain stopped");
+  expect(replacementSeen).toBe(true);
+  expect(f.manager.needsRecovery).toBe(true);
+  expect(await f.write("must-not-be-acknowledged")).toEqual({ accepted: false });
+  const journal = JSON.parse(await readFile(join(f.manager.root, "activation.json"), "utf8"));
+  expect(journal.selection).toBe("pending");
+  expect(journal.previous.id).toBe(f.previous.id);
+  expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8")).id).toBe(journal.candidate.id);
+  await expect(loadInstance(f.manager.root, release)).rejects.toThrow("rollback create failure");
+  fault = false;
+  const loaded = await loadInstance(f.manager.root, release);
+  const fresh = new LocalManager(f.manager.docker, f.manager.root, f.manager.resources, loaded);
+  expect(fresh.needsRecovery).toBe(false);
+  expect(fresh.instance).toEqual(f.previous);
+  expect(JSON.parse(await readFile(join(fresh.directory, "records.json"), "utf8"))).toEqual(["in-old-backup", "acknowledged-after-backup"]);
+  vi.spyOn(fresh, "start").mockImplementation(async () => { f.writable.add(fresh.instance.id); fresh.state = "ready"; });
+  await fresh.start();
+  expect(await f.write("after-cold-recovery")).toEqual({ accepted: true });
+  expect(await loadInstance(fresh.root, release)).toEqual(f.previous);
+  expect(await f.records()).toEqual(["in-old-backup", "acknowledged-after-backup", "after-cold-recovery"]);
+});
+
+it("finishes an already settled candidate decision instead of rolling it back on a later sync error", async () => {
+  const f = await fixture();
+  await f.write("backup-record");
+  await backup(f.manager, f.destination);
+  await f.write("original-newer-record");
+  f.resume();
+  const realOpen = actualFilesystem.open;
+  let injected = false;
+  vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+    const handle = await realOpen(...args);
+    if (String(args[0]) === f.manager.root) {
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, "sync").mockImplementation(async () => {
+        const journal = JSON.parse(await readFile(join(f.manager.root, "activation.json"), "utf8"));
+        if (!injected && journal.selection === "candidate") { injected = true; throw new Error("Synthetic decision sync failure"); }
+        await sync();
+      });
+    }
+    return handle;
+  });
+  await restore(f.manager, f.destination, release);
+  expect(injected).toBe(true);
+  expect(f.manager.instance.id).not.toBe(f.previous.id);
+  expect(await f.records()).toEqual(["backup-record"]);
+  expect(await f.write("after-committed-restore")).toEqual({ accepted: true });
+  expect(await loadInstance(f.manager.root, release)).toEqual(f.manager.instance);
+  expect(await f.records()).toEqual(["backup-record", "after-committed-restore"]);
+  expect(JSON.parse(await readFile(join(f.manager.root, "instances", f.previous.id, "records.json"), "utf8"))).toEqual(["backup-record", "original-newer-record"]);
+});
+
+it("preserves the selector and blocks startup when its activation journal is malformed", async () => {
+  const f = await fixture();
+  await writeFile(join(f.manager.root, "activation.json"), "{}");
+  await expect(loadInstance(f.manager.root, release)).rejects.toThrow("activation recovery record");
   expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"))).toEqual(f.previous);
 });

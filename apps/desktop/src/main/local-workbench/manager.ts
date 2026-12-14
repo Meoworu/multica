@@ -1,11 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { LocalDocker } from "./docker";
-import { parseInstance, writePrivateJSON, type LocalInstance, type LocalRelease } from "./config";
+import { resolveActivation, type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
 import { localRequest } from "./request";
 
@@ -25,17 +25,18 @@ export class LocalManager {
   get apiURL(): string { return `http://127.0.0.1:${this.instance.apiPort}`; }
   get needsRecovery(): boolean { return this.pendingRecovery !== undefined; }
 
-  async recoverSelection(previous: LocalInstance): Promise<void> {
+  async recoverSelection(previous: LocalInstance): Promise<LocalInstance> {
     this.pendingRecovery = previous;
     this.instance = previous;
     this.state = "error";
     try {
-      await writePrivateJSON(join(this.root, "instance.json"), previous);
-      const persisted = parseInstance(JSON.parse(await readFile(join(this.root, "instance.json"), "utf8")));
-      if (JSON.stringify(persisted) !== JSON.stringify(previous)) throw new Error("Active instance changed during recovery");
+      const selected = await resolveActivation(this.root, previous);
+      if (!selected) throw new Error("Missing recovery selection");
+      this.instance = selected;
       this.pendingRecovery = undefined;
       this.state = "stopped";
-      this.note("Original instance selection durably restored");
+      this.note("Instance selection durably recovered");
+      return selected;
     } catch {
       this.note("Instance recovery is incomplete; services remain stopped");
       throw new Error("Could not confirm the active instance on disk. Services remain stopped; check disk capacity and retry Start.");
@@ -101,8 +102,20 @@ export class LocalManager {
     for (const image of Object.values(release.images)) await this.docker.run(["image", "inspect", image]);
   }
 
-  async start(): Promise<void> {
+  async start(options: { staging?: boolean } = {}): Promise<void> {
     if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
+    if (!options.staging) {
+      try {
+        const selected = await resolveActivation(this.root, undefined, async (selected) => {
+          if (selected.id !== this.instance.id) await this.stop();
+        });
+        if (selected) this.instance = selected;
+      } catch (error) {
+        try { await this.stop(); } catch { this.note("Services retained during recovery failure"); }
+        this.state = "error";
+        throw error;
+      }
+    }
     if (this.state === "ready") {
       try {
         const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });

@@ -106,3 +106,9 @@ First establish the runtime/isolation proof, then deliver US1 as the first execu
 Implementation paths above now refer to the actual files. Native menu actions call the manager directly; the remote web renderer has no privileged bridge. The release manifest is generated from a clean committed source tree and bundled with fixed image IDs. Backups are private directory bundles, selected with the native folder picker. Upgrade reuses the staged restore pipeline.
 
 T015, T019 and T029 remain open: development-host integration evidence does not establish clean-machine installation, complete external-network disconnection, second-machine isolation or all-process traffic capture. T032 remains open: the ad-hoc signed smoke DMG passes local integrity checks, but no Developer ID identity is available and notarization/Gatekeeper acceptance did not run. On 2026-12-14 the requester explicitly accepted code review first, followed by internal test-package acceptance. Signing/notarization are deferred until formal distribution; the remaining real-machine checks are deferred to acceptance after review, not waived. T033 records the version handoff under that authorization. See `acceptance-results.md` and `outbound-audit.md`.
+
+## Review repair 3
+
+- [x] R009 Persist original/candidate configurations and an unresolved activation decision before replacing the selector. Retain the settled decision as authoritative; cold load resolves pending decisions before startup.
+- [x] R010 Add old-backup/newer-original data with selector-sync plus pre-rename rollback faults, failed cold recovery, fresh-manager restart, committed-decision recovery and malformed-journal regressions. Local suite: 26 passed.
+- [ ] R011 Run the extended real Docker double-fault/cold-start fixture, rebuild the internal smoke artifact, record check exits and export/read back the next review handoff without changing review-cycle history.

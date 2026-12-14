@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
-import { newInstance, writePrivateJSON, type LocalRelease } from "./config";
+import { beginActivation, commitActivation, newInstance, type LocalRelease } from "./config";
 import { copyBackupFile, inspectBackup, fileDigest } from "./backup";
 import type { LocalManager } from "./manager";
 
@@ -16,6 +16,7 @@ export async function restore(manager: LocalManager, source: string, release: Lo
   const previous = manager.instance;
   const staged = newInstance(release);
   staged.webPort = previous.webPort; staged.apiPort = previous.apiPort;
+  await beginActivation(manager.root, previous, staged);
   await manager.stop();
   manager.instance = staged;
   manager.state = "maintenance";
@@ -41,8 +42,8 @@ export async function restore(manager: LocalManager, source: string, release: Lo
     await pipeline(createReadStream(join(source, "database.dump")), child.stdin);
     const [exit] = await completed;
     if (exit !== 0) throw new Error("Staged database restore failed");
-    await manager.start();
-    await writePrivateJSON(join(manager.root, "instance.json"), staged);
+    await manager.start({ staging: true });
+    await commitActivation(manager.root, staged);
     manager.note("Restore/upgrade validated and activated; prior instance retained");
   } catch (error) {
     try { await manager.stop(); } catch { manager.note("Staged instance retained after failure"); }
@@ -50,6 +51,9 @@ export async function restore(manager: LocalManager, source: string, release: Lo
     // the durable selection before reopening the original instance to writers.
     await manager.recoverSelection(previous);
     await manager.start();
+    // A settled candidate record is the commit decision, including when its
+    // rename succeeded but the following sync initially reported an error.
+    if (manager.instance.id === staged.id) return;
     throw error;
   }
 }

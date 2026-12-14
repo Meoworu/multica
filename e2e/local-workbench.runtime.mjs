@@ -1,6 +1,8 @@
 // Explicit opt-in runtime verification; never part of the default test command.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import filesystem from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,7 +31,7 @@ async function unusedPort() {
 instance.webPort = await unusedPort(); instance.apiPort = await unusedPort();
 assert.notEqual(instance.webPort, instance.apiPort);
 await writePrivateJSON(join(data, "instance.json"), instance);
-const manager = new LocalManager(await findLocalDocker(), data, resources, instance);
+let manager = new LocalManager(await findLocalDocker(), data, resources, instance);
 const projects = new Set([manager.project]);
 let cookie = "";
 let csrf = "";
@@ -125,6 +127,43 @@ try {
   manager.instance = await loadInstance(data, release);
   await manager.start(); await login();
   assert.ok(JSON.stringify(await (await api(`/api/issues/${issue.id}/comments`)).json()).includes("Post rollback persistence fixture"));
+  const beforeFailedActivation = manager.instance.id;
+  const realOpen = filesystem.open;
+  let replacementSeen = false;
+  filesystem.open = async (...args) => {
+    if (replacementSeen && String(args[0]).startsWith(join(data, "instance.json."))) throw Object.assign(new Error("Synthetic rollback create failure"), { code: "ENOSPC" });
+    const handle = await realOpen(...args);
+    if (String(args[0]) === data) {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        const selected = JSON.parse(await readFile(join(data, "instance.json"), "utf8"));
+        if (!replacementSeen && selected.id !== beforeFailedActivation) {
+          replacementSeen = true;
+          throw Object.assign(new Error("Synthetic activation directory failure"), { code: "EIO" });
+        }
+        await sync();
+      };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(restore(manager, archive, release));
+    assert.equal(replacementSeen, true);
+    assert.equal(manager.needsRecovery, true);
+    await assert.rejects(loadInstance(data, release));
+  } finally { filesystem.open = realOpen; syncBuiltinESMExports(); }
+  const recovered = await loadInstance(data, release);
+  assert.equal(recovered.id, beforeFailedActivation);
+  manager = new LocalManager(manager.docker, data, resources, recovered);
+  assert.equal(manager.needsRecovery, false);
+  await manager.start(); await login();
+  assert.ok(JSON.stringify(await (await api(`/api/issues/${issue.id}/comments`)).json()).includes("Post rollback persistence fixture"));
+  await api(`/api/issues/${issue.id}/comments`, "POST", { content: "Post cold recovery fixture" });
+  await manager.stop();
+  manager = new LocalManager(manager.docker, data, resources, await loadInstance(data, release));
+  await manager.start(); await login();
+  assert.ok(JSON.stringify(await (await api(`/api/issues/${issue.id}/comments`)).json()).includes("Post cold recovery fixture"));
   const original = manager.instance.id;
   const manifestPath = join(archive, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -175,7 +214,7 @@ try {
   removed = true;
   await assert.rejects(readFile(join(data, "instance.json")));
   assert.ok(await readFile(manifestPath));
-  console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, continuously paused upgrade writers, backup/restore, staged-failure rollback, post-rollback writes across configuration reload, corrupt-backup preservation and keep/delete uninstall; source ${previous.head} -> ${release.head}`);
+  console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, continuously paused upgrade writers, backup/restore, staged-failure rollback, post-rollback writes across configuration reload, durable double-fault cold recovery, corrupt-backup preservation and keep/delete uninstall; source ${previous.head} -> ${release.head}`);
 } finally {
   try { if (!removed) await manager.stop(); } finally {
     projects.add(manager.project);

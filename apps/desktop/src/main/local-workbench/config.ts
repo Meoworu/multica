@@ -110,8 +110,70 @@ export async function writePrivateJSON(path: string, value: unknown): Promise<vo
   try { await directory.sync(); } finally { await directory.close(); }
 }
 
+interface Activation {
+  schema: 1;
+  previous: LocalInstance;
+  candidate: LocalInstance;
+  selection: "pending" | "previous" | "candidate";
+}
+
+async function readActivation(root: string): Promise<Activation | undefined> {
+  let serialized: string;
+  try { serialized = await readFile(join(root, "activation.json"), "utf8"); }
+  catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  const raw = record(JSON.parse(serialized));
+  const selection = raw.selection;
+  if (raw.schema !== 1 || (selection !== "pending" && selection !== "previous" && selection !== "candidate")) throw new Error("Invalid activation recovery record");
+  const previous = parseInstance(raw.previous);
+  const candidate = parseInstance(raw.candidate);
+  if (previous.id === candidate.id || previous.webPort !== candidate.webPort || previous.apiPort !== candidate.apiPort) throw new Error("Invalid activation instances");
+  return { schema: 1, previous, candidate, selection };
+}
+
+export async function beginActivation(root: string, previous: LocalInstance, candidate: LocalInstance): Promise<void> {
+  const existing = await readActivation(root);
+  if (existing && (existing.selection === "pending" || JSON.stringify(existing[existing.selection]) !== JSON.stringify(previous))) {
+    throw new Error("Resolve the previous activation with Start before replacing the instance");
+  }
+  // This durable undo record precedes any replacement of the active selector.
+  await writePrivateJSON(join(root, "activation.json"), { schema: 1, previous, candidate, selection: "pending" });
+}
+
+export async function commitActivation(root: string, candidate: LocalInstance): Promise<void> {
+  const activation = await readActivation(root);
+  if (!activation || activation.selection !== "pending" || JSON.stringify(activation.candidate) !== JSON.stringify(candidate)) throw new Error("Missing activation intent");
+  await writePrivateJSON(join(root, "instance.json"), candidate);
+  await writePrivateJSON(join(root, "activation.json"), { ...activation, selection: "candidate" });
+}
+
+export async function resolveActivation(root: string, fallback?: LocalInstance, beforeSelect?: (selected: LocalInstance) => Promise<void>): Promise<LocalInstance | undefined> {
+  const activation = await readActivation(root);
+  const selected = activation ? activation.selection === "candidate" ? activation.candidate : activation.previous : fallback;
+  if (!selected) return undefined;
+  await beforeSelect?.(selected);
+  let current: LocalInstance | undefined;
+  try { current = parseInstance(JSON.parse(await readFile(join(root, "instance.json"), "utf8"))); }
+  catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
+  }
+  if (JSON.stringify(current) !== JSON.stringify(selected)) await writePrivateJSON(join(root, "instance.json"), selected);
+  if (activation?.selection === "pending") await writePrivateJSON(join(root, "activation.json"), { ...activation, selection: "previous" });
+  // Keep the settled record: deleting it would introduce another ambiguous
+  // commit boundary. It remains authoritative if instance.json disagrees.
+  const directory = await open(root, "r");
+  try { await directory.sync(); } finally { await directory.close(); }
+  const persisted = parseInstance(JSON.parse(await readFile(join(root, "instance.json"), "utf8")));
+  if (JSON.stringify(persisted) !== JSON.stringify(selected)) throw new Error("Active instance changed during recovery");
+  return selected;
+}
+
 export async function loadInstance(root: string, release: LocalRelease): Promise<LocalInstance> {
   await mkdir(root, { recursive: true, mode: 0o700 });
+  const recovered = await resolveActivation(root);
+  if (recovered) return recovered;
   let serialized: string;
   try { serialized = await readFile(join(root, "instance.json"), "utf8"); }
   catch (error) {
