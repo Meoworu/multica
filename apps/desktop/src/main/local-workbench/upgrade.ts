@@ -13,7 +13,7 @@ export async function upgrade(manager: LocalManager, destination: string, releas
   } catch (error) {
     // restore handles staging failures; its preflight can also fail before it
     // enters that recovery block, while the snapshot's write pause is still held.
-    if (manager.instance.id === previous.id && manager.state !== "ready") await manager.start();
+    if (manager.instance.id === previous.id && manager.state !== "ready" && !manager.needsRecovery) await manager.start();
     throw error;
   }
 }

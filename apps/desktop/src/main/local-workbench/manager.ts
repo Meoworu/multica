@@ -5,7 +5,7 @@ import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { LocalDocker } from "./docker";
-import { type LocalInstance, type LocalRelease } from "./config";
+import { loadInstance, writePrivateJSON, type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
 import { localRequest } from "./request";
 
@@ -15,6 +15,7 @@ export class LocalManager {
   private relays: LoopbackRelay[] = [];
   private busy = false;
   private running: Promise<unknown> | undefined;
+  private pendingRecovery: LocalInstance | undefined;
 
   constructor(readonly docker: LocalDocker, readonly root: string, readonly resources: string, public instance: LocalInstance) {}
 
@@ -22,6 +23,24 @@ export class LocalManager {
   get project(): string { return `multica-local-${this.instance.id}`; }
   get url(): string { return `http://127.0.0.1:${this.instance.webPort}`; }
   get apiURL(): string { return `http://127.0.0.1:${this.instance.apiPort}`; }
+  get needsRecovery(): boolean { return this.pendingRecovery !== undefined; }
+
+  async recoverSelection(previous: LocalInstance): Promise<void> {
+    this.pendingRecovery = previous;
+    this.instance = previous;
+    this.state = "error";
+    try {
+      await writePrivateJSON(join(this.root, "instance.json"), previous);
+      const persisted = await loadInstance(this.root, previous.release);
+      if (JSON.stringify(persisted) !== JSON.stringify(previous)) throw new Error("Active instance changed during recovery");
+      this.pendingRecovery = undefined;
+      this.state = "stopped";
+      this.note("Original instance selection durably restored");
+    } catch {
+      this.note("Instance recovery is incomplete; services remain stopped");
+      throw new Error("Could not confirm the active instance on disk. Services remain stopped; check disk capacity and retry Start.");
+    }
+  }
 
   note(message: string): void {
     this.diagnostics.push(`${new Date().toISOString()} ${message}`);
@@ -83,6 +102,7 @@ export class LocalManager {
   }
 
   async start(): Promise<void> {
+    if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
     if (this.state === "ready") {
       try {
         const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });

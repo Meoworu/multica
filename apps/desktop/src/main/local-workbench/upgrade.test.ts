@@ -1,18 +1,24 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import * as filesystem from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { newInstance, writePrivateJSON, type LocalRelease } from "./config";
+import { loadInstance, newInstance, writePrivateJSON, type LocalRelease } from "./config";
 import { LocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { backup } from "./backup";
 import { upgrade } from "./upgrade";
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.2", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 818, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
+const actualFilesystem = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 const directories: string[] = [];
-afterEach(async () => { vi.restoreAllMocks(); await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+afterEach(async () => { vi.restoreAllMocks(); vi.mocked(filesystem.open).mockImplementation(actualFilesystem.open); await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
 
 // The synthetic transport runs the real backup/restore orchestration against
 // per-instance JSON records instead of Docker. No installed agent CLI is used.
@@ -119,4 +125,83 @@ it("resumes writers after an independent backup", async () => {
   expect(f.manager.state).toBe("ready");
   expect(await f.write("after-backup")).toEqual({ accepted: true });
   expect(JSON.parse(await readFile(join(f.destination, "database.dump"), "utf8"))).toEqual(["snapshot-record"]);
+});
+
+it.each(["before-rename", "after-rename"] as const)("persists rollback before accepting writes after an activation failure %s", async (point) => {
+  const f = await fixture();
+  await f.write("before-upgrade");
+  const realOpen = actualFilesystem.open;
+  let injected = false;
+  vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+    if (point === "before-rename" && !injected && String(args[0]).startsWith(join(f.manager.root, "instance.json.")) && f.manager.instance.id !== f.previous.id) {
+      injected = true;
+      throw new Error("Synthetic activation file failure");
+    }
+    const handle = await realOpen(...args);
+    if (String(args[0]) === f.manager.root) {
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, "sync").mockImplementation(async () => {
+        const selected = JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"));
+        if (point === "after-rename" && !injected && selected.id !== f.previous.id) {
+          injected = true;
+          throw Object.assign(new Error("Synthetic post-rename sync failure"), { code: "EIO" });
+        }
+        await sync();
+      });
+    }
+    return handle;
+  });
+  const operation = f.manager.exclusive(() => upgrade(f.manager, f.destination, release)).then(() => null, (error: unknown) => error);
+  await f.paused; f.resume();
+  expect(await operation).toBeInstanceOf(Error);
+  expect(injected).toBe(true);
+  expect(f.manager.state).toBe("ready");
+  expect(f.manager.needsRecovery).toBe(false);
+  expect(await f.write("acknowledged-after-rollback")).toEqual({ accepted: true });
+  await f.manager.stop();
+  const restarted = await loadInstance(f.manager.root, release);
+  expect(restarted).toEqual(f.previous);
+  f.manager.instance = restarted;
+  await f.manager.start();
+  expect(await f.records()).toEqual(["before-upgrade", "acknowledged-after-rollback"]);
+});
+
+it("keeps recovery and restart stopped while directory durability cannot be confirmed", async () => {
+  const f = await fixture();
+  await f.write("retained-record");
+  const realOpen = actualFilesystem.open;
+  let fail = true;
+  let stagedSelectionSeen = false;
+  vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+    const handle = await realOpen(...args);
+    if (String(args[0]) === f.manager.root) {
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, "sync").mockImplementation(async () => {
+        const selected = JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"));
+        stagedSelectionSeen ||= selected.id !== f.previous.id;
+        if (fail && stagedSelectionSeen) throw Object.assign(new Error("Synthetic persistent directory sync failure"), { code: "EIO" });
+        await sync();
+      });
+    }
+    return handle;
+  });
+  const operation = f.manager.exclusive(() => upgrade(f.manager, f.destination, release)).then(() => null, (error: unknown) => error);
+  await f.paused; f.resume();
+  expect(await operation).toBeInstanceOf(Error);
+  expect(stagedSelectionSeen).toBe(true);
+  expect(f.manager.needsRecovery).toBe(true);
+  expect(f.manager.state).toBe("error");
+  expect(f.starts).not.toContain(f.previous.id);
+  expect(await f.write("must-not-be-acknowledged")).toEqual({ accepted: false });
+  // Bypass only the fixture's start stub: real Start must retry durable recovery
+  // before opening any relays or starting Docker services.
+  await expect(LocalManager.prototype.start.call(f.manager)).rejects.toThrow("remain stopped");
+  await expect(loadInstance(f.manager.root, release)).rejects.toThrow("directory sync failure");
+  fail = false;
+  await f.manager.recoverSelection(f.previous);
+  await f.manager.start();
+  expect(await f.write("after-durable-recovery")).toEqual({ accepted: true });
+  const restarted = await loadInstance(f.manager.root, release);
+  expect(restarted).toEqual(f.previous);
+  expect(await f.records()).toEqual(["retained-record", "after-durable-recovery"]);
 });

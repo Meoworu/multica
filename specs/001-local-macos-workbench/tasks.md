@@ -84,6 +84,14 @@ Independent test: capture desktop, frontend, backend and container traffic for i
 
 ## Dependencies and parallel execution
 
+## Review repair 2
+
+- [x] R006 Durably rewrite and read back the original selection before recovery resumes writers; keep recovery pending on persistence failure and retry it before Start can open services. Confirm directory-entry durability when loading after restart.
+- [x] R007 Add real-filesystem fault injection before replacement and after actual rename, rollback/write/restart checks, and persistent sync failure with blocked retry/restart. Local regressions: 22 passed.
+- [ ] R008 Recheck frontend/build and real Docker post-rollback writes across configuration reload, replace the internal smoke artifact, and export/save the latest review inputs. Preserve the fixed base, both review rounds and existing acceptance deferrals.
+
+## Dependencies and parallel execution
+
 Setup → foundation → US1 → US2. US3 depends on US1 state/lifecycle and the release manifest. US4 inventory can run alongside US1; enforcement integrates after US1, before final offline/traffic acceptance. Final verification depends on all four stories.
 
 - US1: T008 tests can be prepared separately from T010 container command; T012 waits for manager/auth contracts.

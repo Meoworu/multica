@@ -8,6 +8,7 @@ import { copyBackupFile, inspectBackup, fileDigest } from "./backup";
 import type { LocalManager } from "./manager";
 
 export async function restore(manager: LocalManager, source: string, release: LocalRelease): Promise<void> {
+  if (manager.needsRecovery) throw new Error("Confirm instance recovery with Start before restoring another backup");
   const manifest = await inspectBackup(source);
   if (manifest.release.postgresMajor !== release.postgresMajor) throw new Error("Database major version is incompatible");
   if (manifest.release.migration > release.migration) throw new Error("This backup requires a newer local workbench version");
@@ -45,7 +46,9 @@ export async function restore(manager: LocalManager, source: string, release: Lo
     manager.note("Restore/upgrade validated and activated; prior instance retained");
   } catch (error) {
     try { await manager.stop(); } catch { manager.note("Staged instance retained after failure"); }
-    manager.instance = previous;
+    // A failed write may already have renamed instance.json. Restore and verify
+    // the durable selection before reopening the original instance to writers.
+    await manager.recoverSelection(previous);
     await manager.start();
     throw error;
   }
