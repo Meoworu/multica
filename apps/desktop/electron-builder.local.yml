@@ -1,0 +1,30 @@
+appId: ai.multica.local
+productName: Multica Local
+directories:
+  buildResources: build
+  output: dist/local
+files:
+  - out-local/**
+  - "!node_modules/**"
+extraMetadata:
+  main: out-local/main/index.js
+extraResources:
+  - from: resources/local
+    to: local
+  - from: ../../LICENSE
+    to: LICENSE
+  - from: ../../NOTICE
+    to: NOTICE
+  - from: ../../packages/ee/LICENSE
+    to: packages/ee/LICENSE
+  - from: ../../server/ee/LICENSE
+    to: server/ee/LICENSE
+mac:
+  minimumSystemVersion: "13.0.0"
+  target:
+    - target: dmg
+      arch: [arm64]
+  artifactName: multica-local-${version}-mac-arm64.${ext}
+  notarize: true
+dmg:
+  artifactName: multica-local-${version}-mac-arm64.${ext}

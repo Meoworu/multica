@@ -1,0 +1,102 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { connect } from "node:net";
+import { newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
+import { LocalDocker, findLocalDocker } from "./docker";
+import { LocalManager } from "./manager";
+import { fileDigest, inspectBackup, safeBackupPath } from "./backup";
+import { createLoopbackRelay } from "./relay";
+import { optionalDownload, offlineDefaults } from "./online";
+
+const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
+const directories: string[] = [];
+async function temporary(): Promise<string> { const path = await mkdtemp(join(tmpdir(), "multica-local-test-")); directories.push(path); return path; }
+afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+
+describe("local instance configuration", () => {
+  it("rejects mutable images, unsafe instance names, unsupported versions and equal ports", () => {
+    expect(() => parseRelease({ ...release, images: { ...release.images, backend: "image:latest" } })).toThrow();
+    expect(() => parseRelease({ ...release, architecture: "x64" })).toThrow();
+    expect(() => parseInstance({ ...newInstance(release), id: "../../other" })).toThrow();
+    expect(() => parseInstance({ ...newInstance(release), apiPort: 41300 })).toThrow();
+  });
+  it("persists one random identity and never overwrites invalid configuration", async () => {
+    const root = await temporary();
+    const first = await loadInstance(root, release);
+    expect(await loadInstance(root, release)).toEqual(first);
+    expect(newInstance(release).jwtSecret).not.toEqual(first.jwtSecret);
+    await writeFile(join(root, "instance.json"), "broken");
+    await expect(loadInstance(root, release)).rejects.toThrow();
+    expect(await readFile(join(root, "instance.json"), "utf8")).toBe("broken");
+  });
+  it("rejects a remote Docker environment before looking up or executing a CLI", async () => {
+    vi.stubEnv("DOCKER_HOST", "tcp://example.invalid:2375");
+    await expect(findLocalDocker()).rejects.toThrow("remote");
+  });
+  it("serializes maintenance and leaves the lock usable after failure", async () => {
+    const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
+    let finish!: () => void;
+    const pending = manager.exclusive(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await expect(manager.exclusive(async () => {})).rejects.toThrow("Another");
+    finish(); await pending;
+    await expect(manager.exclusive(async () => { throw new Error("fixture"); })).rejects.toThrow("fixture");
+    await expect(manager.exclusive(async () => "ready")).resolves.toBe("ready");
+  });
+});
+
+describe("backup preflight", () => {
+  it("rejects traversal, arbitrary files and alternate path separators", () => {
+    for (const path of ["../config.json", "/database.dump", "uploads/../config.json", "uploads\\other", "uploads//other", "postgres/data", "uploads/a\0b"]) expect(() => safeBackupPath(path)).toThrow();
+  });
+  it("verifies manifests and rejects changed data, duplicate paths and symlinks", async () => {
+    const root = await temporary();
+    await mkdir(join(root, "uploads"));
+    await writeFile(join(root, "database.dump"), "synthetic database fixture");
+    await writePrivateJSON(join(root, "config.json"), newInstance(release));
+    const files: { path: string; size: number; sha256: string }[] = [];
+    for (const path of ["database.dump", "config.json"]) { const bytes = await readFile(join(root, path)); files.push({ path, size: bytes.length, sha256: await fileDigest(join(root, path)) }); }
+    await writePrivateJSON(join(root, "manifest.json"), { schema: 1, release, files });
+    expect((await inspectBackup(root)).files).toHaveLength(2);
+    await writePrivateJSON(join(root, "manifest.json"), { schema: 1, release, files: [...files, files[0]] });
+    await expect(inspectBackup(root)).rejects.toThrow("Invalid backup entry");
+    await writePrivateJSON(join(root, "manifest.json"), { schema: 1, release, files });
+    await rm(join(root, "database.dump"));
+    await symlink(join(root, "config.json"), join(root, "database.dump"));
+    await expect(inspectBackup(root)).rejects.toThrow("link");
+    await rm(join(root, "database.dump")); await writeFile(join(root, "database.dump"), "tampered");
+    await expect(inspectBackup(root)).rejects.toThrow("checksum");
+  });
+});
+
+describe("loopback relay", () => {
+  it("passes streaming bytes after a valid upgrade and refuses cross-origin requests", async () => {
+    const stream = vi.fn(() => spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"], { stdio: ["pipe", "pipe", "pipe"] }));
+    const relay = await createLoopbackRelay({ port: 0, webPort: 41300, target: "api", container: "synthetic-container", docker: { stream } });
+    try {
+      const request = async (input: Buffer) => await new Promise<Buffer>((resolve, reject) => {
+        const client = connect(relay.port, "127.0.0.1", () => client.write(input));
+        client.on("error", reject); client.setTimeout(3000, () => { client.destroy(); reject(new Error("fixture timed out")); });
+        const chunks: Buffer[] = [];
+        client.on("data", (chunk) => { chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); if (Buffer.concat(chunks).length >= input.length || Buffer.concat(chunks).includes(Buffer.from("403 Forbidden"))) { client.destroy(); resolve(Buffer.concat(chunks)); } });
+      });
+      const payload = Buffer.concat([Buffer.from(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${relay.port}\r\nOrigin: http://127.0.0.1:41300\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`), Buffer.from([0x82, 0x03, 0, 1, 255])]);
+      expect(await request(payload)).toEqual(payload);
+      expect(stream).toHaveBeenCalledWith(["exec", "-i", "synthetic-container", "/app/local_workbench", "relay", "api"]);
+      expect((await request(Buffer.from(`POST /auth/verify-code HTTP/1.1\r\nHost: 127.0.0.1:${relay.port}\r\nOrigin: https://example.invalid\r\n\r\n`))).toString()).toContain("403 Forbidden");
+      expect(stream).toHaveBeenCalledTimes(1);
+    } finally { await relay.close(); }
+  });
+});
+
+it("keeps independent network controls off and makes no disabled download request", async () => {
+  const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+  expect(offlineDefaults).toEqual({ updateChecks: false, resourceDownloads: false });
+  expect(await optionalDownload(false, "https://example.invalid/resource", "a".repeat(64))).toBeUndefined();
+  expect(fetcher).not.toHaveBeenCalled();
+  await expect(optionalDownload(true, "https://example.invalid/resource?business=data", "a".repeat(64))).rejects.toThrow("Invalid");
+  expect(fetcher).not.toHaveBeenCalled();
+});

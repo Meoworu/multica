@@ -1,0 +1,143 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { once } from "node:events";
+import { createReadStream } from "node:fs";
+import { createGunzip } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { LocalDocker } from "./docker";
+import { type LocalInstance, type LocalRelease } from "./config";
+import { createLoopbackRelay, type LoopbackRelay } from "./relay";
+
+export class LocalManager {
+  readonly diagnostics: string[] = [];
+  state: "stopped" | "starting" | "ready" | "maintenance" | "error" = "stopped";
+  private relays: LoopbackRelay[] = [];
+  private busy = false;
+  private running: Promise<unknown> | undefined;
+
+  constructor(readonly docker: LocalDocker, readonly root: string, readonly resources: string, public instance: LocalInstance) {}
+
+  get directory(): string { return join(this.root, "instances", this.instance.id); }
+  get project(): string { return `multica-local-${this.instance.id}`; }
+  get url(): string { return `http://127.0.0.1:${this.instance.webPort}`; }
+  get apiURL(): string { return `http://127.0.0.1:${this.instance.apiPort}`; }
+
+  note(message: string): void {
+    this.diagnostics.push(`${new Date().toISOString()} ${message}`);
+    if (this.diagnostics.length > 150) this.diagnostics.shift();
+  }
+
+  async exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new Error("Another local maintenance operation is running. Please wait.");
+    this.busy = true;
+    const result = operation();
+    this.running = result;
+    try { return await result; } finally { this.busy = false; this.running = undefined; }
+  }
+
+  async idle(): Promise<void> { try { await this.running; } catch { /* The owning action reports its error. */ } }
+
+  async compose(args: string[], timeout?: number): Promise<string> {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const config = this.instance;
+    const variables: Record<string, string> = {
+      LOCAL_POSTGRES_IMAGE: config.release.images.postgres,
+      LOCAL_BACKEND_IMAGE: config.release.images.backend,
+      LOCAL_WEB_IMAGE: config.release.images.frontend,
+      LOCAL_INSTANCE_DIRECTORY: this.directory,
+      LOCAL_DB_PASSWORD: config.dbPassword,
+      LOCAL_JWT_SECRET: config.jwtSecret,
+      LOCAL_VERIFICATION_SECRET: config.verificationSecret,
+      LOCAL_WEB_PORT: String(config.webPort),
+    };
+    const env = Object.entries(variables).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
+    const envPath = join(this.directory, "compose.env");
+    await writeFile(envPath, env, { mode: 0o600 });
+    return this.docker.run(["compose", "--project-name", this.project, "--env-file", envPath,
+      "--file", join(this.resources, "compose.yml"), ...args], timeout);
+  }
+
+  async container(service: "backend" | "postgres" | "frontend"): Promise<string> {
+    const id = await this.compose(["ps", "--all", "--quiet", service]);
+    if (!/^[a-f0-9]{12,64}$/.test(id)) throw new Error(`Local ${service} is unavailable. Start the workbench first.`);
+    return id;
+  }
+
+  async prepare(release: LocalRelease): Promise<void> {
+    let cached = true;
+    for (const image of Object.values(release.images)) {
+      try { await this.docker.run(["image", "inspect", image]); } catch { cached = false; break; }
+    }
+    if (cached) return;
+    this.note("Loading bundled local images");
+    const child = this.docker.stream(["image", "load"]);
+    child.stdout.resume(); child.stderr.resume();
+    const completed = once(child, "close");
+    try {
+      await pipeline(createReadStream(join(this.resources, "images.tar.gz")), createGunzip(), child.stdin);
+      const [exit] = await completed;
+      if (exit !== 0) throw new Error("Could not load bundled images. Check Docker storage and reinstall the local package.");
+    } finally { if (child.exitCode === null && !child.killed) child.kill("SIGTERM"); }
+    for (const image of Object.values(release.images)) await this.docker.run(["image", "inspect", image]);
+  }
+
+  async start(): Promise<void> {
+    if (this.state === "ready") return;
+    this.state = "starting";
+    this.note("Starting isolated local services");
+    try {
+      for (const relay of this.relays.splice(0)) await relay.close();
+      await this.prepare(this.instance.release);
+      // Reserve both host ports before starting containers so conflicts fail clearly.
+      // Containers may not exist on first start; reserve sockets before resolving their ID.
+      let container = "";
+      const transport = { stream: (args: string[]) => this.docker.stream(args.map((arg) => arg === "__BACKEND__" ? container : arg)) };
+      this.relays.push(await createLoopbackRelay({ port: this.instance.webPort, webPort: this.instance.webPort, target: "web", container: "__BACKEND__", docker: transport }));
+      this.relays.push(await createLoopbackRelay({ port: this.instance.apiPort, webPort: this.instance.webPort, target: "api", container: "__BACKEND__", docker: transport }));
+      await this.compose(["up", "--detach", "--pull", "never", "--no-build"], 240_000);
+      container = await this.container("backend");
+      const deadline = Date.now() + 180_000;
+      let ready = false;
+      while (Date.now() < deadline) {
+        try {
+          const api = await fetch(`${this.apiURL}/health`, { signal: AbortSignal.timeout(3_000) });
+          const web = await fetch(`${this.url}/login`, { signal: AbortSignal.timeout(3_000) });
+          if (api.ok && web.ok) { ready = true; break; }
+        } catch { /* Startup remains bounded by the overall deadline. */ }
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      if (!ready) throw new Error("Local services did not become ready. Check Docker Desktop and disk capacity, then retry Start.");
+      this.state = "ready";
+      this.note("Local API, frontend and database are ready");
+    } catch (error) {
+      for (const relay of this.relays.splice(0)) await relay.close();
+      this.state = "error";
+      this.note("Local startup failed");
+      if (error && typeof error === "object" && "code" in error && error.code === "EADDRINUSE") {
+        throw new Error("Local ports 41300 or 41880 are occupied. Stop the conflicting application and retry.");
+      }
+      throw error;
+    }
+  }
+
+  async stop(): Promise<void> {
+    for (const relay of this.relays.splice(0)) await relay.close();
+    await this.compose(["stop"], 120_000);
+    this.state = "stopped";
+    this.note("Local services stopped; data retained");
+  }
+
+  async signIn(): Promise<string[]> {
+    if (this.state !== "ready") throw new Error("Start the local workbench before signing in.");
+    const response: unknown = JSON.parse(await this.docker.run(["exec", await this.container("backend"), "/app/local_workbench", "auth"]));
+    if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {
+      throw new Error("Invalid private sign-in response");
+    }
+    const result = await fetch(`${this.apiURL}/auth/verify-code`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: this.url },
+      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), signal: AbortSignal.timeout(15_000),
+    });
+    if (!result.ok) throw new Error("Local sign-in failed. Retry after one minute.");
+    return result.headers.getSetCookie();
+  }
+}
