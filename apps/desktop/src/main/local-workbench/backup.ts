@@ -85,7 +85,7 @@ export async function copyBackupFile(source: string, target: string, path: strin
   await copyFile(file, destination);
 }
 
-export async function backup(manager: LocalManager, destination: string): Promise<void> {
+export async function backup(manager: LocalManager, destination: string, resumeWriters = true): Promise<void> {
   const parent = relative(manager.root, destination);
   if (!parent.startsWith(`..${sep}`) && parent !== ".." && !isAbsolute(parent)) throw new Error("Save backups outside the application's data directory");
   if (manager.state !== "ready") throw new Error("Start the workbench before backing it up");
@@ -113,6 +113,9 @@ export async function backup(manager: LocalManager, destination: string): Promis
     await writePrivateJSON(join(destination, "manifest.json"), { schema: 1, release: manager.instance.release, files });
     manager.note("Consistent local backup completed");
   } catch (error) { outcome = { ok: false, error }; }
+  // Upgrades retain the write pause through staging and durable activation.
+  // A failed snapshot still restores the original services before reporting failure.
+  if (outcome.ok && !resumeWriters) return;
   try { await manager.compose(["start", "backend", "frontend"]); manager.state = "ready"; }
   catch (error) { manager.state = "error"; throw error; }
   if (!outcome.ok) throw outcome.error;

@@ -1,0 +1,122 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { newInstance, writePrivateJSON, type LocalRelease } from "./config";
+import { LocalDocker } from "./docker";
+import { LocalManager } from "./manager";
+import { backup } from "./backup";
+import { upgrade } from "./upgrade";
+
+const release: LocalRelease = { schema: 1, version: "0.15.1-local.2", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 818, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
+const directories: string[] = [];
+afterEach(async () => { vi.restoreAllMocks(); await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+
+// The synthetic transport runs the real backup/restore orchestration against
+// per-instance JSON records instead of Docker. No installed agent CLI is used.
+async function fixture(failure?: "snapshot" | "preflight" | "restore") {
+  const root = await mkdtemp(join(tmpdir(), "multica-upgrade-test-"));
+  directories.push(root);
+  const docker = new LocalDocker("/missing-test-docker", "test");
+  const manager = new LocalManager(docker, join(root, "data"), "/missing-test-resources", newInstance({ ...release, version: "0.15.1-local.1", head: "d".repeat(40) }));
+  const previous = manager.instance;
+  await mkdir(join(manager.directory, "uploads"), { recursive: true });
+  await writePrivateJSON(join(manager.root, "instance.json"), previous);
+  await writeFile(join(manager.directory, "records.json"), "[]");
+  const writable = new Set([previous.id]);
+  const starts: string[] = [];
+  manager.state = "ready";
+  const records = async () => JSON.parse(await readFile(join(manager.directory, "records.json"), "utf8")) as string[];
+  const write = async (value: string) => {
+    if (!writable.has(manager.instance.id)) return { accepted: false };
+    const values = await records();
+    await writePrivateJSON(join(manager.directory, "records.json"), [...values, value]);
+    return { accepted: true };
+  };
+  vi.spyOn(manager, "compose").mockImplementation(async (args) => {
+    if (args[0] === "stop") writable.delete(manager.instance.id);
+    if (args[0] === "start") { starts.push(manager.instance.id); writable.add(manager.instance.id); }
+    return "";
+  });
+  vi.spyOn(manager, "container").mockImplementation(async () => manager.instance.id);
+  vi.spyOn(docker, "run").mockResolvedValue("");
+  vi.spyOn(docker, "stream").mockImplementation((args) => {
+    if (args.includes("pg_dump")) return spawn(process.execPath, ["-e", failure === "snapshot" ? "process.exit(1)" : "process.stdout.write(require('fs').readFileSync(process.argv[1]))", join(manager.directory, "records.json")], { stdio: ["pipe", "pipe", "pipe"] });
+    if (!args.includes("pg_restore")) throw new Error("Unexpected synthetic transport");
+    return spawn(process.execPath, ["-e", "let bytes=''; process.stdin.on('data',b=>bytes+=b); process.stdin.on('end',()=>{require('fs').writeFileSync(process.argv[1],bytes); process.exit(Number(process.argv[2]));});", join(manager.directory, "records.json"), failure === "restore" ? "1" : "0"], { stdio: ["pipe", "pipe", "pipe"] });
+  });
+  vi.spyOn(manager, "start").mockImplementation(async () => {
+    starts.push(manager.instance.id);
+    writable.add(manager.instance.id);
+    manager.state = "ready";
+  });
+  let signal!: () => void;
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => { signal = resolve; });
+  const resumed = new Promise<void>((resolve) => { resume = resolve; });
+  let preparations = 0;
+  vi.spyOn(manager, "prepare").mockImplementation(async () => {
+    // The second prepare occurs after the snapshot, in restore's preflight.
+    if (++preparations === 2) {
+      signal();
+      await resumed;
+      if (failure === "preflight") throw new Error("Synthetic preflight failure");
+    }
+  });
+  return { manager, previous, starts, write, records, paused, resume, destination: join(root, "snapshot.multicabackup") };
+}
+
+it("keeps upgrade writers paused from snapshot through durable activation without losing acknowledged records", async () => {
+  const f = await fixture();
+  expect(await f.write("acknowledged-before-snapshot")).toEqual({ accepted: true });
+  const operation = f.manager.exclusive(() => upgrade(f.manager, f.destination, release));
+  await f.paused;
+  const attempts = await Promise.all([f.write("during-staging-a"), f.write("during-staging-b")]);
+  f.resume();
+  await operation;
+  expect(attempts).toEqual([{ accepted: false }, { accepted: false }]);
+  expect(f.starts).not.toContain(f.previous.id);
+  expect(await f.records()).toEqual(["acknowledged-before-snapshot"]);
+  expect(f.manager.instance.id).not.toBe(f.previous.id);
+  expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8")).id).toBe(f.manager.instance.id);
+  expect(await f.write("acknowledged-after-activation")).toEqual({ accepted: true });
+  expect(await f.records()).toEqual(["acknowledged-before-snapshot", "acknowledged-after-activation"]);
+});
+
+it.each(["preflight", "restore"] as const)("resumes original writes after an upgrade %s failure", async (failure) => {
+  const f = await fixture(failure);
+  await f.write("original-record");
+  const operation = f.manager.exclusive(() => upgrade(f.manager, f.destination, release)).then(() => null, (error: unknown) => error);
+  await f.paused;
+  const attempt = await f.write("during-failed-upgrade");
+  f.resume();
+  expect(await operation).toBeInstanceOf(Error);
+  expect(attempt).toEqual({ accepted: false });
+  expect(f.manager.instance.id).toBe(f.previous.id);
+  expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8")).id).toBe(f.previous.id);
+  expect(f.manager.state).toBe("ready");
+  expect(await f.records()).toEqual(["original-record"]);
+  expect(await f.write("after-rollback")).toEqual({ accepted: true });
+  expect(await f.records()).toEqual(["original-record", "after-rollback"]);
+});
+
+it("resumes original writes when upgrade snapshot creation fails", async () => {
+  const f = await fixture("snapshot");
+  await f.write("retained");
+  await expect(f.manager.exclusive(() => upgrade(f.manager, f.destination, release))).rejects.toThrow("backup failed");
+  expect(f.manager.instance.id).toBe(f.previous.id);
+  expect(f.manager.state).toBe("ready");
+  expect(await f.write("after-snapshot-failure")).toEqual({ accepted: true });
+  expect(await f.records()).toEqual(["retained", "after-snapshot-failure"]);
+});
+
+it("resumes writers after an independent backup", async () => {
+  const f = await fixture();
+  await f.write("snapshot-record");
+  await backup(f.manager, f.destination);
+  expect(f.manager.state).toBe("ready");
+  expect(await f.write("after-backup")).toEqual({ accepted: true });
+  expect(JSON.parse(await readFile(join(f.destination, "database.dump"), "utf8"))).toEqual(["snapshot-record"]);
+});

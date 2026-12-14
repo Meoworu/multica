@@ -53,7 +53,7 @@ Independent test: compare fixture IDs/fields and attachment hashes after restore
 - [x] T020 [P] [US3] Add corruption, traversal, compatibility and interrupted-maintenance tests in `apps/desktop/src/main/local-workbench/local-workbench.test.ts` and `e2e/local-workbench.runtime.mjs`.
 - [x] T021 [US3] Implement stopped-writer database/uploads/config archives in `apps/desktop/src/main/local-workbench/backup.ts`; follow `data-model.md`, entity 备份归档, fields 版本清单、逻辑库备份、附件、恢复必需的配置和密钥 and archive validation/exclusion constraints; 附件与本地资源 fields 相对路径、长度、摘要.
 - [x] T022 [US3] Implement isolated restore preflight, validation and recoverable switching in `apps/desktop/src/main/local-workbench/restore.ts`, requiring reauthentication and explicit replacement confirmation.
-- [x] T023 [US3] Implement staged same-PostgreSQL-major upgrades and rollback in `apps/desktop/src/main/local-workbench/restore.ts` and `index.ts`, preserving the original instance until successful verification.
+- [x] T023 [US3] Implement staged same-PostgreSQL-major upgrades and rollback in `apps/desktop/src/main/local-workbench/upgrade.ts`, `restore.ts` and `index.ts`, preserving the original instance and holding its write pause until successful activation.
 - [x] T024 [US3] Wire file selection, maintenance progress and keep/delete uninstall choices in native menus in `apps/desktop/src/main/local-workbench/index.ts`, limiting deletion to instance-owned data and requiring explicit confirmation.
 - [x] T025 [US3] Record SC-03 fixtures, upgrade versions, failure recovery and both uninstall results in `acceptance-results.md`.
 
@@ -73,6 +73,16 @@ Independent test: capture desktop, frontend, backend and container traffic for i
 - [x] T031 Run frontend, Go, script and UI token checks required by `AGENTS.md`; record exact exit codes and report locations in `development-log.md`.
 - [ ] T032 Build local arm64 images/DMG, verify embedded endpoints and license/NOTICE/EE/third-party attribution materials, then verify signing, notarization and clean-machine acceptance in `acceptance-results.md`.
 - [x] T033 Update `tasks.md`, commit all review inputs, export the development reference, save/read back `review_handoff` and transition to review after automated checks pass, with the requester's explicitly deferred acceptance checks disclosed.
+
+## Dependencies and parallel execution
+
+## Review repair 1
+
+- [x] R001 Keep old writers stopped from the upgrade snapshot until durable activation; resume original services after snapshot, preflight or staged-restore failure. Preserve normal independent-backup behavior.
+- [x] R002 Exercise the real backup/restore orchestration with concurrent synthetic write attempts, acknowledged-record preservation, three failure boundaries and standalone backup in `upgrade.test.ts` (5 passing cases).
+- [x] R003 Recheck actual frontend/API health on Start / Retry even when cached state is ready; restart unhealthy services and cover the retry regression.
+- [x] R004 Exercise both optional-source controls independently using synthetic pinned metadata and mocked fetch; no organizational network source is invented or enabled in the installer. Actual enabled-source traffic acceptance remains deferred.
+- [ ] R005 Run the updated real Docker upgrade/write-pause fixture, package a replacement smoke DMG, record checks and update the version handoff for another review. The previous smoke package does not contain these fixes.
 
 ## Dependencies and parallel execution
 

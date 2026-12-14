@@ -83,7 +83,14 @@ export class LocalManager {
   }
 
   async start(): Promise<void> {
-    if (this.state === "ready") return;
+    if (this.state === "ready") {
+      try {
+        const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });
+        const web = await localRequest(`${this.url}/login`, { timeout: 3_000 });
+        if (api.ok && web.ok) return;
+      } catch { /* Retry recreates unhealthy services and their loopback relays. */ }
+      this.note("Local service health changed; restarting services");
+    }
     this.state = "starting";
     this.note("Starting isolated local services");
     try {

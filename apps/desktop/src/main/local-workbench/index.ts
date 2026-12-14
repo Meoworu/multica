@@ -6,6 +6,7 @@ import { findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { backup } from "./backup";
 import { restore } from "./restore";
+import { upgrade } from "./upgrade";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
 import { onlinePreferences, saveOnlinePreferences, checkPublisherSource, offlineDefaults } from "./online";
@@ -99,8 +100,7 @@ function menu(): void {
         if (current.instance.release.head === release.head) { await dialog.showMessageBox({ message: "The bundled version is already active." }); return; }
         const path = await selectBackupPath();
         if (!path) return;
-        await backup(current, path);
-        await restore(current, path, release);
+        await upgrade(current, path, release);
         await session.defaultSession.clearStorageData();
         await signIn(current);
       }) },

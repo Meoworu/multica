@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { createServer as createHTTPServer } from "node:http";
 import { newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
@@ -11,10 +12,11 @@ import { LocalDocker, findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { fileDigest, inspectBackup, safeBackupPath } from "./backup";
 import { createLoopbackRelay } from "./relay";
-import { optionalDownload, offlineDefaults } from "./online";
+import { optionalDownload, offlineDefaults, checkPublisherSource } from "./online";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
 import * as localHTTP from "./request";
+import * as localRelay from "./relay";
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 const directories: string[] = [];
@@ -49,6 +51,27 @@ describe("local instance configuration", () => {
     finish(); await pending;
     await expect(manager.exclusive(() => { throw new Error("fixture"); })).rejects.toThrow("fixture");
     await expect(manager.exclusive(async () => "ready")).resolves.toBe("ready");
+  });
+  it("rechecks health on Start / Retry and recreates services when a ready instance has stopped", async () => {
+    const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
+    manager.state = "ready";
+    const request = vi.spyOn(localHTTP, "localRequest").mockResolvedValue(Response.json({}));
+    const prepare = vi.spyOn(manager, "prepare").mockResolvedValue(undefined);
+    const compose = vi.spyOn(manager, "compose").mockResolvedValue("");
+    vi.spyOn(manager, "container").mockResolvedValue("synthetic-container");
+    const close = vi.fn(async () => {});
+    const relay = vi.spyOn(localRelay, "createLoopbackRelay").mockImplementation(async ({ port }) => ({ port, close }));
+    await manager.start();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(prepare).not.toHaveBeenCalled();
+    request.mockRejectedValueOnce(new Error("Synthetic container stopped"));
+    await manager.start();
+    expect(manager.state).toBe("ready");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(compose).toHaveBeenCalledWith(["up", "--detach", "--pull", "never", "--no-build"], 240_000);
+    expect(relay).toHaveBeenCalledTimes(2);
+    await manager.stop();
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -103,6 +126,31 @@ it("keeps independent network controls off and makes no disabled download reques
   expect(fetcher).not.toHaveBeenCalled();
   await expect(optionalDownload(true, "https://example.invalid/resource?business=data", "a".repeat(64))).rejects.toThrow("Invalid");
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("keeps publisher update and resource requests independent with a synthetic pinned source", async () => {
+  const root = await temporary();
+  const resources = await temporary();
+  const payload = "synthetic publisher metadata";
+  const sha256 = createHash("sha256").update(payload).digest("hex");
+  await writePrivateJSON(join(resources, "optional-sources.json"), {
+    update: { url: "https://example.invalid/update.json", sha256 },
+    resources: { url: "https://example.invalid/resource.json", sha256 },
+  });
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(payload));
+  vi.stubGlobal("fetch", fetcher);
+  for (const kind of ["update", "resources"] as const) await checkPublisherSource(root, kind, offlineDefaults, resources);
+  expect(fetcher).not.toHaveBeenCalled();
+  await checkPublisherSource(root, "update", { updateChecks: true, resourceDownloads: false }, resources);
+  await checkPublisherSource(root, "resources", { updateChecks: true, resourceDownloads: false }, resources);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0][0])).toBe("https://example.invalid/update.json");
+  fetcher.mockClear();
+  await checkPublisherSource(root, "update", { updateChecks: false, resourceDownloads: true }, resources);
+  await checkPublisherSource(root, "resources", { updateChecks: false, resourceDownloads: true }, resources);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0][0])).toBe("https://example.invalid/resource.json");
+  expect(await readFile(join(root, "downloads", sha256), "utf8")).toBe(payload);
 });
 
 it("initializes a blank workspace idempotently without runtime or template installation", async () => {
