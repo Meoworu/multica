@@ -1,0 +1,38 @@
+# Spec Kit Review Gate configuration
+# Installed to .specify/ as review-gate-config.yml. All values are optional;
+# anything omitted falls back to the `defaults` block in the extension manifest.
+
+# How the review is performed:
+#   /code-review  -> delegate to a native review command/skill (default; the
+#                    built-in reviewer on Claude Code). Any slash command your
+#                    agent provides can go here.
+#   embedded      -> the agent reviews the diff itself using a built-in rubric.
+#                    Fully portable across agents/providers.
+# A delegate that the current agent doesn't provide falls back to `embedded`.
+review_backend: /code-review
+
+# Effort level passed to a delegate that supports it (e.g. /code-review):
+# low | medium | high | max. Higher = broader coverage (more low-confidence
+# findings). Ignored by the embedded reviewer.
+effort: high
+
+# Base ref the implementation diff is compared against.
+#   auto   -> merge-base against main/master, falling back to the branch fork point
+#   main | master | <ref> -> compare against an explicit ref
+base_branch: auto
+
+# What counts as a *blocking* finding. Everything below this bar is reported as
+# advisory and does NOT block. The gate blocks ONLY on high-severity findings.
+gate:
+  min_severity: high          # block findings at this severity or above
+  categories: [security, bug]  # ...within these categories
+  min_confidence: high         # ...at this confidence or above
+  advisory_only_below_bar: true
+
+# Where the gate report is written, relative to the feature directory
+# (e.g. specs/001-my-feature/review-gate-report.md).
+report_path: review-gate-report.md
+
+# Allow `/speckit.review-gate.review --override` to record an explicit
+# acknowledgement and proceed despite blocking findings.
+allow_override: true

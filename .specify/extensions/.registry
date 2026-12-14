@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "review-gate": {
+      "version": "1.1.0",
+      "source": "local",
+      "manifest_hash": "sha256:b19ff96da2b912250d2745c157be6d37b6c68d3f63d799306c75b8d1ef8ed38c",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "codex": [
+          "speckit.review-gate.review"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-14T10:59:02.383124+00:00"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+installed:
+- review-gate
+settings:
+  auto_execute_hooks: true
+hooks:
+  after_implement:
+  - extension: review-gate
+    command: speckit.review-gate.review
+    enabled: true
+    optional: true
+    priority: 10
+    prompt: Implementation complete. Run the review gate on the diff now?
+    description: Reviews the feature-branch diff and blocks on high-severity findings.
+    condition: null
