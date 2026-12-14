@@ -118,3 +118,40 @@ The repeatable experiment is `network-proof.py` in this feature directory. It re
 The saved probe rejects non-Unix Docker endpoints before creating resources and explicitly verifies that IPv6 is disabled on the experimental network. It was rerun after these safeguards were added.
 
 The upstream backend baseline image was also built successfully with `docker build --pull --tag multica-local-api:quna10-base --file Dockerfile .` (exit 0). Its source was the unmodified product tree at this iteration's starting commit. This checks Docker's image-building path; it is **not** a local-edition image or a release artifact. No frontend or DMG build, product tests, full offline flow, restore/upgrade or workbench outbound acceptance ran. No image was pushed. Docker recovery and T004 are complete; product implementation resumes at T005 under the development workflow.
+
+
+## Implementation and verification checkpoint
+
+Product implementation is complete at `1651eee2029d9eda9e69d3ab1749ffd0f0222644`; subsequent delivery changes contain only test fixtures and evidence. The fixed base above is unchanged. The assigned starting commit for this resumed run is `e866d48996f122a6843a9e4409572c925e192cec` and remains an ancestor. No branch switch, history rewrite, remote push or original-checkout file change occurred.
+
+The local entry uses native Electron menus and a sandboxed web window, with no privileged renderer IPC/preload. This narrows the desktop bridge described in planning. Host loopback HTTP/WebSocket relays use fixed-destination Docker stdio helpers because published ports on the approved internal network do not work on this engine. Local authentication uses the existing verification/session logic and a private container command. Blank initialization marks onboarding skipped without installing any agent runtime. Backups are private directory bundles; upgrades use the same staged restore with new keys, explicit confirmation and retained prior data.
+
+### Final checks
+
+Commands ran at repository root unless noted. Frontend tooling used Node 22.23.4 and locked pnpm 10.28.2, invoked through npm exec. Raw machine-local outputs are excluded from Git and issue attachments because package-manager warnings and build logs contain local configuration/path details. The table records actual final exits, not intended checks.
+
+| Check | Result | Exit | Private raw evidence |
+| --- | --- | --- | --- |
+| Frozen dependency installation | Passed; lockfile unchanged | 0 | Existing setup record |
+| `pnpm typecheck` | 14/14 tasks passed, 13 cached | 0 | `.multica/checks/typecheck-delivery.log` |
+| `pnpm lint` | 8/8 tasks passed, 7 cached | 0 | `.multica/checks/lint-delivery.log` |
+| `VITEST_MAX_WORKERS=2 pnpm test --concurrency=1 --env-mode=loose` | 9/9 tasks passed, 7 cached; desktop 109 files / 1214 tests passed | 0 | `.multica/checks/test-delivery.log` |
+| `pnpm check:ui-tokens` | 1535 source files clean | 0 | `.multica/checks/tokens-delivery.log` |
+| `pnpm test:scripts` | 189 passed, 0 failed | 0 | `.multica/checks/scripts-delivery.log` |
+| `GOMAXPROCS=2 GOFLAGS=-p=2 make test ENV_FILE=.multica/tests.env` | All Go groups passed, including bounded migrations and fake-agent guard | 0 | `.multica/checks/go-test-delivery.log` |
+| Targeted local authentication race tests | Public delivery rejection and private challenge concurrency/replay/expiry passed | 0 | `.multica/checks/local-auth.log` |
+| Local lifecycle unit regressions | 12 passed; included in final desktop suite | 0 | `.multica/checks/local-unit-clean.log` |
+| Opt-in Docker runtime with previous release and browser capture | Passed source prototype 9c95e47 to 1651eee; all core data, upgrade/restore, rollback, corruption and uninstall assertions | 0 | `.multica/checks/runtime-delivery.log` |
+| Same runtime with completed execution-record fixture | Full historical row JSON preserved across restart and upgrade/restore | 0 | `.multica/checks/runtime-records-delivery.log` |
+| `package:local --smoke` | ARM64 images, source manifest, licenses and ad-hoc signed DMG built | 0 | `.multica/checks/local-package-delivery.log` |
+| `codesign --verify --deep --strict` | Ad-hoc application signature valid; not Developer ID | 0 | Local direct verification |
+| `hdiutil verify` | DMG checksum valid | 0 | `.multica/checks/dmg-verify.log` |
+| `package:local` production preflight | Correctly refuses build without valid Developer ID identity | 1 | `.multica/checks/distribution-preflight.log` |
+
+Earlier failed attempts were corrected and rerun: default Node 26 and excessive concurrency caused baseline test timeouts; the supported Node and bounded workers passed. A root test invocation incorrectly forwarded Vitest flags to Node tests and failed; the corrected environment-based command passed. An interrupted Go build, a global fixture analytics flag affecting baseline config tests, and a load-sensitive baseline process timeout failed earlier runs; the final full make test passed without changing those baseline tests. The Docker PostgreSQL cache had been corrupted during earlier disk exhaustion; only the unused pinned image was refreshed and verified ARM64. No unrelated data was pruned. A no-unsafe-finally lint error in backup handling was corrected before the final clean lint. The default DMG helper download timed out; the official versioned helper was checked against the installed package checksum before use. These failed attempts are not presented as successful checks.
+
+The historical-record test creates only a terminal synthetic database row and does not dispatch an agent. The repository test guard passed; no user-installed agent CLI or model runtime was executed. Runtime fixture containers/data were removed; the dedicated Go-test PostgreSQL container and network were stopped/removed after tests.
+
+### Remaining release acceptance
+
+See `acceptance-results.md` and `outbound-audit.md`. Signing credentials are absent, so formal signed/notarized distribution is blocked. Clean-Mac packaged launch, complete external disconnection, second-machine access checks and a joint desktop/backend/container traffic capture remain unexecuted. Formal Review Gate was intentionally not run by development. Until the requester explicitly defers these requirements or supplies an approved environment, do not mark the issue review-ready or accepted. No review override is approved by this agent.

@@ -1,5 +1,6 @@
 // Explicit opt-in runtime verification; never part of the default test command.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -35,6 +36,9 @@ let csrf = "";
 let workspace;
 let authCookies = [];
 let removed = false;
+async function fixtureSQL(sql) {
+  return manager.docker.run(["exec", await manager.container("postgres"), "psql", "-U", "multica", "-d", "multica", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql]);
+}
 async function login() {
   const headers = await manager.signIn();
   authCookies = headers;
@@ -64,6 +68,13 @@ try {
   assert.ok(workspace.id);
   const issue = await (await api("/api/issues", "POST", { title: "Local persistence fixture" })).json();
   assert.ok(issue.id);
+  const owner = (await (await api("/api/me")).json()).id;
+  const agentId = randomUUID();
+  const runId = randomUUID();
+  for (const id of [owner, workspace.id, issue.id]) assert.match(id, /^[a-f0-9-]{36}$/i);
+  // A historical terminal fixture cannot dispatch work or resolve a user-installed CLI.
+  await fixtureSQL(`INSERT INTO agent (id,workspace_id,name,runtime_mode,owner_id) VALUES ('${agentId}','${workspace.id}','Historical fixture','local','${owner}'); INSERT INTO agent_task_queue (id,agent_id,issue_id,status,result,completed_at) VALUES ('${runId}','${agentId}','${issue.id}','completed','{"fixture":"preserved"}',now());`);
+  const runSnapshot = await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`);
   await api(`/api/issues/${issue.id}/comments`, "POST", { content: "Local comment fixture" });
   await api(`/api/workspaces/${workspace.id}`, "PATCH", { settings: { local_runtime_fixture: true } });
   const form = new FormData();
@@ -76,6 +87,7 @@ try {
   await manager.stop(); await manager.start(); await login();
   assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
   assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
+  assert.equal(await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`), runSnapshot);
   const archive = join(scratch, "fixture.multicabackup");
   await backup(manager, archive);
   await restore(manager, archive, release);
@@ -87,6 +99,7 @@ try {
   const comments = await (await api(`/api/issues/${issue.id}/comments`)).json();
   assert.ok(JSON.stringify(comments).includes("Local comment fixture"));
   assert.equal(manager.instance.release.head, release.head);
+  assert.equal(await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`), runSnapshot);
   const stream = manager.docker.stream.bind(manager.docker);
   const active = manager.instance.id;
   manager.docker.stream = (args) => args.includes("pg_restore") ? spawn(process.execPath, ["-e", "process.stdin.resume(); process.stdin.on('end',()=>process.exit(1))"], { stdio: ["pipe", "pipe", "pipe"] }) : stream(args);

@@ -17,22 +17,22 @@ No user story implementation starts until the local runtime and isolation assump
 
   Resume checkpoint: Docker recovered after the authorized restart. Direct publishing on an internal network did not expose a port; the plan's host-proxy alternative passed the preliminary IPv4 proof in `network-proof.py`. Production HTTP/WebSocket relaying and full application acceptance remain future work.
 
-- [ ] T005 Define the versioned release manifest in `deploy/local/manifest.json`, pin source, patch list, architecture and component digests; follow `data-model.md`, entity 构建清单, fields 应用版本、上游提交、补丁列表、组件镜像摘要、数据库大版本、支持架构.
-- [ ] T006 Add `deploy/local/compose.yml` with an isolated project, internal network, persistent database/uploads, loopback Web/API ports and no database publishing; fail on missing image digests or secrets.
-- [ ] T007 Implement serialized instance state and restrictive config storage in `apps/desktop/src/main/local-workbench/instance.ts`; follow `data-model.md`, entity 本地安装实例, fields 实例 ID、Compose 项目名、版本、端口、网络策略、本地配置、密钥文件 and its state transitions.
+- [x] T005 Define the versioned release manifest in `apps/desktop/resources/local/release.json` (generated, not committed), pin source, patch list, architecture and component digests; follow `data-model.md`, entity 构建清单, fields 应用版本、上游提交、补丁列表、组件镜像摘要、数据库大版本、支持架构.
+- [x] T006 Add `deploy/local/compose.yml` with an isolated project, internal network, persistent database/uploads, loopback Web/API ports and no database publishing; fail on missing image digests or secrets.
+- [x] T007 Implement serialized instance state and restrictive config storage in `apps/desktop/src/main/local-workbench/config.ts`; follow `data-model.md`, entity 本地安装实例, fields 实例 ID、Compose 项目名、版本、端口、网络策略、本地配置、密钥文件 and its state transitions.
 
 ## Phase 3: US1 — Install and initialize (P1, MVP)
 
 Goal: install with explicit Docker dependency, initialize one owner and open a blank workspace.
 Independent test: clean Apple silicon Mac, one stack across repeated launches, loopback-only ports, useful missing-dependency and port-conflict errors.
 
-- [ ] T008 [P] [US1] Add local Docker context validation and lifecycle regression tests in `apps/desktop/src/main/local-workbench/manager.test.ts`.
-- [ ] T009 [US1] Implement explicit image preparation, cached startup, stop, readiness and bounded redacted diagnostics in `apps/desktop/src/main/local-workbench/manager.ts`.
-- [ ] T010 [US1] Add container-local short-lived authentication delivery in `server/cmd/local-auth/main.go`, reusing existing verification/session logic and constraining the instance owner; follow `data-model.md`, entity 本地所有者, fields 本地身份、验证码 and initialization invariants.
-- [ ] T011 [US1] Test concurrent owner initialization, expired/replayed credentials and ordinary deployment compatibility in `server/internal/handler/local_auth_test.go`.
-- [ ] T012 [US1] Add restricted, validated manager IPC in `apps/desktop/src/main/local-workbench/ipc.ts` and `apps/desktop/src/preload/index.ts`; expose only the current instance operations.
-- [ ] T013 [US1] Wire local startup, errors, service status/logs and blank-workspace initialization in `apps/desktop/src/renderer/src/local-workbench/`; document the version 1 skipped template result in `contracts/local-workbench.md`.
-- [ ] T014 [US1] Add independent application identity, storage, local endpoints and DMG packaging in `apps/desktop/electron-builder.local.yml` and `apps/desktop/scripts/package-local.mjs`, omitting agent/voice downloads.
+- [x] T008 [P] [US1] Add local Docker context validation and lifecycle regression tests in `apps/desktop/src/main/local-workbench/local-workbench.test.ts`.
+- [x] T009 [US1] Implement explicit image preparation, cached startup, stop, readiness and bounded redacted diagnostics in `apps/desktop/src/main/local-workbench/manager.ts`.
+- [x] T010 [US1] Add container-local short-lived authentication delivery in `server/cmd/local_workbench/main.go` and `server/internal/localworkbench/auth.go`, reusing existing verification/session logic and constraining the instance owner; follow `data-model.md`, entity 本地所有者, fields 本地身份、验证码 and initialization invariants.
+- [x] T011 [US1] Test concurrent owner initialization, expired/replayed credentials and ordinary deployment compatibility in `server/internal/handler/local_auth_test.go`.
+- [x] T012 [US1] Expose validated current-instance operations through native menus in `apps/desktop/src/main/local-workbench/index.ts`; the sandboxed web renderer receives no privileged IPC or preload bridge.
+- [x] T013 [US1] Wire local startup, errors, service status/logs and blank-workspace initialization in native menus in `apps/desktop/src/main/local-workbench/index.ts`; document the version 1 skipped template result in `contracts/local-workbench.md`.
+- [x] T014 [US1] Add independent application identity, storage, local endpoints and DMG packaging in `apps/desktop/electron-builder.local.yml` and `apps/desktop/scripts/package-local.mjs`, omitting agent/voice downloads.
 - [ ] T015 [US1] Record clean installation, startup, fault handling and SC-01/SC-05 evidence in `acceptance-results.md`.
 
 ## Phase 4: US2 — Offline use and reauthentication (P1)
@@ -40,9 +40,9 @@ Independent test: clean Apple silicon Mac, one stack across repeated launches, l
 Goal: cold start and log in offline, persist all core workbench operations.
 Independent test: stop services, sign out, clear caches, disconnect external network, then log in and verify tasks/comments/attachments/settings after restart.
 
-- [ ] T016 [US2] Integrate the private local credential flow into desktop sign-in via `apps/desktop/src/main/local-workbench/auth.ts`, without exposing codes in public HTTP or logs.
-- [ ] T017 [P] [US2] Audit and bundle core frontend assets and local URLs in `apps/web/next.config.ts` and `Dockerfile.web`; follow `data-model.md`, entity 附件与本地资源, fields 运行期配置、核心静态资源.
-- [ ] T018 [US2] Add offline cold-start and persistence scenarios in `e2e/local-workbench.spec.ts`, scoping database fixtures to their workspace and never executing installed agent CLIs.
+- [x] T016 [US2] Integrate the private local credential flow into desktop sign-in via `apps/desktop/src/main/local-workbench/manager.ts` and `index.ts`, without exposing codes in public HTTP or logs.
+- [x] T017 [P] [US2] Audit and bundle core frontend assets and local URLs in `apps/web/next.config.ts` and `Dockerfile.web`; follow `data-model.md`, entity 附件与本地资源, fields 运行期配置、核心静态资源.
+- [x] T018 [US2] Add offline cold-start and persistence scenarios in `e2e/local-workbench.runtime.mjs` (explicit Docker opt-in), scoping database fixtures to their workspace and never executing installed agent CLIs.
 - [ ] T019 [US2] Record SC-02 and restart persistence evidence, including attachment checksums and existing run fixtures, in `acceptance-results.md`.
 
 ## Phase 5: US3 — Maintenance and recovery (P1)
@@ -50,27 +50,27 @@ Independent test: stop services, sign out, clear caches, disconnect external net
 Goal: consistent backups and staged restore/upgrade with failure recovery and explicit uninstall choices.
 Independent test: compare fixture IDs/fields and attachment hashes after restore and upgrade; interrupt maintenance and verify original data; test both uninstall paths.
 
-- [ ] T020 [P] [US3] Add corruption, traversal, compatibility and interrupted-maintenance tests in `apps/desktop/src/main/local-workbench/maintenance.test.ts`.
-- [ ] T021 [US3] Implement stopped-writer database/uploads/config archives in `apps/desktop/src/main/local-workbench/backup.ts`; follow `data-model.md`, entity 备份归档, fields 版本清单、逻辑库备份、附件、恢复必需的配置和密钥 and archive validation/exclusion constraints; 附件与本地资源 fields 相对路径、长度、摘要.
-- [ ] T022 [US3] Implement isolated restore preflight, validation and recoverable switching in `apps/desktop/src/main/local-workbench/restore.ts`, requiring reauthentication and explicit replacement confirmation.
-- [ ] T023 [US3] Implement staged same-PostgreSQL-major upgrades and rollback in `apps/desktop/src/main/local-workbench/upgrade.ts`, preserving the original instance until successful verification.
-- [ ] T024 [US3] Wire file selection, maintenance progress and keep/delete uninstall choices in `apps/desktop/src/renderer/src/local-workbench/`, limiting deletion to instance-owned data and requiring explicit confirmation.
-- [ ] T025 [US3] Record SC-03 fixtures, upgrade versions, failure recovery and both uninstall results in `acceptance-results.md`.
+- [x] T020 [P] [US3] Add corruption, traversal, compatibility and interrupted-maintenance tests in `apps/desktop/src/main/local-workbench/local-workbench.test.ts` and `e2e/local-workbench.runtime.mjs`.
+- [x] T021 [US3] Implement stopped-writer database/uploads/config archives in `apps/desktop/src/main/local-workbench/backup.ts`; follow `data-model.md`, entity 备份归档, fields 版本清单、逻辑库备份、附件、恢复必需的配置和密钥 and archive validation/exclusion constraints; 附件与本地资源 fields 相对路径、长度、摘要.
+- [x] T022 [US3] Implement isolated restore preflight, validation and recoverable switching in `apps/desktop/src/main/local-workbench/restore.ts`, requiring reauthentication and explicit replacement confirmation.
+- [x] T023 [US3] Implement staged same-PostgreSQL-major upgrades and rollback in `apps/desktop/src/main/local-workbench/restore.ts` and `index.ts`, preserving the original instance until successful verification.
+- [x] T024 [US3] Wire file selection, maintenance progress and keep/delete uninstall choices in native menus in `apps/desktop/src/main/local-workbench/index.ts`, limiting deletion to instance-owned data and requiring explicit confirmation.
+- [x] T025 [US3] Record SC-03 fixtures, upgrade versions, failure recovery and both uninstall results in `acceptance-results.md`.
 
 ## Phase 6: US4 — Outbound traffic controls (P1)
 
 Goal: zero official business/telemetry traffic and independent default-off update/download controls.
 Independent test: capture desktop, frontend, backend and container traffic for installation, initialization, core work, errors and idle timers with each control disabled.
 
-- [ ] T026 [P] [US4] Inventory outbound entry points and allowed installation-only requests in `outbound-audit.md`, citing source locations and separating initial image preparation.
-- [ ] T027 [US4] Enforce local telemetry/analytics/error-reporting settings in `deploy/local/compose.yml`, `apps/desktop/src/main/local-workbench/network.ts` and relevant web/backend initialization.
-- [ ] T028 [US4] Add independent default-off update/resource controls and constrained request destinations in `apps/desktop/src/main/local-workbench/network.ts`; do not use the official updater feed.
+- [x] T026 [P] [US4] Inventory outbound entry points and allowed installation-only requests in `outbound-audit.md`, citing source locations and separating initial image preparation.
+- [x] T027 [US4] Enforce local telemetry/analytics/error-reporting settings in `deploy/local/compose.yml`, `apps/desktop/src/main/local-workbench/index.ts`, `request.ts` and `online.ts` and relevant web/backend initialization.
+- [x] T028 [US4] Add independent default-off update/resource controls and constrained request destinations in `apps/desktop/src/main/local-workbench/index.ts`, `request.ts` and `online.ts`; do not use the official updater feed.
 - [ ] T029 [US4] Verify prohibited requests are blocked across desktop sessions and container routes; record SC-04 capture results and redacted evidence in `acceptance-results.md`.
 
 ## Phase 7: Verification and internal delivery
 
-- [ ] T030 Update every affected locale in `apps/docs/content/docs/` after searching feature/old terms; follow the default-off feature flag exception where applicable.
-- [ ] T031 Run frontend, Go, script and UI token checks required by `AGENTS.md`; record exact exit codes and report locations in `development-log.md`.
+- [x] T030 Update every affected locale in `apps/docs/content/docs/` after searching feature/old terms; follow the default-off feature flag exception where applicable.
+- [x] T031 Run frontend, Go, script and UI token checks required by `AGENTS.md`; record exact exit codes and report locations in `development-log.md`.
 - [ ] T032 Build local arm64 images/DMG, verify embedded endpoints and license/NOTICE/EE/third-party attribution materials, then verify signing, notarization and clean-machine acceptance in `acceptance-results.md`.
 - [ ] T033 Update `tasks.md`, commit all review inputs, export the development reference, save/read back `review_handoff` and transition to review only after mandatory checks pass.
 
@@ -86,3 +86,9 @@ Setup → foundation → US1 → US2. US3 depends on US1 state/lifecycle and the
 ## Implementation strategy
 
 First establish the runtime/isolation proof, then deliver US1 as the first executable increment. Add offline operation, maintenance and outbound controls, preserving all acceptance criteria. A checkbox represents verified completion only. External prerequisites or failed foundational checks remain unchecked and are recorded as blockers; they do not count as a review-ready implementation. Optional after_implement Review Gate is reserved for the review agent.
+
+## Delivery checkpoint
+
+Implementation paths above now refer to the actual files. Native menu actions call the manager directly; the remote web renderer has no privileged bridge. The release manifest is generated from a clean committed source tree and bundled with fixed image IDs. Backups are private directory bundles, selected with the native folder picker. Upgrade reuses the staged restore pipeline.
+
+T015, T019 and T029 remain open: development-host integration evidence does not establish clean-machine installation, complete external-network disconnection, second-machine isolation or all-process traffic capture. T032 remains open: the ad-hoc signed smoke DMG passes local integrity checks, but no Developer ID identity is available and notarization/Gatekeeper acceptance did not run. T033 remains open until these requirements pass or the requester explicitly defers them. See `acceptance-results.md` and `outbound-audit.md`.

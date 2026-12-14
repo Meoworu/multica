@@ -13,3 +13,11 @@
 ## 本地身份与模板
 
 管理器按安装实例授权一次性凭据交付，后端使用现有用户与会话体系。身份建立完成后，接口允许创建或继续进入空白工作区。工作区初始化的扩展点约定版本 `1`，输入包括已授权工作区 ID、初始化请求幂等键及可选模板标识。当前交付只接受空白初始化，未配置模板时返回 `skipped` 并进入工作区。未来模板适配器使用相同入口并扩展结果，失败可重试、不得影响已持久化的身份或工作区。
+
+## Implemented version 1 boundary
+
+Native menus invoke the instance manager directly. The sandboxed web window receives no privileged renderer IPC or preload bridge. The manager serializes maintenance and lifecycle changes; file choices and destructive confirmations remain native dialogs.
+
+`initializeBlankWorkspace(manager, cookies, templateId?)` uses the private local session, selects an existing accessible workspace or creates the instance's stable blank workspace, and marks onboarding `skip_existing`. It returns `{ version: 1, workspaceId, requestId, status: "skipped", path }`; `requestId` is the installation instance ID. A nonempty template ID is rejected before modification. The current entry creates no runtime and imports no template. Failed/malformed workspace responses stop initialization rather than create a duplicate workspace.
+
+Backups are versioned private directory bundles ending in `.multicabackup`. Restore and upgrade share the same validated staging pipeline. The installer ships no optional update/resource feed; the independent switches are default-off and only an explicit native action can request a publisher-pinned HTTPS source supplied by a future installer.
