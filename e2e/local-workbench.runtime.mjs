@@ -117,8 +117,19 @@ try {
         return route.continue();
       });
       const page = await context.newPage();
+      page.on("websocket", (socket) => {
+        const url = new URL(socket.url());
+        requests.push({ scheme: url.protocol, host: url.hostname, port: url.port, path: url.pathname });
+        if (url.hostname !== "127.0.0.1" || ![String(manager.instance.webPort), String(manager.instance.apiPort)].includes(url.port)) outside.push(url.hostname);
+      });
       await page.goto(`${manager.url}/${workspace.slug}/issues`, { waitUntil: "domcontentloaded", timeout: 60_000 });
       await page.getByText("Local persistence fixture", { exact: true }).first().waitFor({ timeout: 60_000 });
+      await page.evaluate((workspaceId) => new Promise((resolve, reject) => {
+        const socket = new WebSocket(`ws://${location.host}/ws?workspace_id=${encodeURIComponent(workspaceId)}`);
+        const timeout = setTimeout(() => { socket.close(); reject(new Error("Local WebSocket upgrade timed out")); }, 15_000);
+        socket.onopen = () => { clearTimeout(timeout); socket.close(); resolve(true); };
+        socket.onerror = () => { clearTimeout(timeout); reject(new Error("Local WebSocket upgrade failed")); };
+      }), workspace.id);
       await page.screenshot({ path: join(root, ".multica/local-workbench.png"), fullPage: true });
       await writeFile(join(root, ".multica/local-network-capture.json"), JSON.stringify({ outside, requests }, null, 2));
       assert.deepEqual(outside, []);

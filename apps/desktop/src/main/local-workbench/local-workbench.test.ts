@@ -47,7 +47,7 @@ describe("local instance configuration", () => {
     const pending = manager.exclusive(() => new Promise<void>((resolve) => { finish = resolve; }));
     await expect(manager.exclusive(async () => {})).rejects.toThrow("Another");
     finish(); await pending;
-    await expect(manager.exclusive(async () => { throw new Error("fixture"); })).rejects.toThrow("fixture");
+    await expect(manager.exclusive(() => { throw new Error("fixture"); })).rejects.toThrow("fixture");
     await expect(manager.exclusive(async () => "ready")).resolves.toBe("ready");
   });
 });

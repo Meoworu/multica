@@ -31,7 +31,7 @@ export class LocalManager {
   async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error("Another local maintenance operation is running. Please wait.");
     this.busy = true;
-    const result = operation();
+    const result = Promise.resolve().then(operation);
     this.running = result;
     try { return await result; } finally { this.busy = false; this.running = undefined; }
   }
@@ -122,10 +122,17 @@ export class LocalManager {
   }
 
   async stop(): Promise<void> {
-    for (const relay of this.relays.splice(0)) await relay.close();
-    await this.compose(["stop"], 120_000);
-    this.state = "stopped";
-    this.note("Local services stopped; data retained");
+    this.state = "maintenance";
+    try {
+      for (const relay of this.relays.splice(0)) await relay.close();
+      await this.compose(["stop"], 120_000);
+      this.state = "stopped";
+      this.note("Local services stopped; data retained");
+    } catch (error) {
+      this.state = "error";
+      this.note("Stopping services failed; check Docker Desktop and retry");
+      throw error;
+    }
   }
 
   async signIn(): Promise<string[]> {

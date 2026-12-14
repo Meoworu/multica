@@ -91,6 +91,7 @@ export async function backup(manager: LocalManager, destination: string): Promis
   if (manager.state !== "ready") throw new Error("Start the workbench before backing it up");
   await mkdir(destination, { mode: 0o700 });
   manager.state = "maintenance";
+  let outcome: { ok: true } | { ok: false; error: unknown } = { ok: true };
   try {
     await manager.compose(["stop", "frontend", "backend"]);
     const child = manager.docker.stream(["exec", await manager.container("postgres"), "pg_dump", "-U", "multica", "-d", "multica", "-Fc", "--no-owner",
@@ -111,8 +112,8 @@ export async function backup(manager: LocalManager, destination: string): Promis
     for (const path of paths) files.push({ path, size: (await lstat(join(destination, path))).size, sha256: await fileDigest(join(destination, path)) });
     await writePrivateJSON(join(destination, "manifest.json"), { schema: 1, release: manager.instance.release, files });
     manager.note("Consistent local backup completed");
-  } finally {
-    try { await manager.compose(["start", "backend", "frontend"]); manager.state = "ready"; }
-    catch (error) { manager.state = "error"; throw error; }
-  }
+  } catch (error) { outcome = { ok: false, error }; }
+  try { await manager.compose(["start", "backend", "frontend"]); manager.state = "ready"; }
+  catch (error) { manager.state = "error"; throw error; }
+  if (!outcome.ok) throw outcome.error;
 }

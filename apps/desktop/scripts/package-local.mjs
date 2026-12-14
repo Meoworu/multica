@@ -17,6 +17,9 @@ const resourcesOnly = process.argv.includes("--resources-only");
 function run(command, args, cwd = root) {
   return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 }
+function buildStep(args) {
+  execFileSync("pnpm", args, { cwd: desktop, stdio: "inherit" });
+}
 if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Build the local edition on an Apple silicon Mac");
 const head = run("git", ["rev-parse", "HEAD"]);
 const upstream = "02ca98ad7d42814f01e632afb1bc457109caf689";
@@ -25,6 +28,9 @@ function verifySource() {
   if (run("git", ["rev-parse", "HEAD"]) !== head || run("git", ["status", "--porcelain"])) throw new Error("Source changed during packaging; commit changes and rebuild");
 }
 verifySource();
+if (!smoke && !resourcesOnly && !run("security", ["find-identity", "-v", "-p", "codesigning"]).includes("Developer ID Application:")) {
+  throw new Error("A valid Developer ID Application signing identity is required. Configure organization signing and notarization, or use --smoke for local verification.");
+}
 const context = run("docker", ["context", "show"]);
 if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith("unix://")) throw new Error("Remote Docker is not supported");
 const endpoint = JSON.parse(run("docker", ["context", "inspect", context, "--format", "{{json .Endpoints.docker.Host}}"]));
@@ -71,9 +77,14 @@ await pipeline(saved.stdout, createGzip(), createWriteStream(resolve(resources, 
 if ((await completed)[0] !== 0) throw new Error("Bundling local images failed");
 if (!resourcesOnly) {
   verifySource();
-  run("pnpm", ["exec", "electron-vite", "build", "--config", "electron.vite.local.config.ts"], desktop);
-  const overrides = smoke ? ["-c.mac.identity=null", "-c.mac.notarize=false"] : [];
-  run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.local.yml", `-c.extraMetadata.version=${version}`, "--mac", "--arm64", "--publish", "never", ...overrides], desktop);
+  buildStep(["exec", "electron-vite", "build", "--config", "electron.vite.local.config.ts"]);
+  const overrides = smoke ? ["-c.mac.identity=-", "-c.mac.notarize=false"] : [];
+  buildStep(["exec", "electron-builder", "--config", "electron-builder.local.yml", `-c.extraMetadata.version=${version}`, "--mac", "--arm64", "--publish", "never", ...overrides]);
+  if (!smoke) {
+    run("codesign", ["--verify", "--deep", "--strict", resolve(desktop, "dist/local/mac-arm64/Multica Local.app")]);
+    run("xcrun", ["stapler", "validate", resolve(desktop, `dist/local/multica-local-${version}-mac-arm64.dmg`)]);
+    run("spctl", ["--assess", "--type", "execute", resolve(desktop, "dist/local/mac-arm64/Multica Local.app")]);
+  }
 }
 verifySource();
-console.log(`Local release ${head} prepared${smoke ? " (unsigned smoke build; not distribution acceptance)" : ""}`);
+console.log(`Local release ${head} prepared${smoke ? " (ad-hoc signed smoke build; not distribution acceptance)" : ""}`);
