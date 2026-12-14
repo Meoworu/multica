@@ -51,6 +51,10 @@ The fixture removes only its own instance projects and data. Its synthetic scree
 
 Do not treat these partial results as approval to release. Formal Review Gate remains for the review agent. Mandatory external acceptance can only be deferred by an explicit requester decision.
 
+## Approved review sequence
+
+On 2026-12-14 the requester explicitly accepted proceeding with code review first, followed by installation and acceptance using the internal smoke-test package. Developer ID signing and Apple notarization are deferred until formal distribution is needed. Clean-machine packaged installation, complete external-network disconnection, second-machine isolation, packaged maintenance and the combined desktop/backend/container traffic capture remain required at acceptance after review. They are deferred from the code-review entry gate, not waived or recorded as passed. Existing integration and automated-check evidence is unchanged. Review may proceed with these disclosed limitations; successful review alone does not complete acceptance.
+
 ## Download and reconstruction
 
 The issue delivery uses six parts because the complete DMG exceeds the per-file attachment limit. Download all `.part01` through `.part06`, `SHA256SUMS.txt` and `reassemble.command` into one directory, then run `bash reassemble.command`. The script validates every part, concatenates in order and validates the original DMG hash. It does not install software or change Gatekeeper settings. The reconstructed image is the same ad-hoc signed smoke build described above.

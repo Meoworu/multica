@@ -155,3 +155,9 @@ The historical-record test creates only a terminal synthetic database row and do
 ### Remaining release acceptance
 
 See `acceptance-results.md` and `outbound-audit.md`. Signing credentials are absent, so formal signed/notarized distribution is blocked. Clean-Mac packaged launch, complete external disconnection, second-machine access checks and a joint desktop/backend/container traffic capture remain unexecuted. Formal Review Gate was intentionally not run by development. Until the requester explicitly defers these requirements or supplies an approved environment, do not mark the issue review-ready or accepted. No review override is approved by this agent.
+
+## Authorized code-review handoff
+
+On 2026-12-14 the requester accepted the proposed sequence: code review, then internal test-package installation/acceptance, then completion. Formal signing/notarization are deferred until a formal distribution is needed. The real-machine installation, offline, isolation, maintenance and combined traffic checks remain open for acceptance after review; no new pass result or Review Gate override is asserted.
+
+This handoff changes only task/evidence documentation. Product source remains `1651eee2029d9eda9e69d3ab1749ffd0f0222644`; the prior automated and integration checks recorded above are reused without rerunning unchanged code. `git diff --check` passes for the documentation changes. The fixed implementation base remains `962d55abc1839aae60b056430c996c8160651009`. Review inputs are this feature directory's spec/plan/tasks, acceptance report and outbound audit plus the committed implementation and tests. The local development reference and issue `review_handoff` metadata identify the final documentation-inclusive HEAD and preserve the deferred checks explicitly. No product rebuild, remote push or PR is needed for this documentation-only handoff. Formal review belongs to the code reviewer.

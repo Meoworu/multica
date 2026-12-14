@@ -72,7 +72,7 @@ Independent test: capture desktop, frontend, backend and container traffic for i
 - [x] T030 Update every affected locale in `apps/docs/content/docs/` after searching feature/old terms; follow the default-off feature flag exception where applicable.
 - [x] T031 Run frontend, Go, script and UI token checks required by `AGENTS.md`; record exact exit codes and report locations in `development-log.md`.
 - [ ] T032 Build local arm64 images/DMG, verify embedded endpoints and license/NOTICE/EE/third-party attribution materials, then verify signing, notarization and clean-machine acceptance in `acceptance-results.md`.
-- [ ] T033 Update `tasks.md`, commit all review inputs, export the development reference, save/read back `review_handoff` and transition to review only after mandatory checks pass.
+- [x] T033 Update `tasks.md`, commit all review inputs, export the development reference, save/read back `review_handoff` and transition to review after automated checks pass, with the requester's explicitly deferred acceptance checks disclosed.
 
 ## Dependencies and parallel execution
 
@@ -91,4 +91,4 @@ First establish the runtime/isolation proof, then deliver US1 as the first execu
 
 Implementation paths above now refer to the actual files. Native menu actions call the manager directly; the remote web renderer has no privileged bridge. The release manifest is generated from a clean committed source tree and bundled with fixed image IDs. Backups are private directory bundles, selected with the native folder picker. Upgrade reuses the staged restore pipeline.
 
-T015, T019 and T029 remain open: development-host integration evidence does not establish clean-machine installation, complete external-network disconnection, second-machine isolation or all-process traffic capture. T032 remains open: the ad-hoc signed smoke DMG passes local integrity checks, but no Developer ID identity is available and notarization/Gatekeeper acceptance did not run. T033 remains open until these requirements pass or the requester explicitly defers them. See `acceptance-results.md` and `outbound-audit.md`.
+T015, T019 and T029 remain open: development-host integration evidence does not establish clean-machine installation, complete external-network disconnection, second-machine isolation or all-process traffic capture. T032 remains open: the ad-hoc signed smoke DMG passes local integrity checks, but no Developer ID identity is available and notarization/Gatekeeper acceptance did not run. On 2026-12-14 the requester explicitly accepted code review first, followed by internal test-package acceptance. Signing/notarization are deferred until formal distribution; the remaining real-machine checks are deferred to acceptance after review, not waived. T033 records the version handoff under that authorization. See `acceptance-results.md` and `outbound-audit.md`.
