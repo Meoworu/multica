@@ -13,9 +13,9 @@ Spec Kit Codex integration: 1.5.0. Review Gate: 1.1.0; formal review belongs to 
 
 No user story implementation starts until the local runtime and isolation assumptions have been exercised.
 
-- [ ] T004 Exercise loopback publishing, container connectivity and denied external access on the target Docker engine; record the commands, exit codes and results in `development-log.md`.
+- [x] T004 Exercise loopback publishing, container connectivity and denied external access on the target Docker engine; record the commands, exit codes and results in `development-log.md`.
 
-  Resume checkpoint: host disk capacity recovered; the Docker engine now times out or returns API 500. See `development-log.md` before retrying T004. No runtime proof has passed yet.
+  Resume checkpoint: Docker recovered after the authorized restart. Direct publishing on an internal network did not expose a port; the plan's host-proxy alternative passed the preliminary IPv4 proof in `network-proof.py`. Production HTTP/WebSocket relaying and full application acceptance remain future work.
 
 - [ ] T005 Define the versioned release manifest in `deploy/local/manifest.json`, pin source, patch list, architecture and component digests; follow `data-model.md`, entity 构建清单, fields 应用版本、上游提交、补丁列表、组件镜像摘要、数据库大版本、支持架构.
 - [ ] T006 Add `deploy/local/compose.yml` with an isolated project, internal network, persistent database/uploads, loopback Web/API ports and no database publishing; fail on missing image digests or secrets.

@@ -85,3 +85,36 @@ T004 remains blocked before any network/container proof can run. Docker Desktop 
 - `git diff --check`: exit 0. The assigned branch and required starting-commit ancestry were confirmed.
 
 The host disk and toolchain blockers recorded in the previous iteration are resolved. Docker engine recovery is the remaining immediate prerequisite for T004. Product tests/builds and all five success criteria remain unverified. Only this record and the task checkpoint were edited; no product implementation or review handoff was produced. Issue status remains `blocked` and ownership remains with the user, as directed by the current turn.
+
+## Authorized Docker recovery and foundation experiment
+
+The user explicitly confirmed restarting Docker Desktop. This iteration started at `8103e182d30c7cd4d1f0c5f0740835d063a888b0` on the same assigned branch with a clean worktree. The fixed implementation base remains unchanged. The supplied issue delta confirmed no other changes; the current turn requires leaving status and ownership to the user unless explicitly asked to change them.
+
+| Command/check | Result | Exit code |
+| --- | --- | --- |
+| Spec Kit implementation prerequisite check, explicit feature directory | Approved spec, plan and tasks resolved | 0 |
+| `docker desktop restart --timeout 120` | Graceful stop deadline exceeded; backend processes remained | 1 |
+| `docker desktop stop --force --timeout 60` | Docker's supported forced stop completed | 0 |
+| `docker desktop start --timeout 120` | Startup completed | 0 |
+| `docker version --format '{{.Server.Version}}'` | Engine 29.8.0 available again | 0 |
+| `docker info --format '{{.OSType}}/{{.Architecture}}'` | linux/aarch64 | 0 |
+| Frozen dependency install via pinned pnpm 10.28.2 | New isolated worktree prepared from cache; lockfile unchanged | 0 |
+| Probe with direct port publication on an internal network | `docker port` reported no published port | 1 |
+| `python3 specs/001-local-macos-workbench/network-proof.py` | Host stdio relay and internal-network assertions passed; owned resources removed | 0 |
+| Docker network/container listing filtered by `quna10.probe` label | No remaining probe resources | 0 each |
+
+Disk preflight reported about 31 GiB available. No Docker factory reset or data deletion was performed. Existing images were still listed after recovery; this does not assert application data correctness in unrelated projects.
+
+### Network result and implementation consequence
+
+The approved plan anticipated that internal Docker networking might not support host port publication and explicitly allowed a local proxy while retaining the isolation requirements. The initial probe confirmed this limitation on the current engine: passing a loopback port mapping to a container attached only to an internal network did not publish the port.
+
+The alternate proof uses a host socket bound only to `127.0.0.1`, forwarding a synthetic Redis PING over `docker exec` standard input/output into an internal container. A second internal container can reach the service; the host relay returns PONG. The network has no default IPv4 route and the external IPv4 TCP probe is denied. These four assertions pass. Probe names and labels are unique, cleanup targets only probe-owned resources, and neither test uses a business database or stored user content.
+
+This verifies the feasibility of the plan's host-proxy alternative; it does **not** implement the production relay, streaming HTTP, WebSockets, authenticated IPC, local login, maintenance or egress controls for the workbench. T004 is complete as a foundation experiment, while T005–T033 remain incomplete. Production relay work must preserve a fixed destination allowlist, lifetime/concurrency limits and loopback binding, with HTTP/WebSocket tests before application acceptance. SC-01–SC-05 remain unverified.
+
+The repeatable experiment is `network-proof.py` in this feature directory. It requires Python 3, a healthy local Docker engine and the already-cached `redis:7-alpine` image; it does not pull images or install a runtime dependency for the product. It temporarily creates and removes only labeled test containers and a test network. Do not execute it against a remote Docker context.
+
+The saved probe rejects non-Unix Docker endpoints before creating resources and explicitly verifies that IPv6 is disabled on the experimental network. It was rerun after these safeguards were added.
+
+The upstream backend baseline image was also built successfully with `docker build --pull --tag multica-local-api:quna10-base --file Dockerfile .` (exit 0). Its source was the unmodified product tree at this iteration's starting commit. This checks Docker's image-building path; it is **not** a local-edition image or a release artifact. No frontend or DMG build, product tests, full offline flow, restore/upgrade or workbench outbound acceptance ran. No image was pushed. Docker recovery and T004 are complete; product implementation resumes at T005 under the development workflow.
