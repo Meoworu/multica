@@ -2,7 +2,11 @@
 
 Date: 2026-12-14. This is development evidence, not a formal review or distribution approval.
 
-## Artifact identity
+## Current repair artifact
+
+The current internal test package is `0.15.1-local.14`, built from `de1d973b7477957fcdcb9d3a76ef28c369553e5d`, and supersedes `0.15.1-local.11`. Size: 438260145 bytes. SHA-256: `53502916a63a89c7c646bb1c3e94b6591b155796a35e444f50d2f79f8ff9428b`. It fixes the snapshot-to-activation write window and retries unhealthy services. Actual Docker upgrade from local.11, core persistence, historical execution preservation, failure recovery and the browser capture pass again. See `review-repair-1.md` for current checks and limits. It remains ad-hoc signed and unnotarized; the approved acceptance deferrals remain in force.
+
+## Initial artifact identity (superseded)
 
 - Product source: `1651eee2029d9eda9e69d3ab1749ffd0f0222644`.
 - Upstream: `02ca98ad7d42814f01e632afb1bc457109caf689` (0.15.1).
