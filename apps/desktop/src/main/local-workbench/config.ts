@@ -112,17 +112,18 @@ export async function writePrivateJSON(path: string, value: unknown): Promise<vo
 
 export async function loadInstance(root: string, release: LocalRelease): Promise<LocalInstance> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  try {
-    const instance = parseInstance(JSON.parse(await readFile(join(root, "instance.json"), "utf8")));
-    // Confirm the selected directory entry before allowing a restarted instance
-    // to accept writes, including after an interrupted activation or rollback.
-    const directory = await open(root, "r");
-    try { await directory.sync(); } finally { await directory.close(); }
-    return instance;
-  } catch (error) {
+  let serialized: string;
+  try { serialized = await readFile(join(root, "instance.json"), "utf8"); }
+  catch (error) {
     if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
     const instance = newInstance(release);
     await writePrivateJSON(join(root, "instance.json"), instance);
     return instance;
   }
+  const instance = parseInstance(JSON.parse(serialized));
+  // Only a missing configuration file initializes an identity. A failure to
+  // confirm an existing directory entry must preserve it and block startup.
+  const directory = await open(root, "r");
+  try { await directory.sync(); } finally { await directory.close(); }
+  return instance;
 }

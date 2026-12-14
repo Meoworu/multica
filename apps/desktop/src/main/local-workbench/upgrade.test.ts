@@ -205,3 +205,15 @@ it("keeps recovery and restart stopped while directory durability cannot be conf
   expect(restarted).toEqual(f.previous);
   expect(await f.records()).toEqual(["retained-record", "after-durable-recovery"]);
 });
+
+it("does not initialize another identity when confirming an existing selection fails with ENOENT", async () => {
+  const f = await fixture();
+  const realOpen = actualFilesystem.open;
+  vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+    const handle = await realOpen(...args);
+    if (String(args[0]) === f.manager.root) vi.spyOn(handle, "sync").mockRejectedValue(Object.assign(new Error("Synthetic directory entry failure"), { code: "ENOENT" }));
+    return handle;
+  });
+  await expect(loadInstance(f.manager.root, release)).rejects.toThrow("directory entry failure");
+  expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"))).toEqual(f.previous);
+});

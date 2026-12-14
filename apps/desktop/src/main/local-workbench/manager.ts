@@ -1,11 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { LocalDocker } from "./docker";
-import { loadInstance, writePrivateJSON, type LocalInstance, type LocalRelease } from "./config";
+import { parseInstance, writePrivateJSON, type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
 import { localRequest } from "./request";
 
@@ -31,7 +31,7 @@ export class LocalManager {
     this.state = "error";
     try {
       await writePrivateJSON(join(this.root, "instance.json"), previous);
-      const persisted = await loadInstance(this.root, previous.release);
+      const persisted = parseInstance(JSON.parse(await readFile(join(this.root, "instance.json"), "utf8")));
       if (JSON.stringify(persisted) !== JSON.stringify(previous)) throw new Error("Active instance changed during recovery");
       this.pendingRecovery = undefined;
       this.state = "stopped";
