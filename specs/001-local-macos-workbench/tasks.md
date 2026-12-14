@@ -111,4 +111,4 @@ T015, T019 and T029 remain open: development-host integration evidence does not 
 
 - [x] R009 Persist original/candidate configurations and an unresolved activation decision before replacing the selector. Retain the settled decision as authoritative; cold load resolves pending decisions before startup.
 - [x] R010 Add old-backup/newer-original data with selector-sync plus pre-rename rollback faults, failed cold recovery, fresh-manager restart, committed-decision recovery and malformed-journal regressions. Local suite: 26 passed.
-- [ ] R011 Run the extended real Docker double-fault/cold-start fixture, rebuild the internal smoke artifact, record check exits and export/read back the next review handoff without changing review-cycle history.
+- [x] R011 Run the extended real Docker double-fault/cold-start fixture, rebuild the internal smoke artifact, record check exits and export/read back the next review handoff without changing review-cycle history. See `review-repair-3.md`; replacement version is `0.15.1-local.19`.

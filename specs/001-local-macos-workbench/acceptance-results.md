@@ -2,7 +2,11 @@
 
 Date: 2026-12-14. This is development evidence, not a formal review or distribution approval.
 
-## Current repair 2 artifact
+## Current repair 3 artifact
+
+The current internal package is `0.15.1-local.19`, source `ec893d67245f994e78c0d83e1db7cf428db37ec5`, superseding local.17. Size: 451063788 bytes. SHA-256: `03654aeadb8b9705daf77d12232a7a9ce5ac481f988093f5c0919fb95d5546b9`. Private original/candidate activation decisions now survive process restart. Targeted real-file and actual Docker double-fault/cold-start checks preserve records acknowledged after an older backup and after recovery. Resource/image build, signed application folder, direct HFS+ compressed DMG, mounted signature/version and part hashes all pass. See `review-repair-3.md`. Existing signing and internal real-machine acceptance deferrals remain unchanged.
+
+## Previous repair 2 artifact (superseded)
 
 The current internal package is `0.15.1-local.17`, source `417dfb2123defe253b573994a13685d6d5710286`, superseding local.14. Size: 457469679 bytes. SHA-256: `8da62c70941b55d30a9b6896f7f056bd1a6f5266ae89957df98cc6cbb083d439`. It confirms durable instance selection before recovery resumes writers. Filesystem fault/restart regressions and real Docker post-rollback writes across reload pass. The normal DMG helper ran out of disk space; direct compressed image creation from the signed app, mounted signature/release verification and part hashes pass. See `review-repair-2.md` for exact exits, including the failed helper. Existing internal acceptance and signing deferrals remain unchanged.
 
