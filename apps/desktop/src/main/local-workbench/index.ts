@@ -151,6 +151,7 @@ app.on("before-quit", (event) => {
 const boot = app.whenReady().then(async () => {
   await mkdir(root, { recursive: true, mode: 0o700 });
   preferences = await onlinePreferences(root);
+  await session.defaultSession.setProxy({ mode: "direct" });
   // This partition has no cloud session, updater, agent runtime or external navigation.
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     try {

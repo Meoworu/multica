@@ -2,6 +2,7 @@ import { parseWithFallback } from "@multica/core/api/schema";
 import { WorkspaceListItemSchema } from "@multica/core/api/schemas";
 import { paths } from "@multica/core/paths";
 import type { LocalManager } from "./manager";
+import { localRequest } from "./request";
 
 interface Workspace { id: string; slug: string; name: string; created_at: string }
 export interface BlankInitialization {
@@ -18,9 +19,9 @@ export async function initializeBlankWorkspace(manager: LocalManager, cookies: s
   const csrf = cookies.find((header) => header.startsWith("multica_csrf_session=")) ?? cookies.find((header) => header.startsWith("multica_csrf="));
   const token = csrf?.split(";")[0].split("=").slice(1).join("=") ?? "";
   const request = async (path: string, method = "GET", body?: unknown) => {
-    const response = await fetch(`${manager.apiURL}${path}`, {
+    const response = await localRequest(`${manager.apiURL}${path}`, {
       method, headers: { Cookie: cookie, Origin: manager.url, "X-CSRF-Token": token, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+      body: body === undefined ? undefined : JSON.stringify(body), timeout: 15_000,
     });
     if (!response.ok) throw new Error("Blank workspace initialization failed. Local data was retained; retry Sign In.");
     return response;

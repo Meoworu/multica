@@ -10,8 +10,8 @@ import { build } from "esbuild";
 if (process.env.MULTICA_RUN_LOCAL_WORKBENCH_TEST !== "1") throw new Error("Set MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 for this isolated Docker fixture");
 const root = resolve(import.meta.dirname, "..");
 const scratch = await mkdtemp(join(root, ".multica/runtime-"));
-await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/docker.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
-const { parseRelease, newInstance, writePrivateJSON, findLocalDocker, LocalManager, backup, restore, initializeBlankWorkspace } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
+await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/docker.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
+const { parseRelease, newInstance, writePrivateJSON, findLocalDocker, LocalManager, backup, restore, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
 const resources = join(root, "apps/desktop/resources/local");
 const release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
 const data = join(scratch, "data");
@@ -34,6 +34,7 @@ let cookie = "";
 let csrf = "";
 let workspace;
 let authCookies = [];
+let removed = false;
 async function login() {
   const headers = await manager.signIn();
   authCookies = headers;
@@ -123,12 +124,20 @@ try {
       assert.deepEqual(outside, []);
     } finally { await browser.close(); }
   }
-  console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, backup/restore, staged-failure rollback and corrupt-backup preservation; source ${previous.head} -> ${release.head}`);
+  await removeInstallation(manager, "keep");
+  assert.equal(JSON.parse(await readFile(join(data, "instance.json"), "utf8")).id, manager.instance.id);
+  await manager.start(); await login();
+  assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+  await removeInstallation(manager, "delete");
+  removed = true;
+  await assert.rejects(readFile(join(data, "instance.json")));
+  assert.ok(await readFile(manifestPath));
+  console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, backup/restore, staged-failure rollback, corrupt-backup preservation and keep/delete uninstall; source ${previous.head} -> ${release.head}`);
 } finally {
-  try { await manager.stop(); } finally {
+  try { if (!removed) await manager.stop(); } finally {
     projects.add(manager.project);
-    for (const id of await readdir(join(data, "instances"))) if (/^[a-f0-9]{32}$/.test(id)) projects.add(`multica-local-${id}`);
-    for (const project of projects) {
+    if (!removed) for (const id of await readdir(join(data, "instances"))) if (/^[a-f0-9]{32}$/.test(id)) projects.add(`multica-local-${id}`);
+    for (const project of removed ? [] : projects) {
       const current = manager.instance;
       manager.instance = { ...current, id: project.replace("multica-local-", "") };
       try { await manager.compose(["down"]); } finally { manager.instance = current; }

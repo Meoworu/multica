@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { LocalDocker } from "./docker";
 import { type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
+import { localRequest } from "./request";
 
 export class LocalManager {
   readonly diagnostics: string[] = [];
@@ -100,8 +101,8 @@ export class LocalManager {
       let ready = false;
       while (Date.now() < deadline) {
         try {
-          const api = await fetch(`${this.apiURL}/health`, { signal: AbortSignal.timeout(3_000) });
-          const web = await fetch(`${this.url}/login`, { signal: AbortSignal.timeout(3_000) });
+          const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });
+          const web = await localRequest(`${this.url}/login`, { timeout: 3_000 });
           if (api.ok && web.ok) { ready = true; break; }
         } catch { /* Startup remains bounded by the overall deadline. */ }
         await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -114,7 +115,7 @@ export class LocalManager {
       this.state = "error";
       this.note("Local startup failed");
       if (error && typeof error === "object" && "code" in error && error.code === "EADDRINUSE") {
-        throw new Error("Local ports 41300 or 41880 are occupied. Stop the conflicting application and retry.");
+        throw new Error(`Local ports ${this.instance.webPort} or ${this.instance.apiPort} are occupied. Stop the conflicting application and retry.`);
       }
       throw error;
     }
@@ -133,9 +134,9 @@ export class LocalManager {
     if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {
       throw new Error("Invalid private sign-in response");
     }
-    const result = await fetch(`${this.apiURL}/auth/verify-code`, {
+    const result = await localRequest(`${this.apiURL}/auth/verify-code`, {
       method: "POST", headers: { "Content-Type": "application/json", Origin: this.url },
-      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), timeout: 15_000,
     });
     if (!result.ok) throw new Error("Local sign-in failed. Retry after one minute.");
     return result.headers.getSetCookie();

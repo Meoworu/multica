@@ -7,7 +7,7 @@ files:
   - out-local/**
   - "!node_modules/**"
 extraMetadata:
-  main: out-local/main/index.js
+  main: out-local/main/index.mjs
 extraResources:
   - from: resources/local
     to: local

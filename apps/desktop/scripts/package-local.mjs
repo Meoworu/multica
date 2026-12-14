@@ -21,7 +21,10 @@ if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("
 const head = run("git", ["rev-parse", "HEAD"]);
 const upstream = "02ca98ad7d42814f01e632afb1bc457109caf689";
 const patches = run("git", ["rev-list", "--reverse", `${upstream}..${head}`]).split("\n").filter(Boolean);
-if (run("git", ["status", "--porcelain"])) throw new Error("Commit source changes before building a release");
+function verifySource() {
+  if (run("git", ["rev-parse", "HEAD"]) !== head || run("git", ["status", "--porcelain"])) throw new Error("Source changed during packaging; commit changes and rebuild");
+}
+verifySource();
 const context = run("docker", ["context", "show"]);
 if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith("unix://")) throw new Error("Remote Docker is not supported");
 const endpoint = JSON.parse(run("docker", ["context", "inspect", context, "--format", "{{json .Endpoints.docker.Host}}"]));
@@ -36,6 +39,7 @@ docker(["pull", "--platform", "linux/arm64", tags.postgres]);
 const images = Object.fromEntries(Object.entries(tags).map(([key, tag]) => [key, docker(["image", "inspect", "--format", "{{.Id}}", tag])]));
 if (Object.values(images).some((image) => !/^sha256:[a-f0-9]{64}$/.test(image))) throw new Error("Release image IDs are invalid");
 const migration = Math.max(...(await readdir(resolve(root, "server/migrations"))).filter((name) => /^\d+_.*\.up\.sql$/.test(name)).map((name) => Number(name.split("_")[0])));
+verifySource();
 await writeFile(resolve(resources, "release.json"), JSON.stringify({ schema: 1, version, head, upstream, patches, migration, postgresMajor: 17, architecture: "arm64", images }, null, 2));
 const licenses = JSON.parse(run("pnpm", ["licenses", "list", "--json"]));
 const dependencies = [];
@@ -66,8 +70,10 @@ const completed = once(saved, "close");
 await pipeline(saved.stdout, createGzip(), createWriteStream(resolve(resources, "images.tar.gz")));
 if ((await completed)[0] !== 0) throw new Error("Bundling local images failed");
 if (!resourcesOnly) {
+  verifySource();
   run("pnpm", ["exec", "electron-vite", "build", "--config", "electron.vite.local.config.ts"], desktop);
   const overrides = smoke ? ["-c.mac.identity=null", "-c.mac.notarize=false"] : [];
   run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.local.yml", `-c.extraMetadata.version=${version}`, "--mac", "--arm64", "--publish", "never", ...overrides], desktop);
 }
+verifySource();
 console.log(`Local release ${head} prepared${smoke ? " (unsigned smoke build; not distribution acceptance)" : ""}`);

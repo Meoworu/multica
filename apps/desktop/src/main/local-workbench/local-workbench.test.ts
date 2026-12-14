@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { connect } from "node:net";
+import { createServer as createHTTPServer } from "node:http";
 import { newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
 import { LocalDocker, findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
@@ -13,6 +14,7 @@ import { createLoopbackRelay } from "./relay";
 import { optionalDownload, offlineDefaults } from "./online";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
+import * as localHTTP from "./request";
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), upstream: "b".repeat(40), patches: ["a".repeat(40)], migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 const directories: string[] = [];
@@ -108,12 +110,12 @@ it("initializes a blank workspace idempotently without runtime or template insta
   const workspace = { id: "00000000-0000-4000-8000-000000000001", slug: "local-fixture", name: "Fixture", created_at: "2026-01-01T00:00:00Z" };
   const requests: string[] = [];
   let created = false;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  vi.spyOn(localHTTP, "localRequest").mockImplementation(async (url, options = {}) => {
     requests.push(`${options.method} ${new URL(url).pathname}`);
     if (new URL(url).pathname === "/api/workspaces" && options.method === "GET") return Response.json(created ? [workspace] : []);
     if (options.method === "POST" && new URL(url).pathname === "/api/workspaces") { created = true; return Response.json(workspace, { status: 201 }); }
     return Response.json({});
-  }));
+  });
   const first = await initializeBlankWorkspace(manager, []);
   expect(await initializeBlankWorkspace(manager, [])).toEqual(first);
   expect(first).toMatchObject({ version: 1, workspaceId: workspace.id, status: "skipped", path: "/local-fixture/issues" });
@@ -123,10 +125,22 @@ it("initializes a blank workspace idempotently without runtime or template insta
 
 it("does not create another workspace when a list response is malformed", async () => {
   const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
-  const fetcher = vi.fn(async () => Response.json({ unexpected: true }));
-  vi.stubGlobal("fetch", fetcher);
+  const fetcher = vi.spyOn(localHTTP, "localRequest").mockImplementation(async () => Response.json({ unexpected: true }));
   await expect(initializeBlankWorkspace(manager, [])).rejects.toThrow("without creating another");
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("keeps bootstrap credentials on loopback and does not follow an external redirect", async () => {
+  vi.stubEnv("HTTP_PROXY", "http://example.invalid:8080");
+  let requests = 0;
+  const server = createHTTPServer((_request, response) => { requests++; response.writeHead(302, { Location: "https://example.invalid" }); response.end(); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = (server.address() as { port: number }).port;
+    expect((await localHTTP.localRequest(`http://127.0.0.1:${port}/`)).status).toBe(302);
+    expect(requests).toBe(1);
+    await expect(localHTTP.localRequest("https://example.invalid/")).rejects.toThrow("Only local");
+  } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 
 it("keeps data by default and deletes only instance-owned Docker resources after an explicit delete choice", async () => {
