@@ -60,3 +60,28 @@ Frontend typecheck/lint/tests/token checks, Go tests, script tests, image/deskto
 ## Resume contract
 
 Continue on the assigned branch at this iteration's committed head, preserving fixed base `962d55abc1839aae60b056430c996c8160651009`. Read the current issue again and resolve the blocker before T004. Do not regenerate the approved specification/plan. No `review_handoff` is published because the work is not ready for review; the issue must remain blocked pending the build environment fix.
+
+## Resume after disk expansion
+
+The user requested continued development after increasing disk capacity. The resumed checkout started at `0ef8afc13e152dbb85e750d7e3fe0d93bad46a5b` on the same assigned branch, with a clean working tree. The fixed implementation base remains unchanged. The issue's supplied delta confirmed no other changes or new discussion; no review handoff or review cycle was introduced.
+
+`df -h .` now reports approximately 34 GiB free (33 GiB during dependency preparation), so the prior host-capacity blocker is resolved. Spec Kit implementation prerequisites were rerun with the explicit feature directory and exited 0. Existing tasks and approved specifications were preserved. The optional Review Gate remains reserved for review.
+
+### Docker runtime failure
+
+- `docker context show` returns `desktop-linux` (exit 0).
+- `docker info`, executed with a 15-second subprocess deadline, timed out. The timed child was collected; the Docker Desktop service was not terminated.
+- A direct local Unix-socket `GET /_ping` with a 5-second socket timeout also timed out (exit 1). This separates engine unavailability from a Compose or application failure.
+- `docker system df` returned an engine API 500 error (exit 1).
+- `docker version` returned client metadata followed by an engine API 500 error. In the compound environment-read command, a subsequent successful `docker context show` made the aggregate exit code 0; this is **not** a successful engine-version check.
+
+T004 remains blocked before any network/container proof can run. Docker Desktop processes are present, but that does not establish a healthy engine. No containers, volumes or networks were created or deleted in this resumed iteration. Restarting Docker Desktop may interrupt unrelated workloads; user authorization was requested before taking that action. Do not treat elapsed time as approval. No application, image, offline, maintenance or outbound acceptance result is claimed.
+
+### Completed independent environment preparation
+
+- `npm exec --yes --package=pnpm@10.28.2 -- pnpm --version`: 10.28.2, exit 0. This provides the pinned package manager without changing a global installation.
+- `npm exec --yes --package=pnpm@10.28.2 -- pnpm install --frozen-lockfile`: exit 0; all 15 workspaces installed, including desktop dependency preparation. The repository's existing build-script allowlist was respected; no scripts were separately approved. The lockfile was unchanged.
+- `go version` from `server/`: automatically downloaded the required toolchain and returned `go1.26.9 darwin/arm64`, exit 0.
+- `git diff --check`: exit 0. The assigned branch and required starting-commit ancestry were confirmed.
+
+The host disk and toolchain blockers recorded in the previous iteration are resolved. Docker engine recovery is the remaining immediate prerequisite for T004. Product tests/builds and all five success criteria remain unverified. Only this record and the task checkpoint were edited; no product implementation or review handoff was produced. Issue status remains `blocked` and ownership remains with the user, as directed by the current turn.
