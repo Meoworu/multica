@@ -1,6 +1,6 @@
 # 源码差距与技术选型
 
-静态核查基于上游 `02ca98ad7d42814f01e632afb1bc457109caf689`（0.15.1）。规划工作树起点为内容相同的 `2583a39e8ca531d2b2213ca5c8ae0b1f5be6dfe7`。安装包、镜像运行、离线功能和数据维护待实机验证。
+静态核查基于上游 `02ca98ad7d42814f01e632afb1bc457109caf689`（0.15.1）。规划工作树起点为内容相同的 `2583a39e8ca531d2b2213ca5c8ae0b1f5be6dfe7`。以下先记录上游基线，再以第 4 轮送审提交核对本地实现。
 
 ## 源码差距
 
@@ -17,11 +17,21 @@
 
 | 方案 | 用户依赖与安装体验 | 维护成本 |
 | --- | --- | --- |
-| 安装包管理 Docker Compose（采用） | 需预装并运行本机 Docker，具备 Compose。首装拉取固定镜像，后续使用本机缓存。应用提供服务管理入口。 | 复用上游容器构建、卷和健康检查。主要管理版本、镜像交付、隔离配置、备份与迁移。 |
+| 安装包管理 Docker Compose（采用） | 需预装并运行本机 Docker，具备 Compose。首装准备固定镜像，送审实现从包内加载，后续使用本机缓存。应用提供服务管理入口。 | 复用上游容器构建、卷和健康检查。主要管理版本、镜像交付、隔离配置、备份与迁移。 |
 | DMG 内置后端与数据库 | 无需预装 Docker。随包提供 Go 后端、带扩展的 PostgreSQL、Next.js 前端和 Node 运行时。 | 按 Mac 架构维护运行组件、签名/公证、进程管理、数据库初始化和升级。 |
 
 Docker Compose 符合需求摘要中降低打包和升级维护成本的选择。首版拟仅验收 Apple 芯片，固定 Docker Desktop/Compose、系统版本和镜像平台以实机结果为准。组织自行准备 Docker，分发方按实际环境核对 Docker Desktop 条款。 [Mac 安装文档](https://docs.docker.com/desktop/setup/install/mac-install) · [Docker Desktop 许可](https://docs.docker.com/subscription-billing/desktop-license)
 
 ## 分发和发布证据
 
-根目录 `LICENSE` Part I §§1、3 规定内部使用范围、品牌保留和完整许可证交付。`NOTICE` 提供归属声明。`packages/ee/LICENSE` 和 `server/ee/LICENSE` 单列 EE 条款。交付前对实际 DMG 和镜像组件列清单，核对完整许可证、变更声明、品牌和第三方归属。保留产品品牌，使用独立 bundle identifier 隔离安装。组织分发建议使用 Developer ID 签名及公证，在默认 Gatekeeper 策略的干净机器验证 DMG。证书和分发凭据待发布负责人落实。 [Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+根目录 `LICENSE` Part I §§1、3 规定内部使用范围、品牌保留和完整许可证交付。`NOTICE` 提供归属声明。`packages/ee/LICENSE` 和 `server/ee/LICENSE` 单列 EE 条款。交付前对实际 DMG 和镜像组件列清单，核对完整许可证、变更声明、品牌和第三方归属。保留产品品牌，使用独立 bundle identifier 隔离安装。已确认使用 ad-hoc 签名的内部测试包。按组织设备安全策略在干净 Mac 验证 DMG。Developer ID 签名和公证留到正式分发。 [Apple 公证文档](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+## 第 4 轮送审版本的静态核查
+
+| 主题 | 送审提交 `36efadd5` | 本轮差距 |
+| --- | --- | --- |
+| 桌面直达 | `apps/desktop/src/main/local-workbench/index.ts` 启动后调用后台 `signIn`，注入本地会话后经 `initializeBlankWorkspace` 打开工作区。恢复与升级完成后也调用该流程。 | 菜单仍有 `Sign In Locally`，恢复提示仍称需要本地登录。共享核心会话有未授权回调，送审本地入口没有运行中失效后的自动恢复证据。复用现有会话路径并验证最终 DMG。 |
+| 跨进程切换 | `config.ts` 已持久化原实例、候选实例与切换决定。冷启动经 `loadInstance` 选定实例，`LocalManager.stop` 按当前项目执行。 | 第 4 轮真实 Docker 在阶段性异常退出后测到启动时两个项目各 3 个容器，点击停止后仍为 0 和 3。需要在恢复时确认未选中项目停止，再开放写入。 |
+| 安装与维护 | `package:local --smoke` 构建内部 DMG。本地管理器加载随包分发的镜像。历史验证已覆盖部分 Docker 运行、数据维护和渲染流量。 | 最终修复包仍须验证免登录、数据维护、目标 Mac、断网、局域网隔离和全进程流量。旧包的运行结果作为历史证据。 |
+
+直接使用上游自托管 Compose 仍走浏览器验证码路径。用户已确认需要桌面直达和本地服务，因此延续应用管理 Compose 的交付方式。本地补丁继续保留在独立分支。以后合入选定官方版本时，重新验证安装、会话、备份与跨版本升级。
