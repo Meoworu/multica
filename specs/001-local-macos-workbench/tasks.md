@@ -127,3 +127,5 @@ Historical checkboxes describe their recorded versions, not validation of this r
 V001 precedes V002/V003; V004 verifies V002, and V006 depends on both implementation paths and V004. V005 can run alongside tests. Existing manual-acceptance tasks remain open. The optional after_implement Review Gate is reserved for the reviewer.
 
 Disk recovery follow-up: approximately 44 GiB free verified. Typecheck 14/14, lint 8/8, scripts 189, UI tokens and the local main-process bundle now pass. Docker Desktop restart (45 seconds) and subsequent engine query (15 seconds) both timed out. V003, V004 and V006 remain open: native packaged acceptance, retained-project cleanup, Docker regressions and a replacement DMG are still outstanding. See the follow-up in `v0.4-development-checkpoint.md` and issue-attached logs for the repeated frontend result.
+
+Frontend follow-up completed: reduced-concurrency repeat passed, then required root `pnpm test` exited 0 with 9/9 cached tasks. Desktop 1,231, core 3,969 passed / one skipped, web 491 and views 10,624. The initial text-contrast timeout did not recur; no product or test code was changed in this follow-up.
