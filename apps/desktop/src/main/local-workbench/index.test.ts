@@ -14,6 +14,7 @@ const shell = vi.hoisted(() => ({
   loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
   saveDialog: vi.fn(),
   showErrorBox: vi.fn(),
+  messageDialog: vi.fn(async () => ({ response: 1 })),
 }));
 
 vi.mock("electron", () => ({
@@ -36,9 +37,9 @@ vi.mock("electron", () => ({
     buildFromTemplate: (items: typeof shell.items) => { shell.items = items; return items; },
     setApplicationMenu: vi.fn(),
   },
-  dialog: { showSaveDialog: shell.saveDialog, showMessageBox: vi.fn(async () => ({})), showErrorBox: shell.showErrorBox },
+  dialog: { showSaveDialog: shell.saveDialog, showMessageBox: shell.messageDialog, showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ["/synthetic-backup.multicabackup"] })), showErrorBox: shell.showErrorBox },
   session: { defaultSession: {
-    setProxy: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
+    clearStorageData: vi.fn(), setProxy: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
     cookies: { set: vi.fn(), flushStore: vi.fn() },
   } },
 }));
@@ -48,6 +49,8 @@ vi.mock("./docker", async (original) => ({ ...await original<object>(), findLoca
 vi.mock("./initialize", () => ({ initializeBlankWorkspace: vi.fn() }));
 vi.mock("./online", () => ({ onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
 vi.mock("./backup", () => ({ backup: vi.fn() }));
+vi.mock("./restore", () => ({ restore: vi.fn() }));
+vi.mock("./upgrade", () => ({ upgrade: vi.fn() }));
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), upstream: "b".repeat(40), patches: [], migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 const instance = newInstance(release);
@@ -187,6 +190,34 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
       expect(initializeBlankWorkspace).toHaveBeenLastCalledWith(expect.anything(), [], undefined, slug);
       expect(shell.loadURL).toHaveBeenLastCalledWith(`http://127.0.0.1:${instance.webPort}/${slug}/issues`);
     }
+  });
+
+  it.each(["Restore Backup…", "Upgrade to Bundled Version…"])("allows an explicit %s after Stop to reopen the workbench", async (label) => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    const stop = vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) { this.state = "stopped"; });
+    const { readFile } = await import("node:fs/promises");
+    vi.mocked(readFile).mockResolvedValue(JSON.stringify({ ...release, head: "d".repeat(40) }));
+    const { restore } = await import("./restore");
+    const { upgrade } = await import("./upgrade");
+    const operation = label === "Restore Backup…" ? restore : upgrade;
+    vi.mocked(operation).mockImplementation(async (current) => { current.state = "ready"; });
+    shell.saveDialog.mockResolvedValue({ canceled: false, filePath: "/synthetic-backup.multicabackup" });
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(1));
+    await settle();
+    click("Stop Services");
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    await settle();
+    expireSession();
+    await settle();
+    expect(signIn).toHaveBeenCalledOnce();
+    click(label);
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
+    expect(operation).toHaveBeenCalledOnce();
+    expect(signIn).toHaveBeenCalledTimes(2);
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
   });
 });
 

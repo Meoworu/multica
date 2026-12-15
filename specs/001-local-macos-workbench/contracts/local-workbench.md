@@ -22,6 +22,6 @@ Native menus invoke the instance manager directly. The sandboxed web window rece
 
 Backups are versioned private directory bundles ending in `.multicabackup`. Restore and upgrade share the same validated staging pipeline. The installer ships no optional update/resource feed; the independent switches are default-off and only an explicit native action can request a publisher-pinned HTTPS source supplied by a future installer.
 
-Automatic session recovery waits for maintenance and refreshes only a ready instance. It cannot start stopped services. Explicit Stop, confirmed removal and quit cancel pending recovery; only explicit Start or a new application launch enables startup again. Stop and shutdown hold the maintenance lock until their lifecycle work settles.
+Automatic session recovery waits for maintenance and refreshes only a ready instance. It cannot start stopped services. Explicit Stop, confirmed removal and quit cancel pending recovery; only an explicit lifecycle action (Start, confirmed restore/upgrade or a new application launch) enables startup again. Stop and shutdown hold the maintenance lock until their lifecycle work settles.
 
 When recovering a session, the current workspace slug is matched against the authenticated workspace list. If it remains accessible, initialization selects it; otherwise it falls back to the existing first-workspace or blank-workspace initialization behavior.

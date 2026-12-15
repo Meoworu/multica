@@ -104,6 +104,7 @@ function menu(): void {
         if (selected.canceled) return;
         const confirmation = await dialog.showMessageBox({ type: "warning", message: "Restore this backup as the active workbench?", detail: "The current instance will be stopped and retained. The restored workbench will open automatically.", buttons: ["Cancel", "Restore"], defaultId: 0, cancelId: 0 });
         if (confirmation.response !== 1) return;
+        servicesRequested = true;
         await restore(current, selected.filePaths[0], release);
         await session.defaultSession.clearStorageData();
         await signIn(current);
@@ -112,6 +113,7 @@ function menu(): void {
         if (current.instance.release.head === release.head) { await dialog.showMessageBox({ message: "The bundled version is already active." }); return; }
         const path = await selectBackupPath();
         if (!path) return;
+        servicesRequested = true;
         await upgrade(current, path, release);
         await session.defaultSession.clearStorageData();
         await signIn(current);
@@ -164,7 +166,7 @@ async function recoverSession(): Promise<void> {
   if (recovering) return recovering;
   const generation = recoveryGeneration;
   recovering = current.exclusive(async () => {
-    // Recovery may refresh a running instance, but only explicit Start may start services.
+    // Recovery refreshes a running instance and never starts stopped services.
     if (exiting || !servicesRequested || generation !== recoveryGeneration || current.state !== "ready") return;
     const location = new URL(window?.webContents.getURL() || current.url);
     const preferredWorkspaceSlug = location.origin === current.url ? location.pathname.split("/")[1] : undefined;
