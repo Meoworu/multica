@@ -46,15 +46,19 @@ git merge --no-ff --no-commit "$target"
 
 按 [AGENTS.md](../AGENTS.md) 执行受影响范围的检查。涉及迁移时，合并前刷新 `origin/main`，执行 `node scripts/check-migration-numbers.mjs --head HEAD`。若基线已变化，重新评估并验证合并结果。
 
-在干净的已提交源码上构建内部测试包。以下命令适用于 Apple 芯片 Mac，要求本机 Docker 可用。旧版清单应取自实际发布包，并确保对应镜像可用。
+在干净的已提交源码上构建内部测试包。以下命令适用于 Apple 芯片 Mac，构建机需要已获准的本地 ARM64 Docker 引擎和 Compose。目标设备无需 Docker Desktop 或 Homebrew。更新 local-runtime.lock.json 时核验官方来源、摘要、配套客体程序、许可证和系统下限。预检下载约 332 MB 的虚拟机镜像，首次运行预检还需要下载 PostgreSQL 镜像。旧版 release.json 与 images.tar.gz 必须来自同一个实际发布包并在同一目录。
 
 ```sh
-pnpm --filter @multica/desktop package:local --smoke
 mkdir -p .multica
+node apps/desktop/scripts/bundle-local-runtime.mjs --preflight
+MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 node e2e/local-workbench.runtime.mjs --preflight
+pnpm --filter @multica/desktop package:local --smoke
 MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 \
 MULTICA_LOCAL_PREVIOUS_RELEASE=/absolute/path/to/previous/release.json \
 node e2e/local-workbench.runtime.mjs
 ```
+
+从 DMG 复制应用后验证嵌套签名和 Lima 虚拟化权限，在无开发工具的设备验证首次联网和后续断网冷启动。设备策略阻止临时签名时联系管理员。
 
 省略旧版清单时脚本默认用同一版本执行升级流程，只能证明同版本流程可用。使用隔离实例和合成数据，保留旧安装包及独立备份。不要用唯一一份真实数据试升级。
 

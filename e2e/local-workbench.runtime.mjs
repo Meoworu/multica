@@ -1,10 +1,11 @@
 // Explicit opt-in runtime verification; never part of the default test command.
+import { preflight } from "./local-preflight.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import filesystem from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { dirname, resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
@@ -12,13 +13,20 @@ import { build } from "esbuild";
 
 if (process.env.MULTICA_RUN_LOCAL_WORKBENCH_TEST !== "1") throw new Error("Set MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 for this isolated Docker fixture");
 const root = resolve(import.meta.dirname, "..");
+await mkdir(join(root,".multica"), {recursive:true});
 const scratch = await mkdtemp(join(root, ".multica/runtime-"));
-await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/docker.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/upgrade.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
-const { parseRelease, newInstance, loadInstance, writePrivateJSON, findLocalDocker, LocalManager, restore, upgrade, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
+await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/runtime.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/upgrade.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
+const { parseRelease, newInstance, loadInstance, writePrivateJSON, createRuntime, LocalManager, restore, upgrade, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
 const resources = process.env.MULTICA_LOCAL_RESOURCES ? resolve(process.env.MULTICA_LOCAL_RESOURCES) : join(root, "apps/desktop/resources/local");
+const data = join(scratch, "workbench-colima");
+const runtime = await createRuntime(scratch, join(resources,"runtime"));
+try {
+if (process.argv.includes("--preflight")) {
+  const lock = JSON.parse(await readFile(join(root,"apps/desktop/build/local-runtime.lock.json"),"utf8"));
+  await preflight(runtime, join(resources,"preflight.raw.gz"), data, lock.postgres);
+} else {
 const release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
-const data = join(scratch, "data");
-await mkdir(data);
+
 const previous = process.env.MULTICA_LOCAL_PREVIOUS_RELEASE ? parseRelease(JSON.parse(await readFile(resolve(root, process.env.MULTICA_LOCAL_PREVIOUS_RELEASE), "utf8"))) : release;
 const instance = newInstance(previous);
 async function unusedPort() {
@@ -31,7 +39,19 @@ async function unusedPort() {
 instance.webPort = await unusedPort(); instance.apiPort = await unusedPort();
 assert.notEqual(instance.webPort, instance.apiPort);
 await writePrivateJSON(join(data, "instance.json"), instance);
-let manager = new LocalManager(await findLocalDocker(), data, resources, instance);
+let manager = new LocalManager(await runtime.start(join(resources,"preflight.raw.gz"), AbortSignal.timeout(120_000)), data, resources, instance);
+if (process.env.MULTICA_LOCAL_PREVIOUS_RELEASE) {
+  assert.notEqual(previous.head, release.head, "Use a different previous release");
+  assert.notDeepEqual(previous.images, release.images, "Use distinct image sets");
+  const old = dirname(resolve(root, process.env.MULTICA_LOCAL_PREVIOUS_RELEASE));
+  for (const [dir, version] of [[old, previous], [resources, release]]) {
+    await filesystem.access(join(dir, "images.tar.gz"));
+    await new LocalManager(manager.docker, data, dir, instance).prepare(version);
+    for (const image of Object.values(version.images)) {
+      assert.equal(await manager.docker.run(["image","inspect","--format","{{.Id}}",image]), image);
+    }
+  }
+}
 const projects = new Set([manager.project]);
 let cookie = "";
 let csrf = "";
@@ -86,7 +106,11 @@ try {
   assert.ok(attachment.id);
   const before = await (await api(`/api/attachments/${attachment.id}/content`)).text();
   assert.match(before, /local attachment fixture/);
-  await manager.stop(); await manager.start(); await login();
+  await manager.stop();
+  await runtime.stop();
+  assert.equal(await runtime.state(), "Stopped");
+  await runtime.start(join(resources,"preflight.raw.gz"), AbortSignal.timeout(120_000));
+  await manager.start(); await login();
   assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
   assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
   assert.equal(await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`), runSnapshot);
@@ -274,6 +298,11 @@ try {
       manager.instance = { ...current, id: project.replace("multica-local-", "") };
       try { await manager.compose(["down"]); } finally { manager.instance = current; }
     }
-    await rm(scratch, { recursive: true, force: true });
+
   }
+}
+}
+} finally {
+  await runtime.remove();
+  await rm(scratch, {recursive:true,force:true});
 }

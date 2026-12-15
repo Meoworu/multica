@@ -10,6 +10,7 @@ const shell = vi.hoisted(() => ({
   items: [] as { label?: string; submenu?: { label?: string; click?: () => void }[] }[],
   currentURL: "",
   events: new Map<string, (event: { preventDefault: () => void }) => void>(),
+  vmStart: vi.fn(), vmStop: vi.fn(), vmCancel: vi.fn(),
   exit: vi.fn(),
   loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
   saveDialog: vi.fn(),
@@ -45,11 +46,11 @@ vi.mock("electron", () => ({
 }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
 vi.mock("./config", async (original) => ({ ...await original<object>(), loadInstance: vi.fn() }));
-vi.mock("./docker", async (original) => ({ ...await original<object>(), findLocalDocker: vi.fn() }));
+vi.mock("./bootstrap", () => ({Bootstrap: class { start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = vi.fn(); pendingRemoval = vi.fn(); }}));
 vi.mock("./initialize", () => ({ initializeBlankWorkspace: vi.fn() }));
 vi.mock("./online", () => ({ onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
 vi.mock("./backup", () => ({ backup: vi.fn() }));
-vi.mock("./restore", () => ({ restore: vi.fn() }));
+vi.mock("./restore", () => ({ restore: vi.fn(), stopPendingImport: vi.fn() }));
 vi.mock("./upgrade", () => ({ upgrade: vi.fn() }));
 vi.mock("./request", () => ({ localRequest: vi.fn() }));
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn(async () => {}) }));
@@ -381,4 +382,38 @@ describe("local shell recovery during backup", () => {
     await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(3));
     expect(shell.loadURL).toHaveBeenLastCalledWith(originalURL);
   });
+});
+
+it("keeps the application available to retry a failed machine stop", async () => {
+  const {LocalManager:Manager}=await import("./manager");
+  vi.spyOn(Manager.prototype,"start").mockResolvedValue();
+  vi.spyOn(Manager.prototype,"signIn").mockResolvedValue([]);
+  vi.spyOn(Manager.prototype,"stop").mockRejectedValueOnce(new Error("stop failed")).mockResolvedValue();
+  await import("./index");
+  await vi.waitFor(()=>expect(shell.loadURL).toHaveBeenCalled());
+  const quit=()=>shell.events.get("before-quit")!({preventDefault:vi.fn()});
+  quit();
+  await vi.waitFor(()=>expect(shell.showErrorBox).toHaveBeenCalled());
+  expect(shell.exit).not.toHaveBeenCalled();
+  quit();
+  await vi.waitFor(()=>expect(shell.exit).toHaveBeenCalledWith(0));
+});
+
+it("checks the machine on quit even if resumed engine validation is cancelled", async () => {
+  const { LocalManager: Manager } = await import("./manager");
+  vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+  vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) { this.state = "stopped"; });
+  vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+  await import("./index");
+  await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+  click("Stop Services");
+  await vi.waitFor(() => expect(shell.vmStop).toHaveBeenCalledOnce());
+  shell.vmStart.mockImplementationOnce(() => new Promise((_, reject) => {
+    shell.vmCancel.mockImplementationOnce(() => reject(new Error("cancel validation")));
+  }));
+  click("Start / Retry");
+  await vi.waitFor(() => expect(shell.vmStart).toHaveBeenCalledTimes(2));
+  shell.events.get("before-quit")!({ preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(shell.exit).toHaveBeenCalledWith(0));
+  expect(shell.vmStop).toHaveBeenCalledTimes(2);
 });

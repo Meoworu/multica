@@ -50,3 +50,7 @@ coverage
 /.github/
 /deploy/
 /scripts/
+
+*.log*
+.dockerignore
+Dockerfile*

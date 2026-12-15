@@ -5,6 +5,7 @@ import { restore } from "./restore";
 
 // The caller holds manager.exclusive for the entire snapshot-to-activation window.
 export async function upgrade(manager: LocalManager, destination: string, release: LocalRelease): Promise<void> {
+  if (manager.state === "stopped") await manager.start();
   await manager.prepare(release);
   const previous = manager.instance;
   try {

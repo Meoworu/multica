@@ -311,3 +311,36 @@ it("preserves the selector and blocks startup when its activation journal is mal
   await expect(loadInstance(f.manager.root, release)).rejects.toThrow("activation recovery record");
   expect(JSON.parse(await readFile(join(f.manager.root, "instance.json"), "utf8"))).toEqual(f.previous);
 });
+
+it("imports a backup without selecting a blank instance", async () => {
+  const f = await fixture();
+  await f.write("imported");
+  await backup(f.manager, f.destination, false);
+  await rm(join(f.manager.root, "instance.json"));
+  f.resume();
+  await restore(f.manager, f.destination, release, { initial: true });
+  expect(await f.records()).toEqual(["imported"]);
+  expect((await loadInstance(f.manager.root, release)).id).toBe(f.manager.instance.id);
+  await expect(readFile(join(f.manager.root, "activation.json"))).rejects.toMatchObject({code:"ENOENT"});
+});
+
+it("starts a stopped instance before taking the upgrade snapshot", async () => {
+  const f = await fixture();
+  await f.write("saved");
+  await f.manager.stop();
+  f.manager.state = "stopped";
+  f.resume();
+  await upgrade(f.manager, f.destination, release);
+  expect(f.starts[0]).toBe(f.previous.id);
+  expect(await f.records()).toEqual(["saved"]);
+});
+
+it("rejects backups inside a runtime directory through a symlink", async () => {
+  const f = await fixture();
+  const runtime = join(f.manager.root, "..", "runtime");
+  await mkdir(runtime);
+  const alias = join(f.manager.root, "..", "alias");
+  await filesystem.symlink(runtime, alias);
+  await expect(backup(f.manager, join(alias, "copy.multicabackup"))).rejects.toThrow("outside");
+  expect(f.manager.state).toBe("ready");
+});

@@ -64,7 +64,7 @@ export class LocalManager {
 
   async idle(): Promise<void> { try { await this.running; } catch { /* The owning action reports its error. */ } }
 
-  async compose(args: string[], timeout?: number, config = this.instance): Promise<string> {
+  async compose(args: string[], timeout?: number, config = this.instance, signal?: AbortSignal): Promise<string> {
     const directory = join(this.root, "instances", config.id);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const variables: Record<string, string> = {
@@ -81,7 +81,7 @@ export class LocalManager {
     const envPath = join(directory, "compose.env");
     await writeFile(envPath, env, { mode: 0o600 });
     return this.docker.run(["compose", "--project-name", `multica-local-${config.id}`, "--env-file", envPath,
-      "--file", join(this.resources, "compose.yml"), ...args], timeout);
+      "--file", join(this.resources, "compose.yml"), ...args], timeout, signal);
   }
 
   async container(service: "backend" | "postgres" | "frontend", timeout?: number): Promise<string> {
@@ -90,22 +90,40 @@ export class LocalManager {
     return id;
   }
 
-  async prepare(release: LocalRelease): Promise<void> {
+  async prepare(release: LocalRelease, signal?: AbortSignal): Promise<void> {
     let cached = true;
     for (const image of Object.values(release.images)) {
-      try { await this.docker.run(["image", "inspect", image]); } catch { cached = false; break; }
+      try { await this.docker.run(["image", "inspect", image], 120_000, signal); } catch { cached = false; break; }
     }
+    signal?.throwIfAborted();
     if (cached) return;
     this.note("Loading bundled local images");
     const child = this.docker.stream(["image", "load"]);
     child.stdout.resume(); child.stderr.resume();
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     const completed = once(child, "close");
+    const loading = AbortSignal.any([AbortSignal.timeout(600_000), ...(signal ? [signal] : [])]);
     try {
-      await pipeline(createReadStream(join(this.resources, "images.tar.gz")), createGunzip(), child.stdin);
-      const [exit] = await completed;
+      const [[exit]] = await Promise.all([
+        completed,
+        pipeline(createReadStream(join(this.resources, "images.tar.gz")), createGunzip(), child.stdin, { signal: loading }),
+        // Cancellation must still interrupt the wait after stdin has finished.
+        new Promise<void>((resolve, reject) => {
+          const abort = () => reject(loading.reason);
+          if (loading.aborted) abort();
+          else loading.addEventListener("abort", abort, { once: true });
+          void closed.then(() => { loading.removeEventListener("abort", abort); resolve(); });
+        }),
+      ]);
       if (exit !== 0) throw new Error("Could not load bundled images. Check Docker storage and reinstall the local package.");
-    } finally { if (child.exitCode === null && !child.killed) child.kill("SIGTERM"); }
-    for (const image of Object.values(release.images)) await this.docker.run(["image", "inspect", image]);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null && child.pid) {
+        child.kill("SIGTERM");
+        const force = setTimeout(() => child.kill("SIGKILL"), 2_000);
+        try { await closed; } finally { clearTimeout(force); }
+      }
+    }
+    for (const image of Object.values(release.images)) await this.docker.run(["image", "inspect", image], 120_000, signal);
   }
 
   async servicesReady(): Promise<boolean> {
@@ -116,18 +134,18 @@ export class LocalManager {
     return api.ok && web.ok;
   }
 
-  async waitForServices(active = () => true): Promise<void> {
-    const deadline = Date.now() + 180_000;
+  async waitForServices(active = () => true, deadline = Date.now() + 180_000): Promise<void> {
     while (active()) {
+      if (Date.now() >= deadline) throw new Error("Local services timed out. Retry Start.");
       try {
         if (await this.servicesReady()) return;
       } catch { /* The containers may still be starting. */ }
-      if (Date.now() >= deadline) throw new Error("Local services did not become ready. Check Docker Desktop and disk capacity, then retry Start.");
+      if (Date.now() >= deadline) throw new Error("Local services did not become ready. Check the local machine and disk capacity, then retry Start.");
       if (active()) await wait(1_000);
     }
   }
 
-  async start(options: { staging?: boolean } = {}): Promise<void> {
+  async start(options: { staging?: boolean; signal?: AbortSignal } = {}): Promise<void> {
     if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
     if (!options.staging) {
       try {
@@ -152,16 +170,21 @@ export class LocalManager {
     this.note("Starting isolated local services");
     try {
       for (const relay of this.relays.splice(0)) await relay.close();
-      await this.prepare(this.instance.release);
+      options.signal?.throwIfAborted();
+      await this.prepare(this.instance.release, options.signal);
+      options.signal?.throwIfAborted();
       // Reserve both host ports before starting containers so conflicts fail clearly.
       // Containers may not exist on first start; reserve sockets before resolving their ID.
       let container = "";
       const transport = { stream: (args: string[]) => this.docker.stream(args.map((arg) => arg === "__BACKEND__" ? container : arg)) };
       this.relays.push(await createLoopbackRelay({ port: this.instance.webPort, webPort: this.instance.webPort, target: "web", container: "__BACKEND__", docker: transport }));
       this.relays.push(await createLoopbackRelay({ port: this.instance.apiPort, webPort: this.instance.webPort, target: "api", container: "__BACKEND__", docker: transport }));
-      await this.compose(["up", "--detach", "--pull", "never", "--no-build"], 240_000);
-      container = await this.container("backend");
-      await this.waitForServices();
+      const deadline = Date.now() + 180_000;
+      const up = ["up", "--detach", "--pull", "never", "--no-build"];
+      await this.compose(up, 180_000, this.instance, options.signal);
+      container = await this.container("backend", Math.max(1, deadline - Date.now()));
+      await this.waitForServices(() => !options.signal?.aborted, deadline);
+      options.signal?.throwIfAborted();
       this.state = "ready";
       this.note("Local API, frontend and database are ready");
     } catch (error) {
@@ -178,7 +201,7 @@ export class LocalManager {
   async stopInstance(instance: LocalInstance): Promise<void> {
     await this.compose(["stop"], 120_000, instance);
     const running = await this.compose(["ps", "--status", "running", "--quiet"], 30_000, instance);
-    if (running.trim()) throw new Error("Local services are still running. Check Docker Desktop and retry Start / Stop.");
+    if (running.trim()) throw new Error("Local services are still running. Check the local machine and retry Start / Stop.");
   }
 
   async stop(): Promise<void> {
@@ -194,7 +217,7 @@ export class LocalManager {
       this.note("Local services stopped; data retained");
     } catch (error) {
       this.state = "error";
-      this.note("Stopping services failed; check Docker Desktop and retry");
+      this.note("Stopping services failed; check the local machine and retry");
       throw error;
     }
   }
@@ -211,7 +234,7 @@ export class LocalManager {
         raw = await this.docker.run(["exec", backend, "/app/local_workbench", "auth"], timeout);
       } catch (error) {
         // A previous process may have issued a one-minute challenge before exiting.
-        throw new ChallengeUnavailable("Could not obtain a local session. Check Docker Desktop and retry Start.", { cause: error });
+        throw new ChallengeUnavailable("Could not obtain a local session. Check the local machine and retry Start.", { cause: error });
       }
       const response: unknown = JSON.parse(raw);
       if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {

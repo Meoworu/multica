@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "architecture": "arm64",
+  "minimumSystemVersion": "13.0.0",
+  "tools": [
+    {
+      "name": "colima",
+      "version": "v0.10.3",
+      "source": "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-arm64",
+      "sha256": "980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34"
+    },
+    {
+      "name": "lima",
+      "version": "v2.3.1",
+      "source": "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-arm64.tar.gz",
+      "sha256": "79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1"
+    },
+    {
+      "name": "compose",
+      "version": "v5.8.1",
+      "source": "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-aarch64",
+      "sha256": "775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81"
+    },
+    {
+      "name": "docker",
+      "version": "v29.5.3",
+      "source": "https://download.docker.com/mac/static/stable/aarch64/docker-29.5.3.tgz",
+      "sha256": "a579c5fb15bebb35dc443cdf6f17b076b6c90afa6cd0e51463b1608e5b235536"
+    }
+  ],
+  "disk": {
+    "url": "https://github.com/abiosoft/colima-core/releases/download/v0.10.4/ubuntu-24.04-minimal-cloudimg-arm64-docker.raw.gz",
+    "sha512": "32242674b046b5057e60c4aba334b51e3665f05412cda89ed081cc2de153ae5c41f6b105b5c442cbe48d78e2cc21e9ba1950e406b6fb4fc2fd1dd2259240abbd",
+    "bytes": 332354401,
+    "colima": "v0.10.3"
+  },
+  "postgres": "pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
+}

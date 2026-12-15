@@ -244,7 +244,9 @@ N'ajoutez ces exclusions que si vous avez installé Multica depuis la [page de t
 
 ## Version de développement locale
 
-La version locale macOS se compile avec `pnpm --filter @multica/desktop package:local`. Elle nécessite un Mac Apple silicon, macOS 13 ou ultérieur et Docker Desktop local avec Compose en cours de fonctionnement. Son identité et son répertoire de données sont distincts. Il s’agit d’une cible de développement ; la validation de distribution de l’installateur signé reste à effectuer.
+La version de test interne cible les Mac Apple silicon sous macOS 13 ou ultérieur. Colima et les outils de conteneurs sont inclus. Docker Desktop et Homebrew sont inutiles. Le premier lancement télécharge une image Linux depuis GitHub et la vérifie. Les lancements suivants fonctionnent hors ligne. Quitter arrête la machine virtuelle dédiée. Importez une sauvegarde compatible pour retrouver un ancien espace de travail. Si la signature ad hoc est bloquée, contactez votre administrateur.
+
+`pnpm --filter @multica/desktop package:local --smoke`
 
 Le menu **Multica Local** permet de démarrer et arrêter les services, de consulter l’état et les diagnostics, de sauvegarder, restaurer, mettre à niveau vers la version fournie ou supprimer les données locales. Les sauvegardes sont des dossiers privés `.multicabackup`, à conserver hors du répertoire de données de l’application. La restauration et la mise à niveau valident une instance temporaire et préservent les anciennes données. La recherche de mises à jour et les téléchargements facultatifs sont désactivés séparément par défaut ; aucune source facultative en ligne n’est fournie. Les conteneurs n’ont pas de route réseau externe et le bureau n’autorise que les services de bouclage. Les validations hors ligne, réseau, restauration et installation signée restent nécessaires avant distribution.
 

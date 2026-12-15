@@ -1,0 +1,10 @@
+.git/
+.DS_Store
+*.tmp
+*.swp
+*.key
+*.crt
+*.secret.yaml
+secrets/
+.kube/
+kubeconfig*

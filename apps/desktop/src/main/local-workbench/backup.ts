@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { homedir } from "node:os";
+import { exists } from "./installation";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
 import { parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
@@ -86,8 +88,14 @@ export async function copyBackupFile(source: string, target: string, path: strin
 }
 
 export async function backup(manager: LocalManager, destination: string, resumeWriters = true, active = () => true): Promise<void> {
-  const parent = relative(manager.root, destination);
-  if (!parent.startsWith(`..${sep}`) && parent !== ".." && !isAbsolute(parent)) throw new Error("Save backups outside the application's data directory");
+  const parent = await realpath(dirname(destination));
+  for (const root of [manager.root, join(dirname(manager.root), "runtime"), join(homedir(), ".multica-local")]) {
+    if (!await exists(root)) continue;
+    const difference = relative(await realpath(root), parent);
+    if (difference !== ".." && !difference.startsWith(".." + sep) && !isAbsolute(difference)) {
+      throw new Error("Save backups outside all local application and machine directories.");
+    }
+  }
   if (manager.state !== "ready") throw new Error("Start the workbench before backing it up");
   await mkdir(destination, { mode: 0o700 });
   manager.state = "maintenance";

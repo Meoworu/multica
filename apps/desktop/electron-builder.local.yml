@@ -11,6 +11,7 @@ extraMetadata:
 extraResources:
   - from: resources/local
     to: local
+    filter: ["**/*", "!preflight.raw.gz*"]
   - from: ../../LICENSE
     to: LICENSE
   - from: ../../NOTICE
@@ -20,6 +21,7 @@ extraResources:
   - from: ../../server/ee/LICENSE
     to: server/ee/LICENSE
 mac:
+  signIgnore: "/Resources/local/runtime/"
   minimumSystemVersion: "13.0.0"
   target:
     - target: dmg
@@ -27,4 +29,8 @@ mac:
   artifactName: multica-local-${version}-mac-arm64.${ext}
   notarize: true
 dmg:
+  contents:
+    - { x: 120, y: 145, type: file }
+    - { x: 420, y: 145, type: link, path: /Applications }
+    - { x: 270, y: 245, type: file, path: build/local-readme.txt }
   artifactName: multica-local-${version}-mac-arm64.${ext}

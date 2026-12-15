@@ -244,7 +244,9 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 
 ## 本機工作台開發組建
 
-macOS 本機版可透過 `pnpm --filter @multica/desktop package:local` 從原始碼組建。需要 Apple 晶片 Mac、macOS 13 以上版本，以及已啟動的本機 Docker Desktop 和 Compose。應用程式識別與資料目錄獨立。此為開發組建目標，簽署安裝套件尚未通過發布驗收。
+內部測試版適用於執行 macOS 13 或更新版本的 Apple 晶片 Mac。安裝包內含 Colima 和容器工具，無需安裝 Docker Desktop 或 Homebrew。首次啟動會從 GitHub 下載並驗證 Linux 映像檔，之後可離線開啟。結束應用程式時會停止專屬虛擬機。可透過相容備份匯入舊版工作區。若裝置限制臨時簽署的應用程式，請聯絡管理員。
+
+`pnpm --filter @multica/desktop package:local --smoke`
 
 透過 **Multica Local** 選單啟停服務、檢視狀態與診斷、備份、還原、升級至隨附版本或刪除本機資料。備份為 `.multicabackup` 私有資料夾套件，請存放在應用程式資料目錄之外。還原與升級會驗證暫存執行個體並保留原資料。更新檢查及選用資源下載預設各自關閉，目前套件沒有選用連線來源。執行容器沒有外網路由，桌面僅允許連接其環回服務。發布前仍須完成離線、網路、還原及簽署安裝驗收。
 

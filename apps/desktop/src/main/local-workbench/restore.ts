@@ -1,13 +1,26 @@
 import { createReadStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
-import { beginActivation, commitActivation, newInstance, type LocalRelease } from "./config";
+import { beginActivation, commitActivation, newInstance, parseInstance, writePrivateJSON, type LocalRelease } from "./config";
 import { copyBackupFile, inspectBackup, fileDigest } from "./backup";
 import type { LocalManager } from "./manager";
 
-export async function restore(manager: LocalManager, source: string, release: LocalRelease): Promise<void> {
+export async function stopPendingImport(manager: LocalManager) {
+  const marker = join(manager.root, "import.json");
+  let raw: string;
+  try { raw = await readFile(marker, "utf8"); }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  const candidate = parseInstance(JSON.parse(raw));
+  await manager.stopInstance(candidate);
+  await rm(marker);
+}
+
+export async function restore(manager: LocalManager, source: string, release: LocalRelease, options: { initial?: boolean } = {}): Promise<void> {
   if (manager.needsRecovery) throw new Error("Confirm instance recovery with Start before restoring another backup");
   const manifest = await inspectBackup(source);
   if (manifest.release.postgresMajor !== release.postgresMajor) throw new Error("Database major version is incompatible");
@@ -16,8 +29,12 @@ export async function restore(manager: LocalManager, source: string, release: Lo
   const previous = manager.instance;
   const staged = newInstance(release);
   staged.webPort = previous.webPort; staged.apiPort = previous.apiPort;
-  await beginActivation(manager.root, previous, staged);
-  await manager.stop();
+  if (options.initial) {
+    await writePrivateJSON(join(manager.root, "import.json"), staged);
+  } else {
+    await beginActivation(manager.root, previous, staged);
+    await manager.stop();
+  }
   manager.instance = staged;
   manager.state = "maintenance";
   try {
@@ -43,10 +60,17 @@ export async function restore(manager: LocalManager, source: string, release: Lo
     const [exit] = await completed;
     if (exit !== 0) throw new Error("Staged database restore failed");
     await manager.start({ staging: true });
+    if (options.initial) {
+      await writePrivateJSON(join(manager.root, "instance.json"), staged);
+      await rm(join(manager.root, "import.json"));
+      manager.note("Initial backup imported");
+      return;
+    }
     await commitActivation(manager.root, staged);
     manager.note("Restore/upgrade validated and activated; prior instance retained");
   } catch (error) {
     try { await manager.stop(); } catch { manager.note("Staged instance retained after failure"); }
+    if (options.initial) throw error;
     // A failed write may already have renamed instance.json. Restore and verify
     // the durable selection before reopening the original instance to writers.
     await manager.recoverSelection(previous);

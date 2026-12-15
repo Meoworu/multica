@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { bundleRuntime, verifyBundle, lock } from "./bundle-local-runtime.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -31,14 +32,17 @@ verifySource();
 if (!smoke && !resourcesOnly && !run("security", ["find-identity", "-v", "-p", "codesigning"]).includes("Developer ID Application:")) {
   throw new Error("A valid Developer ID Application signing identity is required. Configure organization signing and notarization, or use --smoke for local verification.");
 }
+const identity = smoke || resourcesOnly ? "-" : run("security", ["find-identity", "-v", "-p", "codesigning"]).match(/"((?:Developer ID Application: )[^"]+)"/)?.[1];
+if (!identity) throw new Error("Missing signing identity");
 const context = run("docker", ["context", "show"]);
 if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith("unix://")) throw new Error("Remote Docker is not supported");
 const endpoint = JSON.parse(run("docker", ["context", "inspect", context, "--format", "{{json .Endpoints.docker.Host}}"]));
 if (!endpoint.startsWith("unix://")) throw new Error("Remote Docker is not supported");
 const docker = (args) => run("docker", ["--context", context, ...args]);
 await mkdir(resources, { recursive: true });
+await bundleRuntime(resources, identity);
 const version = `${JSON.parse(await readFile(resolve(desktop, "package.json"), "utf8")).version}-local.${patches.length}`;
-const tags = { backend: `multica-local-backend:${head}`, frontend: `multica-local-web:${head}`, postgres: "pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061" };
+const tags = { backend: `multica-local-backend:${head}`, frontend: `multica-local-web:${head}`, postgres: lock.postgres };
 docker(["build", "--platform", "linux/arm64", "--build-arg", `VERSION=${version}`, "--build-arg", `COMMIT=${head}`, "--tag", tags.backend, "--file", "Dockerfile", "."]);
 docker(["build", "--platform", "linux/arm64", "--build-arg", `NEXT_PUBLIC_APP_VERSION=${version}`, "--build-arg", "NEXT_PUBLIC_LOCAL_WORKBENCH=1", "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);
 docker(["pull", "--platform", "linux/arm64", tags.postgres]);
@@ -80,8 +84,9 @@ if (!resourcesOnly) {
   buildStep(["exec", "electron-vite", "build", "--config", "electron.vite.local.config.ts"]);
   const overrides = smoke ? ["-c.mac.identity=-", "-c.mac.notarize=false"] : [];
   buildStep(["exec", "electron-builder", "--config", "electron-builder.local.yml", `-c.extraMetadata.version=${version}`, "--mac", "--arm64", "--publish", "never", ...overrides]);
+  await verifyBundle(resolve(desktop, "dist/local/mac-arm64/Multica Local.app/Contents/Resources/local/runtime"));
+  run("codesign", ["--verify", "--deep", "--strict", resolve(desktop, "dist/local/mac-arm64/Multica Local.app")]);
   if (!smoke) {
-    run("codesign", ["--verify", "--deep", "--strict", resolve(desktop, "dist/local/mac-arm64/Multica Local.app")]);
     run("xcrun", ["stapler", "validate", resolve(desktop, `dist/local/multica-local-${version}-mac-arm64.dmg`)]);
     run("spctl", ["--assess", "--type", "execute", resolve(desktop, "dist/local/mac-arm64/Multica Local.app")]);
   }

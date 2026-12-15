@@ -4,11 +4,12 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { createServer as createHTTPServer } from "node:http";
 import { beginActivation, commitActivation, newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
-import { LocalDocker, findLocalDocker } from "./docker";
+import { LocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { fileDigest, inspectBackup, safeBackupPath } from "./backup";
 import { createLoopbackRelay } from "./relay";
@@ -41,7 +42,8 @@ describe("local instance configuration", () => {
   });
   it("rejects a remote Docker environment before looking up or executing a CLI", async () => {
     vi.stubEnv("DOCKER_HOST", "tcp://example.invalid:2375");
-    await expect(findLocalDocker()).rejects.toThrow("remote");
+    const { runtimeEnv } = await import("./runtime");
+    expect(runtimeEnv("/private/mock", "/bundle")).not.toHaveProperty("DOCKER_HOST");
   });
   it("serializes maintenance and leaves the lock usable after failure", async () => {
     const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
@@ -68,7 +70,7 @@ describe("local instance configuration", () => {
     await manager.start();
     expect(manager.state).toBe("ready");
     expect(prepare).toHaveBeenCalledTimes(1);
-    expect(compose).toHaveBeenCalledWith(["up", "--detach", "--pull", "never", "--no-build"], 240_000);
+    expect(compose).toHaveBeenCalledWith(["up", "--detach", "--pull", "never", "--no-build"], 180_000, manager.instance, undefined);
     expect(relay).toHaveBeenCalledTimes(2);
     await manager.stop();
     expect(close).toHaveBeenCalledTimes(2);
@@ -284,4 +286,41 @@ it("reuses the pending owner code after a dropped request and discards it after 
   await manager.signIn();
   expect(issue).toHaveBeenCalledTimes(2);
   expect(verify.mock.calls[2][1]?.body).toContain("654321");
+});
+
+it("does not allow services to restart ahead of instance recovery",async()=>{
+  const yaml=await readFile(new URL("../../../../../deploy/local/compose.yml",import.meta.url),"utf8");
+  expect(yaml.match(/restart: "no"/g)).toHaveLength(3);
+  expect(yaml).toContain("internal: true");
+});
+
+it("forwards cancellation to an in-flight compose up", async () => {
+  const docker = new LocalDocker("/missing", "fixture");
+  const manager = new LocalManager(docker, await temporary(), "/missing", newInstance(release));
+  const controller = new AbortController();
+  vi.spyOn(manager, "prepare").mockResolvedValue();
+  vi.spyOn(localRelay, "createLoopbackRelay").mockResolvedValue({port: 0, close: async () => {}});
+  const run = vi.spyOn(docker, "run").mockImplementation(async () => {
+    controller.abort();
+    throw new Error("cancelled");
+  });
+  await expect(manager.start({signal: controller.signal})).rejects.toThrow("cancelled");
+  expect(run.mock.calls[0][2]).toBe(controller.signal);
+});
+
+it("reaps a stalled image loader after it has consumed the archive", async () => {
+  const root = await temporary();
+  await writeFile(join(root, "images.tar.gz"), gzipSync("fixture"));
+  const docker = new LocalDocker("/missing", "fixture");
+  const manager = new LocalManager(docker, root, root, newInstance(release));
+  const controller = new AbortController();
+  vi.spyOn(docker, "run").mockRejectedValue(new Error("not cached"));
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume();setInterval(()=>{},1000)"]);
+  vi.spyOn(docker, "stream").mockReturnValue(child);
+  child.stdin.once("finish", () => setImmediate(() => controller.abort()));
+  const fallback = setTimeout(() => child.kill("SIGKILL"), 4_000);
+  try {
+    await expect(manager.prepare(release, controller.signal)).rejects.toMatchObject({name:"AbortError"});
+    expect(child.signalCode).toBe("SIGTERM");
+  } finally { clearTimeout(fallback); if (!child.signalCode) child.kill(); }
 });
