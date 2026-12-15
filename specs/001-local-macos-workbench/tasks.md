@@ -131,3 +131,11 @@ Disk recovery follow-up: approximately 44 GiB free verified. Typecheck 14/14, li
 Frontend follow-up completed: reduced-concurrency repeat passed, then required root `pnpm test` exited 0 with 9/9 cached tasks. Desktop 1,231, core 3,969 passed / one skipped, web 491 and views 10,624. The initial text-contrast timeout did not recur; no product or test code was changed in this follow-up.
 
 Final Docker recovery follow-up: local.26 is built from `1fca6d5e037aa0313b8b789ec8ea0ec71efc48ba`. The local Vite configuration explicitly externalizes Electron using rolldownOptions; this fixes the native startup failure found in packaged testing. V003/V004 are verified on the development Mac. V006 records the internal smoke artifact and disclosed external acceptance deferrals, not release acceptance. Original review history is unchanged.
+
+## Session recovery maintenance follow-up
+
+- [x] S001 Continue the reviewed implementation without regenerating the approved spec/plan; retain the fixed review base and previous review history.
+- [x] S002 Allow the local recovery navigation to wait for the maintenance lock. Keep concurrent recovery requests coalesced and ordinary maintenance attempts exclusive.
+- [x] S003 Add desktop-shell regression coverage using the real manager lock, navigation handlers and auth store, with controlled native-dialog and service adapters. Cover cancellation, completion, dialog failure, repeated expiry and return to the same workspace path. All three new cases fail without the recovery wait and pass with it.
+- [x] S004 Remove the extra trailing blank line in the local-workbench contract; validate the diff against the fixed review base.
+- [ ] S005 Record final checks, prepare a replacement internal package, commit review inputs and export/read back the review handoff. Existing external acceptance deferrals remain open.

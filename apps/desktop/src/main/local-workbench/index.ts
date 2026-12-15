@@ -123,7 +123,7 @@ function menu(): void {
 }
 
 let starting: Promise<void> | undefined;
-async function start(): Promise<void> {
+async function start(waitForMaintenance = false): Promise<void> {
   if (starting) return starting;
   starting = (async () => {
     if (!manager) {
@@ -134,7 +134,7 @@ async function start(): Promise<void> {
       });
       manager = new LocalManager(docker, root, resources, instance);
     }
-    await manager.exclusive(async () => { await manager!.start(); await signIn(manager!); });
+    await manager.exclusive(async () => { await manager!.start(); await signIn(manager!); }, { wait: waitForMaintenance });
   })();
   try { await starting; } finally { starting = undefined; }
 }
@@ -170,7 +170,7 @@ const boot = app.whenReady().then(async () => {
     if (!manager || target.origin !== manager.url) { event.preventDefault(); return; }
     if (target.pathname === "/__local/session-recovery" || target.pathname === "/login") {
       event.preventDefault();
-      void start().catch(showError);
+      void start(true).catch(showError);
     }
   });
   window.on("closed", () => { window = undefined; app.quit(); });

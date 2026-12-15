@@ -50,7 +50,8 @@ export class LocalManager {
     if (this.diagnostics.length > 150) this.diagnostics.shift();
   }
 
-  async exclusive<T>(operation: () => Promise<T>): Promise<T> {
+  async exclusive<T>(operation: () => Promise<T>, options: { wait?: boolean } = {}): Promise<T> {
+    while (this.busy && options.wait) await this.idle();
     if (this.busy) throw new Error("Another local maintenance operation is running. Please wait.");
     this.busy = true;
     const result = Promise.resolve().then(operation);
