@@ -2,7 +2,17 @@
 import { expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 
-import { lock } from "./bundle-local-runtime.mjs";
+import { lock, runtimeManifest } from "./bundle-local-runtime.mjs";
+import { parseManifest } from "../src/main/local-workbench/runtime-manifest";
+
+it("writes a runtime manifest accepted by the desktop startup parser", () => {
+  const components = lock.tools.map(tool => {
+    const name = ({ lima: "limactl", compose: "docker-compose" })[tool.name] ?? tool.name;
+    return { ...tool, name, path: "bin/" + name, license: "licenses/" + tool.name + ".txt" };
+  });
+  const manifest = JSON.parse(JSON.stringify(runtimeManifest(components)));
+  expect(parseManifest(manifest, lock.minimumSystemVersion).disk).toEqual(lock.disk);
+});
 
 it("ships pinned tools, licenses and a readable notice without changing the signed release path", async () => {
   const builder = await readFile(import.meta.dirname + "/../electron-builder.local.yml", "utf8");

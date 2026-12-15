@@ -5,6 +5,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFi
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 
 const desktop = resolve(import.meta.dirname, "..");
 export const lock = JSON.parse(await readFile(join(desktop, "build/local-runtime.lock.json"), "utf8"));
@@ -20,6 +21,11 @@ async function fetchVerified(url, path, digest, algorithm) {
   run("/usr/bin/curl", ["--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
     "--silent", "--show-error", "--retry", "2", "--speed-limit", "1", "--speed-time", "60", "--output", path, url]);
   if (await hash(path, algorithm) !== digest) throw new Error("Checksum mismatch for " + basename(path));
+}
+
+export function runtimeManifest(components) {
+  const { schema, architecture, minimumSystemVersion, disk } = lock;
+  return { schema, architecture, minimumSystemVersion, disk, components };
 }
 
 export async function bundleRuntime(resources, identity = "-") {
@@ -60,14 +66,14 @@ export async function bundleRuntime(resources, identity = "-") {
         license: "licenses/" + key + ".txt", sha256: await hash(file)
       });
     }
-    const { schema, architecture, minimumSystemVersion, disk } = lock;
-    await writeFile(join(root, "runtime.json"), JSON.stringify({ schema, architecture, minimumSystemVersion, components }, null, 2));
+    await writeFile(join(root, "runtime.json"), JSON.stringify(runtimeManifest(components), null, 2));
     await verifyBundle(root);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
 export async function verifyBundle(root) {
-  const { components, minimumSystemVersion } = JSON.parse(await readFile(join(root, "runtime.json"), "utf8"));
+  const { components, minimumSystemVersion, disk } = JSON.parse(await readFile(join(root, "runtime.json"), "utf8"));
+  if (!disk || !isDeepStrictEqual(disk, lock.disk)) throw new Error("Missing or mismatched runtime disk metadata");
   if (minimumSystemVersion !== lock.minimumSystemVersion) throw new Error("macOS minimum mismatch");
   for (const name of ["colima", "docker", "docker-compose", "limactl"]) {
     if (!components.some(c => c.path === "bin/" + name)) throw new Error("Missing runtime tool " + name);
