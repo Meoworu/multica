@@ -152,5 +152,5 @@ Final Docker recovery follow-up: local.26 is built from `1fca6d5e037aa0313b8b789
 
 - [x] B001 Continue from `d86d0719f`, the third review's exact HEAD, and preserve the fixed review base, approved plan and review-cycle history.
 - [x] B002 Check local service readiness and retry credential acquisition after maintenance. Coalesce concurrent requests in the desktop shell and let later expiries on the same page request a fresh recovery. Keep workspace initialization outside the retry loop.
-- [ ] B003 Verify recovery after transient readiness and sign-in failures, recovery after exhausted attempts, and cancellation on Stop Services and Quit.
-- [ ] B004 Run the required checks and prepare a replacement internal smoke package from the committed source.
+- [x] B003 Verify recovery after transient readiness and sign-in failures, recovery after exhausted attempts, and cancellation on Stop Services and Quit. Local workbench suite 46 passed and auth suite 14 passed.
+- [x] B004 Complete required checks and prepare the local.37 smoke package from committed source. Real Docker upgrade and recovery from local.33, signature, DMG and split reconstruction checks passed. See `backup-recovery-repair.md` for evidence and pending acceptance checks.
