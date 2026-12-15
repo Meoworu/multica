@@ -84,6 +84,7 @@ export function AccountMenu() {
   const user = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
   const logout = useLogout();
+  const managedSession = useAuthStore((s) => s.managedSession);
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
   const setAppearance = useAppearanceStore((s) => s.set);
@@ -218,13 +219,17 @@ export function AccountMenu() {
             />
           )}
         </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem variant="destructive" onClick={logout}>
-            <LogOut />
-            {t(($) => $.sidebar.log_out)}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
+        {!managedSession && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem variant="destructive" onClick={logout}>
+                <LogOut />
+                {t(($) => $.sidebar.log_out)}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

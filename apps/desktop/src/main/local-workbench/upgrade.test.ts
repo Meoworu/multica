@@ -28,6 +28,7 @@ async function fixture(failure?: "snapshot" | "preflight" | "restore") {
   directories.push(root);
   const docker = new LocalDocker("/missing-test-docker", "test");
   const manager = new LocalManager(docker, join(root, "data"), "/missing-test-resources", newInstance({ ...release, version: "0.15.1-local.1", head: "d".repeat(40) }));
+  vi.spyOn(manager, "servicesReady").mockResolvedValue(true);
   const previous = manager.instance;
   await mkdir(join(manager.directory, "uploads"), { recursive: true });
   await writePrivateJSON(join(manager.root, "instance.json"), previous);
@@ -121,8 +122,14 @@ it("resumes original writes when upgrade snapshot creation fails", async () => {
 
 it("resumes writers after an independent backup", async () => {
   const f = await fixture();
+  let ready!: (value: boolean) => void;
+  vi.mocked(f.manager.servicesReady).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
   await f.write("snapshot-record");
-  await backup(f.manager, f.destination);
+  const completion = backup(f.manager, f.destination);
+  await vi.waitFor(() => expect(f.manager.servicesReady).toHaveBeenCalledOnce());
+  expect(f.manager.state).toBe("maintenance");
+  ready(true);
+  await completion;
   expect(f.manager.state).toBe("ready");
   expect(await f.write("after-backup")).toEqual({ accepted: true });
   expect(JSON.parse(await readFile(join(f.destination, "database.dump"), "utf8"))).toEqual(["snapshot-record"]);

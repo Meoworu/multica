@@ -5,6 +5,7 @@ import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from 
 import { renderWithI18n } from "../test/i18n";
 import { AccountMenu } from "./account-menu";
 
+const auth = vi.hoisted(() => ({ managedSession: false }));
 const theme = vi.hoisted(() => ({ current: "light", setTheme: vi.fn() }));
 
 vi.mock("@multica/ui/components/common/theme-provider", () => ({
@@ -15,7 +16,7 @@ vi.mock("@multica/ui/components/common/theme-provider", () => ({
   }),
 }));
 vi.mock("@multica/core/auth", () => {
-  const state = { user: { id: "user-1", name: "Jiayuan", email: "jiayuan@example.com", avatar_url: null } };
+  const state = { get managedSession() { return auth.managedSession; }, user: { id: "user-1", name: "Jiayuan", email: "jiayuan@example.com", avatar_url: null } };
   return {
     useAuthStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), {
       getState: () => state,
@@ -53,6 +54,7 @@ function openThemeMenu() {
 }
 
 beforeEach(() => {
+  auth.managedSession = false;
   theme.current = "light";
   useAppearanceStore.setState(DEFAULT_APPEARANCE);
   useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
@@ -118,4 +120,11 @@ describe("AccountMenu theme submenu", () => {
       "/acme/settings?tab=appearance",
     );
   });
+});
+
+it.each([true, false])("shows logout only for user-managed accounts (managedSession=%s)", (managed) => {
+  auth.managedSession = managed;
+  renderWithI18n(<AccountMenu />);
+  fireEvent.click(screen.getByRole("button", { name: "Account" }));
+  expect(Boolean(screen.queryByRole("menuitem", { name: /sign out/i }))).toBe(!managed);
 });

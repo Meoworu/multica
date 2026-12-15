@@ -269,3 +269,19 @@ describe("activation service recovery", () => {
     expect(JSON.parse(await readFile(join(root, "activation.json"), "utf8")).selection).toBe("previous");
   });
 });
+
+it("reuses the pending owner code after a dropped request and discards it after success", async () => {
+  const docker = new LocalDocker("/missing-test-docker", "test");
+  const manager = new LocalManager(docker, await temporary(), "/missing-test-resources", newInstance(release));
+  manager.state = "ready";
+  vi.spyOn(manager, "container").mockResolvedValue("backend");
+  const issue = vi.spyOn(docker, "run").mockResolvedValueOnce('{"code":"123456"}').mockResolvedValueOnce('{"code":"654321"}');
+  const verify = vi.spyOn(localHTTP, "localRequest").mockRejectedValueOnce(new Error("Dropped request")).mockResolvedValue(new Response());
+  await expect(manager.signIn()).rejects.toThrow("Dropped request");
+  await manager.signIn();
+  expect(issue).toHaveBeenCalledOnce();
+  expect(verify.mock.calls[1][1]?.body).toBe(verify.mock.calls[0][1]?.body);
+  await manager.signIn();
+  expect(issue).toHaveBeenCalledTimes(2);
+  expect(verify.mock.calls[2][1]?.body).toContain("654321");
+});

@@ -40,7 +40,7 @@ vi.mock("electron", () => ({
   dialog: { showSaveDialog: shell.saveDialog, showMessageBox: shell.messageDialog, showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ["/synthetic-backup.multicabackup"] })), showErrorBox: shell.showErrorBox },
   session: { defaultSession: {
     clearStorageData: vi.fn(), setProxy: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
-    cookies: { set: vi.fn(), flushStore: vi.fn() },
+    cookies: { get: vi.fn(async () => []), set: vi.fn(), flushStore: vi.fn() },
   } },
 }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
@@ -184,6 +184,20 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
     expect(shell.showErrorBox).not.toHaveBeenCalled();
   });
 
+  it("reopens the last workspace after a previous process left an unused challenge", async () => {
+    const { LocalManager: Manager, ChallengeUnavailable } = await import("./manager");
+    const { session } = await import("electron");
+    vi.mocked(session.defaultSession.cookies.get).mockResolvedValueOnce([{ name: "last_workspace_slug", value: "second", sameSite: "lax", hostOnly: true, httpOnly: false, secure: false, session: false }]);
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    for (let i = 0; i < 4; i++) signIn.mockRejectedValueOnce(new ChallengeUnavailable());
+    const { initializeBlankWorkspace } = await import("./initialize");
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    expect(initializeBlankWorkspace).toHaveBeenCalledWith(expect.anything(), [], undefined, "second");
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
   it("passes the active workspace to initialization after switching between workspaces", async () => {
     const { LocalManager: Manager } = await import("./manager");
     vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
@@ -240,11 +254,13 @@ describe("local shell recovery during backup", () => {
       .mockResolvedValueOnce([])
       .mockRejectedValueOnce(new Error("Local API was temporarily unavailable"));
     const { localRequest } = await import("./request");
-    vi.mocked(localRequest).mockResolvedValueOnce(new Response(null, { status: 503 }));
+
     let closeDialog!: (value: { canceled: boolean; filePath: string }) => void;
     shell.saveDialog.mockImplementation(() => new Promise((resolve) => { closeDialog = resolve; }));
     await import("./index");
     await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    vi.mocked(localRequest).mockClear();
+    for (let i = 0; i < 8; i++) vi.mocked(localRequest).mockResolvedValueOnce(new Response(null, { status: 503 }));
     const originalURL = shell.currentURL;
     await settle();
     click("Back Up…");
@@ -256,7 +272,7 @@ describe("local shell recovery during backup", () => {
     closeDialog({ canceled: false, filePath: "/synthetic-backup.multicabackup" });
 
     await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
-    expect(localRequest).toHaveBeenCalledTimes(6);
+    expect(localRequest).toHaveBeenCalledTimes(12);
     expect(signIn).toHaveBeenCalledTimes(3);
     expect(start).toHaveBeenCalledOnce();
     expect(shell.loadURL).toHaveBeenLastCalledWith(originalURL);

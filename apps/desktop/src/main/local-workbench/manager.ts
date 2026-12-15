@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
@@ -8,6 +9,8 @@ import { LocalDocker } from "./docker";
 import { readActivation, resolveActivation, type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
 import { localRequest } from "./request";
+
+export class ChallengeUnavailable extends Error {}
 
 export class LocalManager {
   readonly diagnostics: string[] = [];
@@ -113,6 +116,17 @@ export class LocalManager {
     return api.ok && web.ok;
   }
 
+  async waitForServices(active = () => true): Promise<void> {
+    const deadline = Date.now() + 180_000;
+    while (active()) {
+      try {
+        if (await this.servicesReady()) return;
+      } catch { /* The containers may still be starting. */ }
+      if (Date.now() >= deadline) throw new Error("Local services did not become ready. Check Docker Desktop and disk capacity, then retry Start.");
+      if (active()) await wait(1_000);
+    }
+  }
+
   async start(options: { staging?: boolean } = {}): Promise<void> {
     if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
     if (!options.staging) {
@@ -147,15 +161,7 @@ export class LocalManager {
       this.relays.push(await createLoopbackRelay({ port: this.instance.apiPort, webPort: this.instance.webPort, target: "api", container: "__BACKEND__", docker: transport }));
       await this.compose(["up", "--detach", "--pull", "never", "--no-build"], 240_000);
       container = await this.container("backend");
-      const deadline = Date.now() + 180_000;
-      let ready = false;
-      while (Date.now() < deadline) {
-        try {
-          if (await this.servicesReady()) { ready = true; break; }
-        } catch { /* Startup remains bounded by the overall deadline. */ }
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
-      }
-      if (!ready) throw new Error("Local services did not become ready. Check Docker Desktop and disk capacity, then retry Start.");
+      await this.waitForServices();
       this.state = "ready";
       this.note("Local API, frontend and database are ready");
     } catch (error) {
@@ -193,18 +199,32 @@ export class LocalManager {
     }
   }
 
+  private challenge?: { instanceId: string; code: string; expires: number };
+
   async signIn(timeout?: number): Promise<string[]> {
     if (this.state !== "ready") throw new Error("Start the local workbench before signing in.");
-    const backend = await this.container("backend", timeout);
-    const response: unknown = JSON.parse(await this.docker.run(["exec", backend, "/app/local_workbench", "auth"], timeout));
-    if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {
-      throw new Error("Invalid private sign-in response");
+    if (!this.challenge || this.challenge.instanceId !== this.instance.id || Date.now() >= this.challenge.expires) {
+      const backend = await this.container("backend", timeout);
+      const expires = Date.now() + 60_000;
+      let raw: string;
+      try {
+        raw = await this.docker.run(["exec", backend, "/app/local_workbench", "auth"], timeout);
+      } catch (error) {
+        // A previous process may have issued a one-minute challenge before exiting.
+        throw new ChallengeUnavailable("Could not obtain a local session. Check Docker Desktop and retry Start.", { cause: error });
+      }
+      const response: unknown = JSON.parse(raw);
+      if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {
+        throw new Error("Invalid private sign-in response");
+      }
+      this.challenge = { instanceId: this.instance.id, code: response.code, expires };
     }
     const result = await localRequest(`${this.apiURL}/auth/verify-code`, {
       method: "POST", headers: { "Content-Type": "application/json", Origin: this.url },
-      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), timeout: timeout ?? 15_000,
+      body: JSON.stringify({ email: "owner@local.invalid", code: this.challenge.code }), timeout: timeout ?? 15_000,
     });
-    if (!result.ok) throw new Error("Local sign-in failed. Retry after one minute.");
+    if (result.ok || result.status === 400) this.challenge = undefined;
+    if (!result.ok) throw new Error("Local session could not be established. Retry Start.");
     return result.headers.getSetCookie();
   }
 }

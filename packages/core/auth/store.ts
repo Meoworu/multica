@@ -28,6 +28,7 @@ export type AuthStatus =
   | "recovering";
 
 export interface AuthState {
+  readonly managedSession: boolean;
   user: User | null;
   isLoading: boolean;
   status: AuthStatus;
@@ -63,6 +64,7 @@ export function createAuthStore(options: AuthStoreOptions) {
     options;
 
   return create<AuthState>((set, get) => ({
+    managedSession: Boolean(cookieAuth && onRecoverSession),
     user: null,
     isLoading: true,
     status: "authenticating",

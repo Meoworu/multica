@@ -23,7 +23,7 @@ export async function initializeBlankWorkspace(manager: LocalManager, cookies: s
       method, headers: { Cookie: cookie, Origin: manager.url, "X-CSRF-Token": token, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body), timeout: 15_000,
     });
-    if (!response.ok) throw new Error("Blank workspace initialization failed. Local data was retained; retry Sign In.");
+    if (!response.ok) throw new Error("Blank workspace initialization failed. Local data was retained; choose Start / Retry.");
     return response;
   };
   const listed = await request("/api/workspaces");
@@ -33,7 +33,7 @@ export async function initializeBlankWorkspace(manager: LocalManager, cookies: s
   if (!workspace) {
     const created = await request("/api/workspaces", "POST", { name: "Local Workbench", slug: `workbench-${manager.instance.id.slice(0, 8)}` });
     const parsed = parseWithFallback<Workspace | null>(await created.json(), WorkspaceListItemSchema, null, { endpoint: "local.workspace.create" });
-    if (!parsed) throw new Error("Unexpected initialization response; retry Sign In to find the persisted workspace");
+    if (!parsed) throw new Error("Unexpected initialization response; choose Start / Retry to find the persisted workspace");
     workspace = parsed;
   }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(workspace.slug)) throw new Error("Unsupported workspace route");

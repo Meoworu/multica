@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseRelease, loadInstance, type LocalRelease } from "./config";
 import { findLocalDocker } from "./docker";
-import { LocalManager } from "./manager";
+import { ChallengeUnavailable, LocalManager } from "./manager";
 import { backup } from "./backup";
 import { restore } from "./restore";
 import { upgrade } from "./upgrade";
@@ -44,15 +44,46 @@ function cancelRecovery(): void {
   recoveryGeneration++;
 }
 
-async function signIn(current: LocalManager, preferredWorkspaceSlug?: string): Promise<void> {
-  await openWorkspace(current, await current.signIn(), preferredWorkspaceSlug);
+async function lastWorkspace(current: LocalManager): Promise<string | undefined> {
+  const [last] = await session.defaultSession.cookies.get({ url: current.url, name: "last_workspace_slug" });
+  return last?.value;
+}
+
+async function signIn(
+  current: LocalManager,
+  preferredWorkspaceSlug?: string,
+  active = () => !exiting && servicesRequested,
+): Promise<void> {
+  let challengeDeadline: number | undefined;
+  let failures = 0;
+  while (active()) {
+    await current.waitForServices(active);
+    if (!active()) return;
+    let cookies: string[];
+    try {
+      cookies = await current.signIn(5_000);
+    } catch (error) {
+      if (!active()) return;
+      const pending = error instanceof ChallengeUnavailable;
+      if (pending) {
+        challengeDeadline ??= Date.now() + 65_000;
+        if (Date.now() >= challengeDeadline) throw error;
+      } else if (++failures >= 3) {
+        throw error;
+      }
+      await wait(pending ? 2_000 : 1_000);
+      continue;
+    }
+    await openWorkspace(current, cookies, preferredWorkspaceSlug, active);
+    return;
+  }
 }
 
 async function openWorkspace(
   current: LocalManager,
   cookies: string[],
-  preferredWorkspaceSlug?: string,
-  canOpen = () => !exiting && servicesRequested,
+  preferredWorkspaceSlug: string | undefined,
+  canOpen: () => boolean,
 ): Promise<void> {
   if (!canOpen()) return;
   for (const header of cookies) {
@@ -107,7 +138,10 @@ function menu(): void {
       { type: "separator" },
       { label: "Back Up…", click: () => action(async (current) => {
         const path = await selectBackupPath();
-        if (path) { await backup(current, path); await dialog.showMessageBox({ message: "Backup completed", detail: "The backup bundle contains private data and keys. Store it securely." }); }
+        if (!path) return;
+        const active = () => !exiting && servicesRequested;
+        await backup(current, path, true, active);
+        if (active()) await dialog.showMessageBox({ message: "Backup completed", detail: "The backup bundle contains private data and keys. Store it securely." });
       }) },
       { label: "Restore Backup…", click: () => action(async (current) => {
         const selected = await dialog.showOpenDialog({ title: "Select a local backup bundle", properties: ["openDirectory"] });
@@ -124,9 +158,10 @@ function menu(): void {
         const path = await selectBackupPath();
         if (!path) return;
         servicesRequested = true;
+        const last = await lastWorkspace(current);
         await upgrade(current, path, release);
         await session.defaultSession.clearStorageData();
-        await signIn(current);
+        await signIn(current, last);
       }) },
       { label: "Remove Local Installation…", click: () => action(async (current) => {
         const result = await dialog.showMessageBox({ type: "warning", message: "Keep or delete local workbench data?", detail: "Deleting removes all workbench instances stored by this local application. Separately saved backup bundles are retained. Remove the app from Applications yourself after quitting.", buttons: ["Cancel", "Keep Data and Quit", "Delete Data…"], defaultId: 0, cancelId: 0 });
@@ -164,7 +199,8 @@ async function start(): Promise<void> {
     }
     await manager.exclusive(async () => {
       if (exiting || !servicesRequested) return;
-      await manager!.start(); await signIn(manager!);
+      await manager!.start();
+      await signIn(manager!, await lastWorkspace(manager!));
     });
   })();
   try { await starting; } finally { starting = undefined; }
@@ -181,23 +217,7 @@ async function recoverSession(): Promise<void> {
     if (!canRecover()) return;
     const location = new URL(window?.webContents.getURL() || current.url);
     const preferredWorkspaceSlug = location.origin === current.url ? location.pathname.split("/")[1] : undefined;
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      if (!canRecover()) return;
-      let cookies: string[];
-      try {
-        if (!await current.servicesReady()) throw new Error("Local services are still starting. Try again when they are ready.");
-        if (!canRecover()) return;
-        cookies = await current.signIn(5_000);
-      } catch (error) {
-        if (!canRecover()) return;
-        if (attempt === maxAttempts) throw error;
-        await wait(1_000);
-        continue;
-      }
-      await openWorkspace(current, cookies, preferredWorkspaceSlug, canRecover);
-      return;
-    }
+    await signIn(current, preferredWorkspaceSlug, canRecover);
   }, { wait: true }).catch((error) => {
     if (canRecover()) showError(error);
   });
