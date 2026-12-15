@@ -5,6 +5,8 @@ dist
 .envrc
 
 # build outputs
+apps/desktop/out-local/
+apps/desktop/resources/local/
 .turbo
 .next
 # Written by next dev / build / typegen, with paths that differ between them.

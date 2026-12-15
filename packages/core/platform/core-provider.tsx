@@ -47,6 +47,7 @@ interface InitCoreOptions {
   onLogin?: () => void;
   onLogout?: () => void;
   onSessionExpired?: () => void;
+  onRecoverSession?: () => void;
   cookieAuth?: boolean;
   identity?: ClientIdentity;
 }
@@ -57,6 +58,7 @@ function initCore({
   onLogin,
   onLogout,
   onSessionExpired,
+  onRecoverSession,
   cookieAuth,
   identity,
 }: InitCoreOptions) {
@@ -118,6 +120,7 @@ function initCore({
     onLogin,
     onLogout,
     onSessionExpired,
+    onRecoverSession,
     cookieAuth,
   });
   registerAuthStore(authStore);
@@ -146,6 +149,7 @@ export function CoreProvider({
   onLogin,
   onLogout,
   onSessionExpired,
+  onRecoverSession,
   identity,
   locale,
   resources,
@@ -154,7 +158,6 @@ export function CoreProvider({
 }: CoreProviderProps) {
   // Initialize singletons on first render only. Dependencies are read-once:
   // apiBaseUrl, storage, and callbacks are set at app boot and never change at runtime.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useMemo(
     () =>
       initCore({
@@ -163,9 +166,12 @@ export function CoreProvider({
         onLogin,
         onLogout,
         onSessionExpired,
+        onRecoverSession,
         cookieAuth,
         identity,
       }),
+    // Shell options are fixed at boot; initCore owns the singleton.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 

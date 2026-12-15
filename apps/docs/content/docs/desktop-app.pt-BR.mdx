@@ -241,3 +241,11 @@ Adicione essas exclusões somente se você instalou o Multica a partir da [pági
 - [Início rápido](/cloud-quickstart) — o fluxo da primeira conexão.
 - [Daemon e runtimes](/daemon-runtimes) — como o daemon integrado funciona.
 - [Solução de problemas](/troubleshooting) — diagnosticando problemas de conexão.
+
+## Compilação local de desenvolvimento
+
+A edição local para macOS é compilada com `pnpm --filter @multica/desktop package:local`. Requer Mac com Apple silicon, macOS 13 ou posterior e Docker Desktop local com Compose em execução. A identidade do aplicativo e o diretório de dados são independentes. É um alvo de desenvolvimento; a validação de distribuição do instalador assinado ainda não foi concluída.
+
+O menu **Multica Local** permite iniciar/parar serviços, consultar status/diagnósticos, fazer backup, restaurar, atualizar para a versão incluída ou excluir dados locais. Os backups são pastas privadas `.multicabackup` e devem ficar fora do diretório de dados do aplicativo. A restauração e a atualização validam uma instância temporária e mantêm os dados anteriores. Verificações de atualização e downloads opcionais são desativados separadamente por padrão; o pacote atual não fornece fontes opcionais on-line. Os contêineres não têm rota externa e o aplicativo permite apenas os serviços de loopback. Validações off-line, de rede, recuperação e instalação assinada ainda são necessárias antes da distribuição.
+
+A edição local abre o espaço automaticamente e recupera sessões expiradas sem login manual. Após uma restauração interrompida, interrompe a instância não selecionada antes de reabrir o espaço; a parada dos serviços verifica as duas instâncias registradas.

@@ -367,6 +367,10 @@ func contains(slice []string, s string) bool {
 }
 
 func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
+	if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+		writeError(w, http.StatusForbidden, "Use the local desktop Sign In action")
+		return
+	}
 	var req SendCodeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

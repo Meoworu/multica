@@ -12,7 +12,11 @@ import {
 
 export default [
   ...reactConfig,
-  { ignores: ["out/", "dist/"] },
+  { ignores: ["out/", "out-local/", "dist/"] },
+  {
+    files: ["electron.vite.local.config.ts"],
+    rules: { "import-x/no-extraneous-dependencies": ["error", { devDependencies: true }] },
+  },
   {
     files: ["scripts/**/*.{mjs,js,cjs}"],
     languageOptions: {
