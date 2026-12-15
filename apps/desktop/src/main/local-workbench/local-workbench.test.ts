@@ -178,6 +178,17 @@ it("does not create another workspace when a list response is malformed", async 
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it("keeps the selected accessible workspace across recovery and falls back when access is gone", async () => {
+  const manager = new LocalManager(new LocalDocker("/missing-test-docker", "test"), await temporary(), "/missing-test-resources", newInstance(release));
+  const first = { id: "00000000-0000-4000-8000-000000000001", slug: "first", name: "First", created_at: "2026-01-01T00:00:00Z" };
+  const second = { ...first, id: "00000000-0000-4000-8000-000000000002", slug: "second", name: "Second" };
+  const fetcher = vi.spyOn(localHTTP, "localRequest").mockImplementation(async (url) => new URL(url).pathname === "/api/workspaces" ? Response.json([first, second]) : Response.json({}));
+  expect(await initializeBlankWorkspace(manager, [], undefined, second.slug)).toMatchObject({ workspaceId: second.id, path: "/second/issues" });
+  expect(await initializeBlankWorkspace(manager, [], undefined, first.slug)).toMatchObject({ workspaceId: first.id, path: "/first/issues" });
+  expect(await initializeBlankWorkspace(manager, [], undefined, "removed-workspace")).toMatchObject({ workspaceId: first.id, path: "/first/issues" });
+  expect(fetcher.mock.calls.filter(([url, options]) => new URL(url).pathname === "/api/workspaces" && options?.method === "POST")).toHaveLength(0);
+});
+
 it("keeps bootstrap credentials on loopback and does not follow an external redirect", async () => {
   vi.stubEnv("HTTP_PROXY", "http://example.invalid:8080");
   let requests = 0;

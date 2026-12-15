@@ -22,6 +22,9 @@ let window: BrowserWindow | undefined;
 let manager: LocalManager | undefined;
 let release: LocalRelease;
 let exiting = false;
+let servicesRequested = true;
+let recoveryGeneration = 0;
+let recovering: Promise<void> | undefined;
 let preferences = { ...offlineDefaults };
 const root = join(app.getPath("userData"), "workbench");
 const resources = app.isPackaged ? join(process.resourcesPath, "local") : join(app.getAppPath(), "resources", "local");
@@ -30,12 +33,17 @@ function showError(error: unknown): void {
   dialog.showErrorBox("Multica Local", error instanceof Error ? error.message : "Local operation failed");
 }
 
-function action(operation: (current: LocalManager) => Promise<void>): void {
+function action(operation: (current: LocalManager) => Promise<void>, waitForMaintenance = false): void {
   if (!manager) { showError(new Error("Docker is not ready. Start Docker Desktop and choose Start / Retry.")); return; }
-  void manager.exclusive(() => operation(manager!)).catch(showError);
+  void manager.exclusive(() => operation(manager!), { wait: waitForMaintenance }).catch(showError);
 }
 
-async function signIn(current: LocalManager): Promise<void> {
+function cancelRecovery(): void {
+  servicesRequested = false;
+  recoveryGeneration++;
+}
+
+async function signIn(current: LocalManager, preferredWorkspaceSlug?: string): Promise<void> {
   const cookies = await current.signIn();
   for (const header of cookies) {
     const [pair, ...attributes] = header.split(";");
@@ -50,7 +58,9 @@ async function signIn(current: LocalManager): Promise<void> {
     });
   }
   await session.defaultSession.cookies.flushStore();
-  const initialized = await initializeBlankWorkspace(current, cookies);
+  if (exiting || !servicesRequested) return;
+  const initialized = await initializeBlankWorkspace(current, cookies, undefined, preferredWorkspaceSlug);
+  if (exiting || !servicesRequested) return;
   await window?.loadURL(`${current.url}${initialized.path}`);
 }
 
@@ -63,7 +73,10 @@ function menu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Multica Local", submenu: [
       { label: "Start / Retry", click: () => { void start().catch(showError); } },
-      { label: "Stop Services", click: () => action(async (current) => { await current.stop(); }) },
+      { label: "Stop Services", click: () => {
+        cancelRecovery();
+        action(async (current) => { await current.stop(); }, true);
+      } },
       { label: "Status", click: () => {
         void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nVersion: ${manager.instance.release.version}` : "Services not ready. Start Docker Desktop and retry." });
       } },
@@ -109,9 +122,10 @@ function menu(): void {
         if (result.response === 2) {
           const confirm = await dialog.showMessageBox({ type: "warning", message: "Permanently delete all local workbench data?", buttons: ["Cancel", "Delete All Local Data"], defaultId: 0, cancelId: 0 });
           if (confirm.response !== 1) return;
+          cancelRecovery();
           await removeInstallation(current, "delete");
           await session.defaultSession.clearStorageData();
-        } else await removeInstallation(current, "keep");
+        } else { cancelRecovery(); await removeInstallation(current, "keep"); }
         exiting = true; app.quit();
       }) },
       { type: "separator" },
@@ -123,7 +137,9 @@ function menu(): void {
 }
 
 let starting: Promise<void> | undefined;
-async function start(waitForMaintenance = false): Promise<void> {
+async function start(): Promise<void> {
+  if (exiting) return;
+  servicesRequested = true;
   if (starting) return starting;
   starting = (async () => {
     if (!manager) {
@@ -134,9 +150,27 @@ async function start(waitForMaintenance = false): Promise<void> {
       });
       manager = new LocalManager(docker, root, resources, instance);
     }
-    await manager.exclusive(async () => { await manager!.start(); await signIn(manager!); }, { wait: waitForMaintenance });
+    await manager.exclusive(async () => {
+      if (exiting || !servicesRequested) return;
+      await manager!.start(); await signIn(manager!);
+    });
   })();
   try { await starting; } finally { starting = undefined; }
+}
+
+async function recoverSession(): Promise<void> {
+  const current = manager;
+  if (!current || exiting || !servicesRequested) return;
+  if (recovering) return recovering;
+  const generation = recoveryGeneration;
+  recovering = current.exclusive(async () => {
+    // Recovery may refresh a running instance, but only explicit Start may start services.
+    if (exiting || !servicesRequested || generation !== recoveryGeneration || current.state !== "ready") return;
+    const location = new URL(window?.webContents.getURL() || current.url);
+    const preferredWorkspaceSlug = location.origin === current.url ? location.pathname.split("/")[1] : undefined;
+    await signIn(current, preferredWorkspaceSlug);
+  }, { wait: true });
+  try { await recovering; } finally { recovering = undefined; }
 }
 
 app.on("second-instance", () => { window?.show(); window?.focus(); });
@@ -144,8 +178,9 @@ app.on("before-quit", (event) => {
   if (exiting) return;
   event.preventDefault();
   exiting = true;
+  cancelRecovery();
   void (async () => {
-    try { await boot; await manager?.idle(); await manager?.stop(); } catch { /* Preserve data even when Docker is unavailable. */ }
+    try { await boot; await manager?.exclusive(() => manager!.stop(), { wait: true }); } catch { /* Preserve data even when Docker is unavailable. */ }
     app.exit(0);
   })();
 });
@@ -170,7 +205,7 @@ const boot = app.whenReady().then(async () => {
     if (!manager || target.origin !== manager.url) { event.preventDefault(); return; }
     if (target.pathname === "/__local/session-recovery" || target.pathname === "/login") {
       event.preventDefault();
-      void start(true).catch(showError);
+      void recoverSession().catch(showError);
     }
   });
   window.on("closed", () => { window = undefined; app.quit(); });

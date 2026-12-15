@@ -8,7 +8,10 @@ import { newInstance, type LocalRelease } from "./config";
 const shell = vi.hoisted(() => ({
   navigate: undefined as undefined | ((event: { preventDefault: () => void }, url: string) => void),
   items: [] as { label?: string; submenu?: { label?: string; click?: () => void }[] }[],
-  loadURL: vi.fn(async (_url: string) => {}),
+  currentURL: "",
+  events: new Map<string, (event: { preventDefault: () => void }) => void>(),
+  exit: vi.fn(),
+  loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
   saveDialog: vi.fn(),
   showErrorBox: vi.fn(),
 }));
@@ -17,11 +20,13 @@ vi.mock("electron", () => ({
   app: {
     setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, setPath: vi.fn(),
     getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
-    requestSingleInstanceLock: () => true, on: vi.fn(), whenReady: async () => {},
+    requestSingleInstanceLock: () => true,
+    on: (name: string, handler: (event: { preventDefault: () => void }) => void) => { shell.events.set(name, handler); },
+    whenReady: async () => {}, exit: shell.exit,
   },
   BrowserWindow: class {
     webContents = {
-      setWindowOpenHandler: vi.fn(),
+      setWindowOpenHandler: vi.fn(), getURL: () => shell.currentURL,
       on: (name: string, handler: typeof shell.navigate) => { if (name === "will-navigate") shell.navigate = handler; },
     };
     loadURL = shell.loadURL;
@@ -51,6 +56,8 @@ const workspacePath = "/local-workspace/issues";
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
+  shell.currentURL = "";
+  shell.events.clear();
   const { readFile } = await import("node:fs/promises");
   vi.mocked(readFile).mockResolvedValue(JSON.stringify(release));
   const { loadInstance } = await import("./config");
@@ -60,6 +67,128 @@ beforeEach(async () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+function expireSession(): void {
+  const auth = createAuthStore({
+    api: {} as ApiClient,
+    storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+    cookieAuth: true,
+    onRecoverSession: () => shell.navigate!({ preventDefault: vi.fn() }, `http://127.0.0.1:${instance.webPort}/__local/session-recovery`),
+  });
+  auth.setState({ status: "authenticated", isLoading: false });
+  auth.getState().sessionExpired();
+}
+
+function click(label: string): void {
+  shell.items[0].submenu!.find((item) => item.label === label)!.click!();
+}
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+describe("explicit lifecycle intent takes priority over session recovery", () => {
+  it.each(["before stop", "during stop", "after stop", "failed stop"])("keeps services stopped when expiry arrives %s until explicit Start", async (timing) => {
+    const { LocalManager: Manager } = await import("./manager");
+    const states: string[] = [];
+    const start = vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; states.push("started"); });
+    const signIn = vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    let finishStop!: () => void;
+    const stop = vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) {
+      this.state = "maintenance";
+      await new Promise<void>((resolve) => { finishStop = resolve; });
+      if (timing === "failed stop") { this.state = "error"; throw new Error("Synthetic stop failure"); }
+      this.state = "stopped"; states.push("stopped");
+    });
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(1));
+    await settle();
+    if (timing === "before stop") {
+      let closeDialog!: (value: { canceled: boolean }) => void;
+      shell.saveDialog.mockImplementation(() => new Promise((resolve) => { closeDialog = resolve; }));
+      click("Back Up…");
+      await vi.waitFor(() => expect(shell.saveDialog).toHaveBeenCalledOnce());
+      expireSession();
+      click("Stop Services");
+      closeDialog({ canceled: true });
+    } else click("Stop Services");
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    if (timing !== "after stop") { expireSession(); expireSession(); }
+    finishStop();
+    await settle(); await settle();
+    expireSession();
+    await settle();
+    expect(states).toEqual(timing === "failed stop" ? ["started"] : ["started", "stopped"]);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(shell.loadURL).toHaveBeenCalledTimes(1);
+    expect(shell.showErrorBox).toHaveBeenCalledTimes(timing === "failed stop" ? 1 : 0);
+
+    click("Start / Retry");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
+    await settle();
+    expireSession();
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(3));
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(signIn).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels a recovery waiting behind backup when quitting", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    const start = vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    const stop = vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) { this.state = "stopped"; });
+    let closeDialog!: (value: { canceled: boolean }) => void;
+    shell.saveDialog.mockImplementation(() => new Promise((resolve) => { closeDialog = resolve; }));
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(1));
+    click("Back Up…");
+    await vi.waitFor(() => expect(shell.saveDialog).toHaveBeenCalledOnce());
+    expireSession();
+    shell.events.get("before-quit")!({ preventDefault: vi.fn() });
+    closeDialog({ canceled: true });
+    await vi.waitFor(() => expect(shell.exit).toHaveBeenCalledWith(0));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledOnce();
+    expect(signIn).toHaveBeenCalledOnce();
+    expect(shell.loadURL).toHaveBeenCalledOnce();
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
+  it("does not navigate after explicit Stop arrives during an in-flight sign-in", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    const stop = vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) { this.state = "stopped"; });
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(1));
+    let finish!: (cookies: string[]) => void;
+    signIn.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    expireSession();
+    await vi.waitFor(() => expect(signIn).toHaveBeenCalledTimes(2));
+    click("Stop Services");
+    finish([]);
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(shell.loadURL).toHaveBeenCalledOnce();
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
+  it("passes the active workspace to initialization after switching between workspaces", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    const { initializeBlankWorkspace } = await import("./initialize");
+    vi.mocked(initializeBlankWorkspace).mockImplementation(async (current, _cookies, _template, slug = "first") => ({ version: 1, workspaceId: slug, requestId: current.instance.id, status: "skipped", path: `/${slug}/issues` }));
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(1));
+    for (const [index, slug] of ["second", "first"].entries()) {
+      await settle();
+      shell.currentURL = `http://127.0.0.1:${instance.webPort}/${slug}/issues`;
+      expireSession();
+      await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(index + 2));
+      expect(initializeBlankWorkspace).toHaveBeenLastCalledWith(expect.anything(), [], undefined, slug);
+      expect(shell.loadURL).toHaveBeenLastCalledWith(`http://127.0.0.1:${instance.webPort}/${slug}/issues`);
+    }
+  });
+});
 
 describe("local shell recovery during backup", () => {
   it.each(["cancel", "complete", "fail"] as const)("waits for the backup dialog to %s, coalesces expiry and returns to the same workspace", async (outcome) => {
@@ -104,7 +233,7 @@ describe("local shell recovery during backup", () => {
     expect(shell.loadURL).toHaveBeenLastCalledWith(originalURL);
     expect(originalURL).toBe(`http://127.0.0.1:${instance.webPort}${workspacePath}`);
     expect(signIn).toHaveBeenCalledTimes(2);
-    expect(start).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledTimes(1);
     const { backup } = await import("./backup");
     expect(backup).toHaveBeenCalledTimes(outcome === "complete" ? 1 : 0);
     expect(shell.showErrorBox).toHaveBeenCalledTimes(outcome === "fail" ? 1 : 0);

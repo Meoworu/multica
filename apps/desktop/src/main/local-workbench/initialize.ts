@@ -13,7 +13,7 @@ export interface BlankInitialization {
   path: string;
 }
 
-export async function initializeBlankWorkspace(manager: LocalManager, cookies: string[], templateId?: string): Promise<BlankInitialization> {
+export async function initializeBlankWorkspace(manager: LocalManager, cookies: string[], templateId?: string, preferredWorkspaceSlug?: string): Promise<BlankInitialization> {
   if (templateId) throw new Error("This local edition supports blank workspaces only");
   const cookie = cookies.map((header) => header.split(";")[0]).join("; ");
   const csrf = cookies.find((header) => header.startsWith("multica_csrf_session=")) ?? cookies.find((header) => header.startsWith("multica_csrf="));
@@ -29,7 +29,7 @@ export async function initializeBlankWorkspace(manager: LocalManager, cookies: s
   const listed = await request("/api/workspaces");
   const workspaces = parseWithFallback<Workspace[] | null>(await listed.json(), WorkspaceListItemSchema.array(), null, { endpoint: "local.workspaces" });
   if (workspaces === null) throw new Error("Unexpected workspace response; initialization stopped without creating another workspace");
-  let workspace = workspaces[0];
+  let workspace = workspaces.find((candidate) => candidate.slug === preferredWorkspaceSlug) ?? workspaces[0];
   if (!workspace) {
     const created = await request("/api/workspaces", "POST", { name: "Local Workbench", slug: `workbench-${manager.instance.id.slice(0, 8)}` });
     const parsed = parseWithFallback<Workspace | null>(await created.json(), WorkspaceListItemSchema, null, { endpoint: "local.workspace.create" });

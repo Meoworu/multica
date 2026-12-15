@@ -139,3 +139,11 @@ Final Docker recovery follow-up: local.26 is built from `1fca6d5e037aa0313b8b789
 - [x] S003 Add desktop-shell regression coverage using the real manager lock, navigation handlers and auth store, with controlled native-dialog and service adapters. Cover cancellation, completion, dialog failure, repeated expiry and return to the same workspace path. All three new cases fail without the recovery wait and pass with it.
 - [x] S004 Remove the extra trailing blank line in the local-workbench contract; validate the diff against the fixed review base.
 - [x] S005 Record final checks, prepare the replacement internal package and commit review inputs in `session-recovery-repair.md`. Existing external acceptance deferrals remain open; the version handoff follows the issue workflow.
+
+## Lifecycle recovery follow-up
+
+- [x] L001 Continue from the second review's exact HEAD and retain the fixed review base, approved plan and review-cycle history.
+- [x] L002 Separate automatic session refresh from explicit service startup. Cancel pending recovery on explicit Stop, confirmed removal and quit; recheck lifecycle intent under the maintenance lock. Serialize Stop and shutdown with in-flight maintenance/recovery.
+- [x] L003 Cover expiry before/during/after Stop, stop failure, explicit restart, shutdown behind backup and Stop during sign-in. Retain all backup regressions. The four Stop interleaving cases fail against the reviewed entry point (exit 1).
+- [x] L004 Preserve the current accessible workspace on session recovery and fall back safely when it is absent from the authorized workspace list. Cover switching between two workspaces and update all desktop-app documentation locales.
+- [ ] L005 Complete required checks, prepare a replacement smoke package and record final review inputs in lifecycle-recovery-repair.md. Existing external acceptance deferrals remain open.
