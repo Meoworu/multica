@@ -15,7 +15,7 @@ export interface AuthStoreOptions {
    * its logout teardown is too destructive for an expiry it did not ask for.
    */
   onSessionExpired?: () => void;
-  /** Optional cookie-session recovery owned by an embedded local shell. */
+  /** Optional cookie-session recovery. The embedded local shell coalesces in-flight requests. */
   onRecoverSession?: () => void;
   /** When true, rely on HttpOnly cookies instead of localStorage for auth tokens. */
   cookieAuth?: boolean;
@@ -59,7 +59,6 @@ export interface AuthState {
 }
 
 export function createAuthStore(options: AuthStoreOptions) {
-  let recoveryRequested = false;
   const { api, storage, onLogin, onLogout, onSessionExpired, onRecoverSession, cookieAuth } =
     options;
 
@@ -151,7 +150,7 @@ export function createAuthStore(options: AuthStoreOptions) {
      */
     sessionExpired: (reason?: SessionEndReason) => {
       if (cookieAuth && onRecoverSession && reason !== "access_not_allowed" && get().status !== "unauthenticated") {
-        if (!recoveryRequested) { recoveryRequested = true; onRecoverSession(); }
+        onRecoverSession();
         return;
       }
       // "Expired" is a claim about the user's own history, so only make it

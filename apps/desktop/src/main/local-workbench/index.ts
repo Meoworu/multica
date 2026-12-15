@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, session } from "electron";
 import { join } from "node:path";
 import { mkdir, readFile } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
 import { parseRelease, loadInstance, type LocalRelease } from "./config";
 import { findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
@@ -44,7 +45,16 @@ function cancelRecovery(): void {
 }
 
 async function signIn(current: LocalManager, preferredWorkspaceSlug?: string): Promise<void> {
-  const cookies = await current.signIn();
+  await openWorkspace(current, await current.signIn(), preferredWorkspaceSlug);
+}
+
+async function openWorkspace(
+  current: LocalManager,
+  cookies: string[],
+  preferredWorkspaceSlug?: string,
+  canOpen = () => !exiting && servicesRequested,
+): Promise<void> {
+  if (!canOpen()) return;
   for (const header of cookies) {
     const [pair, ...attributes] = header.split(";");
     const index = pair.indexOf("=");
@@ -58,9 +68,9 @@ async function signIn(current: LocalManager, preferredWorkspaceSlug?: string): P
     });
   }
   await session.defaultSession.cookies.flushStore();
-  if (exiting || !servicesRequested) return;
+  if (!canOpen()) return;
   const initialized = await initializeBlankWorkspace(current, cookies, undefined, preferredWorkspaceSlug);
-  if (exiting || !servicesRequested) return;
+  if (!canOpen()) return;
   await window?.loadURL(`${current.url}${initialized.path}`);
 }
 
@@ -165,13 +175,32 @@ async function recoverSession(): Promise<void> {
   if (!current || exiting || !servicesRequested) return;
   if (recovering) return recovering;
   const generation = recoveryGeneration;
+  const canRecover = () => !exiting && servicesRequested && generation === recoveryGeneration && current.state === "ready";
   recovering = current.exclusive(async () => {
     // Recovery refreshes a running instance and never starts stopped services.
-    if (exiting || !servicesRequested || generation !== recoveryGeneration || current.state !== "ready") return;
+    if (!canRecover()) return;
     const location = new URL(window?.webContents.getURL() || current.url);
     const preferredWorkspaceSlug = location.origin === current.url ? location.pathname.split("/")[1] : undefined;
-    await signIn(current, preferredWorkspaceSlug);
-  }, { wait: true });
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (!canRecover()) return;
+      let cookies: string[];
+      try {
+        if (!await current.servicesReady()) throw new Error("Local services are still starting. Try again when they are ready.");
+        if (!canRecover()) return;
+        cookies = await current.signIn(5_000);
+      } catch (error) {
+        if (!canRecover()) return;
+        if (attempt === maxAttempts) throw error;
+        await wait(1_000);
+        continue;
+      }
+      await openWorkspace(current, cookies, preferredWorkspaceSlug, canRecover);
+      return;
+    }
+  }, { wait: true }).catch((error) => {
+    if (canRecover()) showError(error);
+  });
   try { await recovering; } finally { recovering = undefined; }
 }
 
@@ -207,7 +236,7 @@ const boot = app.whenReady().then(async () => {
     if (!manager || target.origin !== manager.url) { event.preventDefault(); return; }
     if (target.pathname === "/__local/session-recovery" || target.pathname === "/login") {
       event.preventDefault();
-      void recoverSession().catch(showError);
+      void recoverSession();
     }
   });
   window.on("closed", () => { window = undefined; app.quit(); });

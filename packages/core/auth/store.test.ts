@@ -223,14 +223,14 @@ describe("authStore", () => {
 
 
 describe("embedded cookie session recovery", () => {
-  it("coalesces expired requests without clearing the current user or replaying writes", () => {
+  it("delegates expiry to the local shell without clearing the current user or replaying writes", () => {
     const onRecoverSession = vi.fn();
     const api = makeApi();
     const store = createAuthStore({ api, storage: makeStorage(), cookieAuth: true, onRecoverSession });
     store.setState({ user: fakeUser, status: "authenticated", isLoading: false });
     store.getState().sessionExpired();
     store.getState().sessionExpired();
-    expect(onRecoverSession).toHaveBeenCalledOnce();
+    expect(onRecoverSession).toHaveBeenCalledTimes(2);
     expect(store.getState().user).toBe(fakeUser);
     expect(store.getState().status).toBe("authenticated");
     expect(api.setToken).not.toHaveBeenCalled();

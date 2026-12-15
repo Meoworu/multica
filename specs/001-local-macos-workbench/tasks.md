@@ -147,3 +147,10 @@ Final Docker recovery follow-up: local.26 is built from `1fca6d5e037aa0313b8b789
 - [x] L003 Cover expiry before/during/after Stop, stop failure, explicit restart, shutdown behind backup and Stop during sign-in. Retain all backup regressions. The four Stop interleaving cases fail against the reviewed entry point (exit 1).
 - [x] L004 Preserve the current accessible workspace on session recovery and fall back safely when it is absent from the authorized workspace list. Cover switching between two workspaces and update all desktop-app documentation locales.
 - [x] L005 Complete required checks, prepare the replacement smoke package and record final review inputs in `lifecycle-recovery-repair.md`. Local suite 42, desktop 1,244 and all required frontend/static checks pass; local.33 package integrity and split reconstruction pass. Existing external acceptance deferrals remain open.
+
+## Backup recovery retry follow-up
+
+- [x] B001 Continue from `d86d0719f`, the third review's exact HEAD, and preserve the fixed review base, approved plan and review-cycle history.
+- [x] B002 Check local service readiness and retry credential acquisition after maintenance. Coalesce concurrent requests in the desktop shell and let later expiries on the same page request a fresh recovery. Keep workspace initialization outside the retry loop.
+- [ ] B003 Verify recovery after transient readiness and sign-in failures, recovery after exhausted attempts, and cancellation on Stop Services and Quit.
+- [ ] B004 Run the required checks and prepare a replacement internal smoke package from the committed source.

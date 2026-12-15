@@ -81,8 +81,8 @@ export class LocalManager {
       "--file", join(this.resources, "compose.yml"), ...args], timeout);
   }
 
-  async container(service: "backend" | "postgres" | "frontend"): Promise<string> {
-    const id = await this.compose(["ps", "--all", "--quiet", service]);
+  async container(service: "backend" | "postgres" | "frontend", timeout?: number): Promise<string> {
+    const id = await this.compose(["ps", "--all", "--quiet", service], timeout);
     if (!/^[a-f0-9]{12,64}$/.test(id)) throw new Error(`Local ${service} is unavailable. Start the workbench first.`);
     return id;
   }
@@ -105,6 +105,14 @@ export class LocalManager {
     for (const image of Object.values(release.images)) await this.docker.run(["image", "inspect", image]);
   }
 
+  async servicesReady(): Promise<boolean> {
+    const [api, web] = await Promise.all([
+      localRequest(`${this.apiURL}/health`, { timeout: 3_000 }),
+      localRequest(`${this.url}/login`, { timeout: 3_000 }),
+    ]);
+    return api.ok && web.ok;
+  }
+
   async start(options: { staging?: boolean } = {}): Promise<void> {
     if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
     if (!options.staging) {
@@ -122,9 +130,7 @@ export class LocalManager {
     }
     if (this.state === "ready") {
       try {
-        const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });
-        const web = await localRequest(`${this.url}/login`, { timeout: 3_000 });
-        if (api.ok && web.ok) return;
+        if (await this.servicesReady()) return;
       } catch { /* Retry recreates unhealthy services and their loopback relays. */ }
       this.note("Local service health changed; restarting services");
     }
@@ -145,9 +151,7 @@ export class LocalManager {
       let ready = false;
       while (Date.now() < deadline) {
         try {
-          const api = await localRequest(`${this.apiURL}/health`, { timeout: 3_000 });
-          const web = await localRequest(`${this.url}/login`, { timeout: 3_000 });
-          if (api.ok && web.ok) { ready = true; break; }
+          if (await this.servicesReady()) { ready = true; break; }
         } catch { /* Startup remains bounded by the overall deadline. */ }
         await new Promise((resolve) => setTimeout(resolve, 1_000));
       }
@@ -189,15 +193,16 @@ export class LocalManager {
     }
   }
 
-  async signIn(): Promise<string[]> {
+  async signIn(timeout?: number): Promise<string[]> {
     if (this.state !== "ready") throw new Error("Start the local workbench before signing in.");
-    const response: unknown = JSON.parse(await this.docker.run(["exec", await this.container("backend"), "/app/local_workbench", "auth"]));
+    const backend = await this.container("backend", timeout);
+    const response: unknown = JSON.parse(await this.docker.run(["exec", backend, "/app/local_workbench", "auth"], timeout));
     if (!response || typeof response !== "object" || !("code" in response) || typeof response.code !== "string" || !/^\d{6}$/.test(response.code)) {
       throw new Error("Invalid private sign-in response");
     }
     const result = await localRequest(`${this.apiURL}/auth/verify-code`, {
       method: "POST", headers: { "Content-Type": "application/json", Origin: this.url },
-      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), timeout: 15_000,
+      body: JSON.stringify({ email: "owner@local.invalid", code: response.code }), timeout: timeout ?? 15_000,
     });
     if (!result.ok) throw new Error("Local sign-in failed. Retry after one minute.");
     return result.headers.getSetCookie();

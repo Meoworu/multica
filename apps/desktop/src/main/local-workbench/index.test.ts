@@ -51,6 +51,8 @@ vi.mock("./online", () => ({ onlinePreferences: vi.fn(async () => ({})), offline
 vi.mock("./backup", () => ({ backup: vi.fn() }));
 vi.mock("./restore", () => ({ restore: vi.fn() }));
 vi.mock("./upgrade", () => ({ upgrade: vi.fn() }));
+vi.mock("./request", () => ({ localRequest: vi.fn() }));
+vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn(async () => {}) }));
 
 const release: LocalRelease = { schema: 1, version: "0.15.1-local.1", head: "a".repeat(40), upstream: "b".repeat(40), patches: [], migration: 900, postgresMajor: 17, architecture: "arm64", images: { backend: `sha256:${"a".repeat(64)}`, frontend: `sha256:${"b".repeat(64)}`, postgres: `sha256:${"c".repeat(64)}` } };
 const instance = newInstance(release);
@@ -65,13 +67,17 @@ beforeEach(async () => {
   vi.mocked(readFile).mockResolvedValue(JSON.stringify(release));
   const { loadInstance } = await import("./config");
   vi.mocked(loadInstance).mockResolvedValue(instance);
+  const { localRequest } = await import("./request");
+  vi.mocked(localRequest).mockReset().mockResolvedValue(new Response(null, { status: 200 }));
+  const { setTimeout: wait } = await import("node:timers/promises");
+  vi.mocked(wait).mockReset().mockResolvedValue(undefined);
   const { initializeBlankWorkspace } = await import("./initialize");
   vi.mocked(initializeBlankWorkspace).mockResolvedValue({ version: 1, workspaceId: "same-workspace", requestId: instance.id, status: "skipped", path: workspacePath });
 });
 
 afterEach(() => vi.restoreAllMocks());
 
-function expireSession(): void {
+function localAuth() {
   const auth = createAuthStore({
     api: {} as ApiClient,
     storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
@@ -79,7 +85,11 @@ function expireSession(): void {
     onRecoverSession: () => shell.navigate!({ preventDefault: vi.fn() }, `http://127.0.0.1:${instance.webPort}/__local/session-recovery`),
   });
   auth.setState({ status: "authenticated", isLoading: false });
-  auth.getState().sessionExpired();
+  return auth.getState().sessionExpired;
+}
+
+function expireSession(): void {
+  localAuth()();
 }
 
 function click(label: string): void {
@@ -222,6 +232,86 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
 });
 
 describe("local shell recovery during backup", () => {
+  it("waits for restarted services and retries transient sign-in without another 401", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    const start = vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn")
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("Local API was temporarily unavailable"));
+    const { localRequest } = await import("./request");
+    vi.mocked(localRequest).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    let closeDialog!: (value: { canceled: boolean; filePath: string }) => void;
+    shell.saveDialog.mockImplementation(() => new Promise((resolve) => { closeDialog = resolve; }));
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    const originalURL = shell.currentURL;
+    await settle();
+    click("Back Up…");
+    await vi.waitFor(() => expect(shell.saveDialog).toHaveBeenCalledOnce());
+    const expire = localAuth();
+    expire();
+    expire();
+    expect(signIn).toHaveBeenCalledOnce();
+    closeDialog({ canceled: false, filePath: "/synthetic-backup.multicabackup" });
+
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
+    expect(localRequest).toHaveBeenCalledTimes(6);
+    expect(signIn).toHaveBeenCalledTimes(3);
+    expect(start).toHaveBeenCalledOnce();
+    expect(shell.loadURL).toHaveBeenLastCalledWith(originalURL);
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
+  it("starts a new recovery on the same page after the previous attempts are exhausted", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn")
+      .mockRejectedValue(new Error("Local API unavailable"))
+      .mockResolvedValueOnce([]);
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    const originalURL = shell.currentURL;
+    const expire = localAuth();
+    expire();
+    await vi.waitFor(() => expect(shell.showErrorBox).toHaveBeenCalledOnce());
+    expect(signIn).toHaveBeenCalledTimes(4);
+    expect(shell.loadURL).toHaveBeenCalledOnce();
+
+    signIn.mockResolvedValue([]);
+    expire();
+    expire();
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
+    expect(signIn).toHaveBeenCalledTimes(5);
+    expect(shell.loadURL).toHaveBeenLastCalledWith(originalURL);
+  });
+
+  it.each(["Stop Services", "Quit"])("cancels retries when the user chooses %s", async (action) => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    const signIn = vi.spyOn(Manager.prototype, "signIn")
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("Local API unavailable"));
+    const stop = vi.spyOn(Manager.prototype, "stop").mockImplementation(async function (this: LocalManager) { this.state = "stopped"; });
+    const { setTimeout: wait } = await import("node:timers/promises");
+    let finishDelay!: () => void;
+    vi.mocked(wait).mockImplementationOnce(() => new Promise<void>((resolve) => { finishDelay = resolve; }));
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+
+    expireSession();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+    if (action === "Quit") shell.events.get("before-quit")!({ preventDefault: vi.fn() });
+    else click(action);
+    finishDelay();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    if (action === "Quit") await vi.waitFor(() => expect(shell.exit).toHaveBeenCalledWith(0));
+    expect(signIn).toHaveBeenCalledTimes(2);
+    expect(shell.loadURL).toHaveBeenCalledOnce();
+    expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
   it.each(["cancel", "complete", "fail"] as const)("waits for the backup dialog to %s, coalesces expiry and returns to the same workspace", async (outcome) => {
     // Keep the real maintenance lock and start/recovery navigation handlers.
     const { LocalManager: Manager } = await import("./manager");
