@@ -27,6 +27,11 @@ export function createEnDict(): LandingDict {
           "Both. You can self-host Multica on your own infrastructure with Docker Compose or Kubernetes, or use our hosted cloud version. Your data, your choice.",
       },
       {
+        question: "How does Multica Cloud pricing work?",
+        answer:
+          "Multica Cloud is priced per human team member — agents, runtimes, squads, and skills are unlimited on every plan. Start free with up to 2 members (or try Business free for 14 days with no card), then upgrade to Pro ($15/member/month) or Business ($30/member/month) for unlimited members, higher automation pools, and team access controls. Yearly billing saves 20%. Self-hosting inside your own organization remains free. See the [pricing page](/pricing) for full details.",
+      },
+      {
         question: "Can I use Multica commercially?",
         answer:
           "Yes. Using Multica inside your own organization is free, including self-hosting the official Docker images for your whole team. For now, that covers every feature in the images. You need a commercial license only to offer Multica to people outside your organization, such as running it as a hosted or managed service for them, or to embed it in a product you sell or distribute. The [licensing FAQ](/licensing) walks through common scenarios.",
@@ -309,14 +314,43 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Multica Cloud plans and billing with a free Business trial, plus CLI sign-in without a browser",
+        changes: [],
+        features: [
+          "Multica Cloud launches Free, Pro, and Business plans, priced per human member, with unlimited agents and runtimes on every plan.",
+          "Try Business free for 14 days with no card, then upgrade and manage billing in Settings → Billing.",
+          "Yearly billing saves 20%, and until January 31, 2027, a new yearly plan is 30% off its first year.",
+          "On a machine without a browser, run multica login --remote, approve on any device, and paste the code back.",
+          "Where Connected Apps is enabled, runtimes download the Feishu / Lark CLI when needed and show its setup status. If you set MULTICA_LARK_CLI_PATH, point it to lark-cli 1.0.46 or later.",
+          "Agents using multica[bot] can re-run or cancel GitHub Actions runs when the GitHub App allows it.",
+        ],
+        improvements: [
+          "In table view, Created and Updated show relative times such as 5m ago, with the exact time on hover.",
+          "An Issue's Activity no longer repeats run results shown elsewhere, and each wakeup check-in appears once.",
+          "Search and the Inbox's Archived tab respond faster in large workspaces.",
+          "Open tabs send far fewer requests when many Issues are created at once or PRs update in bursts.",
+          "Agent instructions are optimized: the built-in guidance and CLI help that agents read are clearer and more consistent.",
+        ],
+        fixes: [
+          "Codex's Persistent reasoning effort is labeled correctly, and runs using it can wait for hours without being stopped as idle.",
+          "Archiving an agent frees its name for a new agent or a rename.",
+          "Enter and Escape no longer save or cancel a field while you're picking a Chinese or Japanese input candidate.",
+          "A large stage number no longer freezes the sub-Issue stage picker, and you can type any stage number.",
+          "Antigravity runs retry automatically when the provider connection drops at startup or mid-turn.",
+          "MCP servers from Claude Code plugins start in agent runs the same way they do in Claude Code.",
+          "Skill imports accept links with an uppercase scheme, such as HTTPS://.",
+        ],
+      },
+      {
         version: "0.15.1",
         date: "2026-12-14",
-        title: "Faster search everywhere, workflow steps routed by their instructions, and one agent on several threads at once",
+        title: "Faster search everywhere, workflow steps routed by their instructions, and a round of Telegram fixes",
         changes: [],
         features: [
           "Workflow steps can route By instructions: the agent decides where the Issue goes next, guided by the step's instructions.",
           "Type # in a step's instructions to reference another step; references follow renames and flag removed steps.",
-          "The same agent can work on separate comment threads of one Issue at once, each with its own context.",
           "Where Connected Apps is enabled, connect a personal Feishu or Lark account by QR code; team accounts are coming soon.",
           "Open full log now appears on every comment a run posts, not only its latest one.",
           "New in the CLI: project create --workflow and workflow handoff set --route-by-instructions.",
