@@ -138,4 +138,4 @@ Final Docker recovery follow-up: local.26 is built from `1fca6d5e037aa0313b8b789
 - [x] S002 Allow the local recovery navigation to wait for the maintenance lock. Keep concurrent recovery requests coalesced and ordinary maintenance attempts exclusive.
 - [x] S003 Add desktop-shell regression coverage using the real manager lock, navigation handlers and auth store, with controlled native-dialog and service adapters. Cover cancellation, completion, dialog failure, repeated expiry and return to the same workspace path. All three new cases fail without the recovery wait and pass with it.
 - [x] S004 Remove the extra trailing blank line in the local-workbench contract; validate the diff against the fixed review base.
-- [ ] S005 Record final checks, prepare a replacement internal package, commit review inputs and export/read back the review handoff. Existing external acceptance deferrals remain open.
+- [x] S005 Record final checks, prepare the replacement internal package and commit review inputs in `session-recovery-repair.md`. Existing external acceptance deferrals remain open; the version handoff follows the issue workflow.
