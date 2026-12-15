@@ -72,7 +72,9 @@ export function WebProviders({
   /** Set only when the dev toolbar is enabled; the backend it reports. */
   devToolbarApiUrl?: string;
 }) {
-  const cookieAuth = !hasLegacyToken();
+  const localWorkbench = process.env.NEXT_PUBLIC_LOCAL_WORKBENCH === "1" &&
+    typeof window !== "undefined" && window.location.hostname === "127.0.0.1";
+  const cookieAuth = localWorkbench || !hasLegacyToken();
   const syncUserLocale = useUserLocaleSyncEnabled();
   // Stable identity reference so downstream effects keyed on it don't see a
   // new object on every parent render.
@@ -96,6 +98,9 @@ export function WebProviders({
             cookieAuth={cookieAuth}
             onLogin={setLoggedInCookie}
             onLogout={clearLoggedInCookie}
+            onRecoverSession={localWorkbench ? () => {
+              window.location.assign("/__local/session-recovery");
+            } : undefined}
             identity={identity}
             locale={locale}
             resources={resources}

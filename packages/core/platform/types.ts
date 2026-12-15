@@ -35,6 +35,8 @@ export interface CoreProviderProps {
    *  Defaults to `onLogout`; pass it only when some of this shell's logout
    *  teardown is too destructive for an expiry the user did not ask for. */
   onSessionExpired?: () => void;
+  /** Embedded local shell recovery; retains the current view until reload. */
+  onRecoverSession?: () => void;
   /** Identifies the calling client (web/desktop + version + os) to the server. */
   identity?: ClientIdentity;
   /** Active locale, determined server-side (web) or at app boot (desktop). */

@@ -241,3 +241,13 @@ N'ajoutez ces exclusions que si vous avez installé Multica depuis la [page de t
 - [Démarrage rapide](/cloud-quickstart) — le parcours de première connexion.
 - [Daemon et runtimes](/daemon-runtimes) — le fonctionnement du daemon intégré.
 - [Dépannage](/troubleshooting) — diagnostiquer les problèmes de connexion.
+
+## Version de développement locale
+
+La version locale macOS se compile avec `pnpm --filter @multica/desktop package:local`. Elle nécessite un Mac Apple silicon, macOS 13 ou ultérieur et Docker Desktop local avec Compose en cours de fonctionnement. Son identité et son répertoire de données sont distincts. Il s’agit d’une cible de développement ; la validation de distribution de l’installateur signé reste à effectuer.
+
+Le menu **Multica Local** permet de démarrer et arrêter les services, de consulter l’état et les diagnostics, de sauvegarder, restaurer, mettre à niveau vers la version fournie ou supprimer les données locales. Les sauvegardes sont des dossiers privés `.multicabackup`, à conserver hors du répertoire de données de l’application. La restauration et la mise à niveau valident une instance temporaire et préservent les anciennes données. La recherche de mises à jour et les téléchargements facultatifs sont désactivés séparément par défaut ; aucune source facultative en ligne n’est fournie. Les conteneurs n’ont pas de route réseau externe et le bureau n’autorise que les services de bouclage. Les validations hors ligne, réseau, restauration et installation signée restent nécessaires avant distribution.
+
+L’édition locale ouvre automatiquement l’espace de travail et rétablit les sessions expirées sans connexion manuelle. Après une restauration interrompue, elle arrête l’instance non sélectionnée avant de rouvrir l’espace ; l’arrêt des services vérifie les deux instances enregistrées.
+
+La récupération de session conserve l’espace actuel s’il reste accessible. Stop Services et la fermeture de l’application annulent la récupération automatique ; choisissez Start / Retry pour redémarrer les services.
