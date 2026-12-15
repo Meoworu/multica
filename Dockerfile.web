@@ -50,6 +50,8 @@ COPY packages/ packages/
 # Re-link after source overlay (fixes any symlinks overwritten by COPY)
 RUN pnpm install --frozen-lockfile --offline
 
+ARG NEXT_PUBLIC_LOCAL_WORKBENCH=0
+ENV NEXT_PUBLIC_LOCAL_WORKBENCH=$NEXT_PUBLIC_LOCAL_WORKBENCH
 ARG NEXT_PUBLIC_APP_VERSION=dev
 ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
 ENV STANDALONE=true

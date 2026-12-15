@@ -15,7 +15,7 @@ const root = resolve(import.meta.dirname, "..");
 const scratch = await mkdtemp(join(root, ".multica/runtime-"));
 await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/docker.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/upgrade.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
 const { parseRelease, newInstance, loadInstance, writePrivateJSON, findLocalDocker, LocalManager, restore, upgrade, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
-const resources = join(root, "apps/desktop/resources/local");
+const resources = process.env.MULTICA_LOCAL_RESOURCES ? resolve(process.env.MULTICA_LOCAL_RESOURCES) : join(root, "apps/desktop/resources/local");
 const release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
 const data = join(scratch, "data");
 await mkdir(data);
@@ -166,7 +166,8 @@ try {
   assert.ok(JSON.stringify(await (await api(`/api/issues/${issue.id}/comments`)).json()).includes("Post cold recovery fixture"));
   const original = manager.instance.id;
   const manifestPath = join(archive, "manifest.json");
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const validManifest = await readFile(manifestPath, "utf8");
+  const manifest = JSON.parse(validManifest);
   manifest.files[0].sha256 = "0".repeat(64);
   await writeFile(manifestPath, JSON.stringify(manifest));
   await assert.rejects(restore(manager, archive, release));
@@ -205,6 +206,55 @@ try {
       await writeFile(join(root, ".multica/local-network-capture.json"), JSON.stringify({ outside, requests }, null, 2));
       assert.deepEqual(outside, []);
     } finally { await browser.close(); }
+  }
+  await writeFile(manifestPath, validManifest);
+  for (const operation of ["restore", "upgrade"]) for (const decision of ["pending", "candidate"]) {
+    await manager.stop();
+    const childArchive = operation === "restore" ? archive : join(scratch, `crash-${operation}-${decision}.multicabackup`);
+    const child = spawn(process.execPath, [join(root, "e2e/local-workbench.crash-child.mjs"), join(scratch, "runtime.mjs"), data, resources, childArchive, operation, decision], { stdio: "inherit", env: process.env });
+    const exit = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => signal ? reject(new Error(`Crash fixture signal ${signal}`)) : resolve(code));
+    });
+    assert.equal(exit, 86, "Child must exit at the real staged-health boundary");
+    const journal = JSON.parse(await readFile(join(data, "activation.json"), "utf8"));
+    assert.equal(journal.selection, decision);
+    projects.add(`multica-local-${journal.previous.id}`);
+    projects.add(`multica-local-${journal.candidate.id}`);
+    const selected = decision === "candidate" ? journal.candidate : journal.previous;
+    const other = decision === "candidate" ? journal.previous : journal.candidate;
+    const count = async (instance) => (await manager.docker.run(["ps", "--quiet", "--filter", `label=com.docker.compose.project=multica-local-${instance.id}`])).trim().split("\n").filter(Boolean).length;
+    assert.equal(await count(journal.candidate), 3);
+    const cleanup = async (chosen, unselected) => {
+      if (unselected) await new LocalManager(manager.docker, data, resources, chosen).stopInstance(unselected);
+    };
+    // A failed stop cannot settle the journal or expose a new host relay.
+    const run = manager.docker.run.bind(manager.docker);
+    manager.docker.run = async (args, timeout) => {
+      if (args.includes(`multica-local-${other.id}`) && args.includes("stop")) throw new Error("Synthetic Docker stop failure");
+      return run(args, timeout);
+    };
+    try { await assert.rejects(loadInstance(data, release, cleanup), /Synthetic Docker stop failure/); }
+    finally { manager.docker.run = run; }
+    assert.equal(JSON.parse(await readFile(join(data, "activation.json"), "utf8")).selection, decision);
+    const recovered = await loadInstance(data, release, cleanup);
+    assert.equal(recovered.id, selected.id);
+    assert.equal(await count(other), 0);
+    manager = new LocalManager(manager.docker, data, resources, recovered);
+    await manager.start(); await login();
+    assert.equal(await count(selected), 3);
+    assert.equal(await count(other), 0);
+    assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
+    assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
+    assert.equal(await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`), runSnapshot);
+    await manager.stop();
+    assert.equal(await count(selected), 0);
+    assert.equal(await count(other), 0);
+    await readdir(join(data, "instances", selected.id, "postgres"));
+    await readdir(join(data, "instances", other.id, "postgres"));
+    // Repeated cold recovery is idempotent and keeps both datasets.
+    assert.equal((await loadInstance(data, release, cleanup)).id, selected.id);
+    await manager.start(); await login();
   }
   await removeInstallation(manager, "keep");
   assert.equal(JSON.parse(await readFile(join(data, "instance.json"), "utf8")).id, manager.instance.id);

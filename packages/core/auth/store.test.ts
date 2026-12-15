@@ -220,3 +220,31 @@ describe("authStore", () => {
     expect(store.getState().expired).toBe(false);
   });
 });
+
+
+describe("embedded cookie session recovery", () => {
+  it("coalesces expired requests without clearing the current user or replaying writes", () => {
+    const onRecoverSession = vi.fn();
+    const api = makeApi();
+    const store = createAuthStore({ api, storage: makeStorage(), cookieAuth: true, onRecoverSession });
+    store.setState({ user: fakeUser, status: "authenticated", isLoading: false });
+    store.getState().sessionExpired();
+    store.getState().sessionExpired();
+    expect(onRecoverSession).toHaveBeenCalledOnce();
+    expect(store.getState().user).toBe(fakeUser);
+    expect(store.getState().status).toBe("authenticated");
+    expect(api.setToken).not.toHaveBeenCalled();
+  });
+
+  it("does not recover a real access refusal", () => {
+    const onRecoverSession = vi.fn();
+    const api = makeApi();
+    api.logout = vi.fn().mockResolvedValue(undefined);
+    const store = createAuthStore({ api, storage: makeStorage(), cookieAuth: true, onRecoverSession });
+    store.setState({ user: fakeUser, status: "authenticated", isLoading: false });
+    store.getState().sessionExpired("access_not_allowed");
+    expect(onRecoverSession).not.toHaveBeenCalled();
+    expect(store.getState().status).toBe("unauthenticated");
+    expect(store.getState().accessNotAllowed).toBe(true);
+  });
+});

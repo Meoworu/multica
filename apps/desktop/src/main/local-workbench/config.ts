@@ -117,7 +117,7 @@ interface Activation {
   selection: "pending" | "previous" | "candidate";
 }
 
-async function readActivation(root: string): Promise<Activation | undefined> {
+export async function readActivation(root: string): Promise<Activation | undefined> {
   let serialized: string;
   try { serialized = await readFile(join(root, "activation.json"), "utf8"); }
   catch (error) {
@@ -149,11 +149,11 @@ export async function commitActivation(root: string, candidate: LocalInstance): 
   await writePrivateJSON(join(root, "activation.json"), { ...activation, selection: "candidate" });
 }
 
-export async function resolveActivation(root: string, fallback?: LocalInstance, beforeSelect?: (selected: LocalInstance) => Promise<void>): Promise<LocalInstance | undefined> {
+export async function resolveActivation(root: string, fallback?: LocalInstance, beforeSelect?: (selected: LocalInstance, unselected?: LocalInstance) => Promise<void>): Promise<LocalInstance | undefined> {
   const activation = await readActivation(root);
   const selected = activation ? activation.selection === "candidate" ? activation.candidate : activation.previous : fallback;
   if (!selected) return undefined;
-  await beforeSelect?.(selected);
+  await beforeSelect?.(selected, activation ? selected.id === activation.previous.id ? activation.candidate : activation.previous : undefined);
   let current: LocalInstance | undefined;
   try { current = parseInstance(JSON.parse(await readFile(join(root, "instance.json"), "utf8"))); }
   catch (error) {
@@ -170,9 +170,9 @@ export async function resolveActivation(root: string, fallback?: LocalInstance, 
   return selected;
 }
 
-export async function loadInstance(root: string, release: LocalRelease): Promise<LocalInstance> {
+export async function loadInstance(root: string, release: LocalRelease, beforeSelect?: (selected: LocalInstance, unselected?: LocalInstance) => Promise<void>): Promise<LocalInstance> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const recovered = await resolveActivation(root);
+  const recovered = await resolveActivation(root, undefined, beforeSelect);
   if (recovered) return recovered;
   let serialized: string;
   try { serialized = await readFile(join(root, "instance.json"), "utf8"); }

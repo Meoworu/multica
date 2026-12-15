@@ -5,7 +5,7 @@ import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { LocalDocker } from "./docker";
-import { resolveActivation, type LocalInstance, type LocalRelease } from "./config";
+import { readActivation, resolveActivation, type LocalInstance, type LocalRelease } from "./config";
 import { createLoopbackRelay, type LoopbackRelay } from "./relay";
 import { localRequest } from "./request";
 
@@ -30,7 +30,9 @@ export class LocalManager {
     this.instance = previous;
     this.state = "error";
     try {
-      const selected = await resolveActivation(this.root, previous);
+      const selected = await resolveActivation(this.root, previous, async (_selected, unselected) => {
+        if (unselected) await this.stopInstance(unselected);
+      });
       if (!selected) throw new Error("Missing recovery selection");
       this.instance = selected;
       this.pendingRecovery = undefined;
@@ -58,23 +60,23 @@ export class LocalManager {
 
   async idle(): Promise<void> { try { await this.running; } catch { /* The owning action reports its error. */ } }
 
-  async compose(args: string[], timeout?: number): Promise<string> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const config = this.instance;
+  async compose(args: string[], timeout?: number, config = this.instance): Promise<string> {
+    const directory = join(this.root, "instances", config.id);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
     const variables: Record<string, string> = {
       LOCAL_POSTGRES_IMAGE: config.release.images.postgres,
       LOCAL_BACKEND_IMAGE: config.release.images.backend,
       LOCAL_WEB_IMAGE: config.release.images.frontend,
-      LOCAL_INSTANCE_DIRECTORY: this.directory,
+      LOCAL_INSTANCE_DIRECTORY: directory,
       LOCAL_DB_PASSWORD: config.dbPassword,
       LOCAL_JWT_SECRET: config.jwtSecret,
       LOCAL_VERIFICATION_SECRET: config.verificationSecret,
       LOCAL_WEB_PORT: String(config.webPort),
     };
     const env = Object.entries(variables).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
-    const envPath = join(this.directory, "compose.env");
+    const envPath = join(directory, "compose.env");
     await writeFile(envPath, env, { mode: 0o600 });
-    return this.docker.run(["compose", "--project-name", this.project, "--env-file", envPath,
+    return this.docker.run(["compose", "--project-name", `multica-local-${config.id}`, "--env-file", envPath,
       "--file", join(this.resources, "compose.yml"), ...args], timeout);
   }
 
@@ -106,7 +108,8 @@ export class LocalManager {
     if (this.pendingRecovery) await this.recoverSelection(this.pendingRecovery);
     if (!options.staging) {
       try {
-        const selected = await resolveActivation(this.root, undefined, async (selected) => {
+        const selected = await resolveActivation(this.root, undefined, async (selected, unselected) => {
+          if (unselected) await this.stopInstance(unselected);
           if (selected.id !== this.instance.id) await this.stop();
         });
         if (selected) this.instance = selected;
@@ -161,11 +164,21 @@ export class LocalManager {
     }
   }
 
+  async stopInstance(instance: LocalInstance): Promise<void> {
+    await this.compose(["stop"], 120_000, instance);
+    const running = await this.compose(["ps", "--status", "running", "--quiet"], 30_000, instance);
+    if (running.trim()) throw new Error("Local services are still running. Check Docker Desktop and retry Start / Stop.");
+  }
+
   async stop(): Promise<void> {
     this.state = "maintenance";
     try {
       for (const relay of this.relays.splice(0)) await relay.close();
-      await this.compose(["stop"], 120_000);
+      const activation = await readActivation(this.root);
+      const instances = new Map([this.instance, ...(activation ? [activation.previous, activation.candidate] : [])].map((instance) => [instance.id, instance]));
+      const results = await Promise.allSettled([...instances.values()].map((instance) => this.stopInstance(instance)));
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
       this.state = "stopped";
       this.note("Local services stopped; data retained");
     } catch (error) {

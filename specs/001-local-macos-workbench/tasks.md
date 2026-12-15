@@ -112,3 +112,16 @@ T015, T019 and T029 remain open: development-host integration evidence does not 
 - [x] R009 Persist original/candidate configurations and an unresolved activation decision before replacing the selector. Retain the settled decision as authoritative; cold load resolves pending decisions before startup.
 - [x] R010 Add old-backup/newer-original data with selector-sync plus pre-rename rollback faults, failed cold recovery, fresh-manager restart, committed-decision recovery and malformed-journal regressions. Local suite: 26 passed.
 - [x] R011 Run the extended real Docker double-fault/cold-start fixture, rebuild the internal smoke artifact, record check exits and export/read back the next review handoff without changing review-cycle history. See `review-repair-3.md`; replacement version is `0.15.1-local.19`.
+
+## Approved v0.4 follow-up
+
+Historical checkboxes describe their recorded versions, not validation of this revision. The user authorized continued v0.4 repair and returned the issue to development. Preserve the original four review rounds and fixed base `962d55abc1839aae60b056430c996c8160651009`.
+
+- [x] V001 Integrate planning `eeff7fd0f` with implementation `36efadd53` on the assigned branch; retain both histories and reconcile `contracts/local-workbench.md`.
+- [x] V002 [US3] Stop and verify the unselected owned project before cold activation settlement in `config.ts`, `manager.ts` and `index.ts`; Stop Services checks both journal instances. Follow `data-model.md`, entity 实例切换记录, fields 原实例、候选实例、切换决定 and retryable state. Add pending, committed, failed-stop and still-running-container regressions in `local-workbench.test.ts` (29 local tests passed).
+- [ ] V003 [US1] Validate the local-only recovery injection in `packages/core/auth/store.ts`, `packages/core/platform/`, `apps/web/components/web-providers.tsx` and `apps/desktop/src/main/local-workbench/index.ts` against the final packaged app. Follow `data-model.md`, entity 本地所有者, fields 本地身份、会话存储 and single-owner initialization. Source implementation and 14 auth-store tests pass; native navigation/session-expiry acceptance remains open.
+- [ ] V004 [US3] Run `e2e/local-workbench.runtime.mjs` and `e2e/local-workbench.crash-child.mjs` through real pending/committed process exits for restore and upgrade, stop failure/retry, data preservation and both-project stop. Added fixture; execution interrupted after Docker failed during disk exhaustion. No passing result claimed.
+- [x] V005 [P] Update all seven `apps/docs/content/docs/desktop-app*.mdx` locales for automatic local session entry and both-project service recovery.
+- [ ] V006 Complete required checks, build a replacement smoke DMG from committed source using `apps/desktop/scripts/package-local.mjs`, verify final artifact and SC-01–SC-06, then export/save the review handoff. Full tests and script tests failed with ENOSPC; no new artifact or review handoff is ready. See `v0.4-development-checkpoint.md`.
+
+V001 precedes V002/V003; V004 verifies V002, and V006 depends on both implementation paths and V004. V005 can run alongside tests. Existing manual-acceptance tasks remain open. The optional after_implement Review Gate is reserved for the reviewer.

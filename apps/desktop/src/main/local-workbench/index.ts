@@ -63,7 +63,6 @@ function menu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Multica Local", submenu: [
       { label: "Start / Retry", click: () => { void start().catch(showError); } },
-      { label: "Sign In Locally", click: () => action(signIn) },
       { label: "Stop Services", click: () => action(async (current) => { await current.stop(); }) },
       { label: "Status", click: () => {
         void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nVersion: ${manager.instance.release.version}` : "Services not ready. Start Docker Desktop and retry." });
@@ -90,7 +89,7 @@ function menu(): void {
       { label: "Restore Backup…", click: () => action(async (current) => {
         const selected = await dialog.showOpenDialog({ title: "Select a local backup bundle", properties: ["openDirectory"] });
         if (selected.canceled) return;
-        const confirmation = await dialog.showMessageBox({ type: "warning", message: "Restore this backup as the active workbench?", detail: "The current instance will be stopped and retained. The restored instance requires local sign-in.", buttons: ["Cancel", "Restore"], defaultId: 0, cancelId: 0 });
+        const confirmation = await dialog.showMessageBox({ type: "warning", message: "Restore this backup as the active workbench?", detail: "The current instance will be stopped and retained. The restored workbench will open automatically.", buttons: ["Cancel", "Restore"], defaultId: 0, cancelId: 0 });
         if (confirmation.response !== 1) return;
         await restore(current, selected.filePaths[0], release);
         await session.defaultSession.clearStorageData();
@@ -129,8 +128,11 @@ async function start(): Promise<void> {
   starting = (async () => {
     if (!manager) {
       release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
-      const instance = await loadInstance(root, release);
-      manager = new LocalManager(await findLocalDocker(), root, resources, instance);
+      const docker = await findLocalDocker();
+      const instance = await loadInstance(root, release, async (selected, unselected) => {
+        if (unselected) await new LocalManager(docker, root, resources, selected).stopInstance(unselected);
+      });
+      manager = new LocalManager(docker, root, resources, instance);
     }
     await manager.exclusive(async () => { await manager!.start(); await signIn(manager!); });
   })();
@@ -163,7 +165,14 @@ const boot = app.whenReady().then(async () => {
   });
   window = new BrowserWindow({ width: 1280, height: 860, title: "Multica Local", webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event, url) => { if (!manager || new URL(url).origin !== manager.url) event.preventDefault(); });
+  window.webContents.on("will-navigate", (event, url) => {
+    const target = new URL(url);
+    if (!manager || target.origin !== manager.url) { event.preventDefault(); return; }
+    if (target.pathname === "/__local/session-recovery" || target.pathname === "/login") {
+      event.preventDefault();
+      void start().catch(showError);
+    }
+  });
   window.on("closed", () => { window = undefined; app.quit(); });
   menu();
   await start();

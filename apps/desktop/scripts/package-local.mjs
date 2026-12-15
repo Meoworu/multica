@@ -40,7 +40,7 @@ await mkdir(resources, { recursive: true });
 const version = `${JSON.parse(await readFile(resolve(desktop, "package.json"), "utf8")).version}-local.${patches.length}`;
 const tags = { backend: `multica-local-backend:${head}`, frontend: `multica-local-web:${head}`, postgres: "pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061" };
 docker(["build", "--platform", "linux/arm64", "--build-arg", `VERSION=${version}`, "--build-arg", `COMMIT=${head}`, "--tag", tags.backend, "--file", "Dockerfile", "."]);
-docker(["build", "--platform", "linux/arm64", "--build-arg", `NEXT_PUBLIC_APP_VERSION=${version}`, "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);
+docker(["build", "--platform", "linux/arm64", "--build-arg", `NEXT_PUBLIC_APP_VERSION=${version}`, "--build-arg", "NEXT_PUBLIC_LOCAL_WORKBENCH=1", "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);
 docker(["pull", "--platform", "linux/arm64", tags.postgres]);
 const images = Object.fromEntries(Object.entries(tags).map(([key, tag]) => [key, docker(["image", "inspect", "--format", "{{.Id}}", tag])]));
 if (Object.values(images).some((image) => !/^sha256:[a-f0-9]{64}$/.test(image))) throw new Error("Release image IDs are invalid");

@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { createServer as createHTTPServer } from "node:http";
-import { newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
+import { beginActivation, commitActivation, newInstance, loadInstance, parseInstance, parseRelease, writePrivateJSON, type LocalRelease } from "./config";
 import { LocalDocker, findLocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { fileDigest, inspectBackup, safeBackupPath } from "./backup";
@@ -206,4 +206,55 @@ it("keeps data by default and deletes only instance-owned Docker resources after
   await removeInstallation(manager, "delete");
   await expect(readFile(join(root, "instance.json"))).rejects.toThrow();
   for (const args of run.mock.calls) expect(args[0]).toContain(`label=com.docker.compose.project=multica-local-${instance.id}`);
+});
+
+
+describe("activation service recovery", () => {
+  it.each([false, true])("stops the unselected project before settling a committed=%s activation", async (committed) => {
+    const root = await temporary();
+    const previous = await loadInstance(root, release);
+    const candidate = newInstance(release);
+    await beginActivation(root, previous, candidate);
+    if (committed) await commitActivation(root, candidate);
+    const docker = new LocalDocker("/missing-test-docker", "test");
+    const selected = committed ? candidate : previous;
+    const unselected = committed ? previous : candidate;
+    const calls: string[][] = [];
+    vi.spyOn(docker, "run").mockImplementation(async (args) => { calls.push(args); return ""; });
+    const loaded = await loadInstance(root, release, async (chosen, other) => {
+      expect(chosen.id).toBe(selected.id);
+      expect(other?.id).toBe(unselected.id);
+      const journal = JSON.parse(await readFile(join(root, "activation.json"), "utf8"));
+      expect(journal.selection).toBe(committed ? "candidate" : "pending");
+      await new LocalManager(docker, root, "/missing-test-resources", chosen).stopInstance(other!);
+    });
+    expect(loaded.id).toBe(selected.id);
+    expect(calls).toHaveLength(2);
+    expect(calls.every((args) => args.includes(`multica-local-${unselected.id}`))).toBe(true);
+    expect(calls[1]).toContain("running");
+    const manager = new LocalManager(docker, root, "/missing-test-resources", loaded);
+    calls.length = 0;
+    await manager.stop();
+    expect(new Set(calls.map((args) => args[args.indexOf("--project-name") + 1]))).toEqual(new Set([`multica-local-${previous.id}`, `multica-local-${candidate.id}`]));
+    expect(manager.state).toBe("stopped");
+  });
+
+  it("retains pending recovery on stop failure and on a still-running container, then retries", async () => {
+    const root = await temporary();
+    const previous = await loadInstance(root, release);
+    const candidate = newInstance(release);
+    await beginActivation(root, previous, candidate);
+    const docker = new LocalDocker("/missing-test-docker", "test");
+    const run = vi.spyOn(docker, "run").mockRejectedValue(new Error("Docker unavailable"));
+    const recover = () => loadInstance(root, release, async (chosen, other) => {
+      await new LocalManager(docker, root, "/missing-test-resources", chosen).stopInstance(other!);
+    });
+    await expect(recover()).rejects.toThrow("Docker unavailable");
+    run.mockImplementation(async (args) => args.includes("ps") ? "a".repeat(64) : "");
+    await expect(recover()).rejects.toThrow("still running");
+    expect(JSON.parse(await readFile(join(root, "activation.json"), "utf8")).selection).toBe("pending");
+    run.mockResolvedValue("");
+    expect((await recover()).id).toBe(previous.id);
+    expect(JSON.parse(await readFile(join(root, "activation.json"), "utf8")).selection).toBe("previous");
+  });
 });
