@@ -9,6 +9,7 @@ export interface LocalDaemonStatus {
   deviceName: string | null;
   running: boolean;
   state?: string;
+  upgradeTarget?: "app" | "services";
   tools?: string[];
   rescan?: () => Promise<void>;
 }
@@ -21,7 +22,7 @@ interface DaemonStatusLike {
     | "stopping"
     | "installing_cli"
     | "cli_not_found"
-    | "auth_expired" | "no-tools" | "disconnected";
+    | "auth_expired" | "no-tools" | "disconnected" | "upgrade_required" | "app_update_required";
   tools?: string[];
   daemonId?: string;
   deviceName?: string;
@@ -46,6 +47,7 @@ function readDaemonAPI(): DaemonAPILike | undefined {
 function toStatus(s: DaemonStatusLike | undefined): LocalDaemonStatus {
   if (!s) return { daemonId: null, deviceName: null, running: false, state: "disconnected", rescan:readDaemonAPI()?.rescan };
   return {
+    upgradeTarget: s.state === "app_update_required" ? "app" : s.state === "upgrade_required" ? "services" : undefined,
     daemonId: s.daemonId ?? null,
     deviceName: s.deviceName ?? null,
     running: s.state === "running", state: s.state, tools: s.tools, rescan: readDaemonAPI()?.rescan,

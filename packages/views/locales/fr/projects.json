@@ -172,6 +172,8 @@
     "local_this_computer": "Cet ordinateur",
     "local_unknown_computer": "Un autre ordinateur",
     "local_offline": "Hors ligne",
+    "local_app_update_required": "Installez une version plus récente de Multica Local compatible avec cette base de données.",
+    "local_upgrade_required": "Les versions des services locaux et de l’application diffèrent. Choisissez Multica Local → Upgrade to Bundled Version…",
     "local_daemon_offline_hint": "Démarrez le daemon local pour choisir un dossier.",
     "chat_hint_prefix": "L'agent travaillera en place dans",
     "chat_hint_worktree_prefix": "L'agent travaillera dans un worktree isolé de",

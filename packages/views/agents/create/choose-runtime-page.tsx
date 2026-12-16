@@ -43,6 +43,7 @@ export interface ChooseRuntimePageProps {
   bootstrapping?: boolean;
   localTools?: string[];
   localError?: boolean;
+  localUpgradeTarget?: "app" | "services";
   onRescan?: () => Promise<void>;
 }
 
@@ -55,7 +56,7 @@ export function ChooseRuntimePage({
   localDaemonId = null,
   localMachineName = null,
   hasLocalMachine = false,
-  bootstrapping = false, localTools, localError, onRescan,
+  bootstrapping = false, localTools, localError, localUpgradeTarget, onRescan,
 }: ChooseRuntimePageProps = {}) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
@@ -251,6 +252,7 @@ export function ChooseRuntimePage({
               local={groups.local}
               localAvailable={hasLocalMachine}
               localError={localError}
+              localUpgradeTarget={localUpgradeTarget}
               onRescan={onRescan ? () => { void onRescan().catch(() => undefined).finally(() => qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) })); } : undefined}
               localStarting={bootstrapping}
               remotes={groups.remotes}

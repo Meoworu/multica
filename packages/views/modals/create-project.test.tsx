@@ -538,3 +538,21 @@ it("keeps the selected folder when the daemon disconnects before submission", as
     expect(createProjectMock).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it.each([
+  ["upgrade_required", /Upgrade to Bundled Version/],
+  ["app_update_required", /Install a newer version/],
+] as const)("explains %s before choosing a folder", async (state, hint) => {
+  vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn(), validateLocalDirectory: vi.fn() });
+  vi.stubGlobal("daemonAPI", { getStatus: async () => ({ state }) });
+  try {
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText(/project title/i), "Local fixture");
+    await user.click(screen.getByRole("button", { name: "Local folder" }));
+    expect(await screen.findByText(hint)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /choose folder/i }).hasAttribute("disabled")).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

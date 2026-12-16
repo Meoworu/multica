@@ -168,6 +168,8 @@
     "local_this_computer": "本機",
     "local_unknown_computer": "另一台電腦",
     "local_offline": "離線",
+    "local_app_update_required": "請安裝支援此資料庫的新版 Multica Local。",
+    "local_upgrade_required": "本機服務與應用程式版本不一致。請在 Multica Local 選單中選擇「Upgrade to Bundled Version…」升級本機服務。",
     "local_daemon_offline_hint": "啟動本地守護程序後才能選擇資料夾。",
     "chat_hint_prefix": "AI 代理將直接在以下目錄中工作：",
     "chat_hint_worktree_prefix": "AI 代理將在以下倉庫的獨立 worktree 中工作：",

@@ -168,6 +168,8 @@
     "local_this_computer": "このコンピュータ",
     "local_unknown_computer": "別のコンピュータ",
     "local_offline": "オフライン",
+    "local_app_update_required": "このデータベースに対応した新しいバージョンの Multica Local をインストールしてください。",
+    "local_upgrade_required": "ローカルサービスとアプリのバージョンが異なります。Multica Local → Upgrade to Bundled Version… を選択してください。",
     "local_daemon_offline_hint": "フォルダを選ぶには、ローカルデーモンを起動してください。",
     "chat_hint_prefix": "エージェントは次の場所で直接作業します:",
     "chat_hint_worktree_prefix": "エージェントは次のリポジトリの独立した worktree で作業します:",

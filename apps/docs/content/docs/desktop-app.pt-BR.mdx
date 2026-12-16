@@ -256,4 +256,8 @@ A recuperação da sessão mantém o espaço atual quando ele continua acessíve
 
 Na primeira inicialização, o aplicativo cria uma conta de proprietário local e um espaço de trabalho vazio. Ao reabrir, ele acessa o último espaço usado se você ainda tiver permissão. O menu da conta não oferece a opção de sair. Após um backup, o aplicativo aguarda os dois serviços locais ficarem prontos para restaurar a sessão.
 
+Se as versões do aplicativo e dos serviços locais forem diferentes, escolha **Back Up and Upgrade** ao iniciar. O backup privado fica em `~/Library/Application Support/Multica Local/Backups`. Se adiar, as pastas e os agentes locais ficarão indisponíveis até a atualização pelo menu **Multica Local → Upgrade to Bundled Version…**. Autorize novamente as pastas vinculadas após a atualização. Se a versão incluída não puder atualizar o banco de dados, instale uma versão mais recente e compatível do Multica Local.
+
+A atualização preserva rascunhos e preferências. A remoção mantém os backups automáticos, que contêm dados privados e chaves. Use **Multica Local → Open Automatic Backups…** para examiná-los ou excluí-los separadamente.
+
 O Multica Local detecta Codex CLI e Claude Code neste Mac. Instale a ferramenta, faça login e repita a busca ao criar o agente. A ferramenta pode precisar de internet. Vincule uma pasta nos recursos do projeto. Edite os arquivos diretamente ou use uma worktree do Git para manter as alterações em outra branch. Após restaurar o backup ou mudar o modo de execução, selecione a pasta novamente. Ao sair, aguarde ou cancele as tarefas ou volte ao espaço de trabalho.

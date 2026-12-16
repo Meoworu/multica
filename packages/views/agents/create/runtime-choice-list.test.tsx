@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { QoderConnection } from "@multica/core/runtimes/qoder";
 import type { AgentRuntime } from "@multica/core/types";
+import enProjects from "../../locales/en/projects.json";
 import enAgents from "../../locales/en/agents.json";
 import enRuntimes from "../../locales/en/runtimes.json";
 import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
@@ -114,7 +115,7 @@ function mount(overrides: Partial<RuntimeChoiceListProps> = {}) {
   render(
     <I18nProvider
       locale="en"
-      resources={{ en: { agents: enAgents, runtimes: enRuntimes } }}
+      resources={{ en: { agents: enAgents, projects: enProjects, runtimes: enRuntimes } }}
     >
       <RuntimeChoiceList {...props} />
     </I18nProvider>,
@@ -192,4 +193,17 @@ it("offers a local rescan without the web download row", () => {
   fireEvent.click(screen.getByText(enAgents.creation_studio.runtime_step.rescan));
   expect(onRescan).toHaveBeenCalledOnce();
   expect(screen.queryByText(enAgents.creation_studio.runtime_step.download_desktop)).toBeNull();
+});
+
+it("explains the required service upgrade instead of offering a rescan", () => {
+  mount({ localUpgradeTarget: "services", onRescan: vi.fn() });
+  expect(screen.getByText(/Upgrade to Bundled Version/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
+});
+
+it("directs incompatible databases to an app update", () => {
+  mount({ localUpgradeTarget: "app", onRescan: vi.fn() });
+  expect(screen.getByText(/Install a newer version/)).toBeTruthy();
+  expect(screen.queryByText(/Upgrade to Bundled Version/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /rescan/i })).toBeNull();
 });

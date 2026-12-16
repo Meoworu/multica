@@ -1,5 +1,5 @@
 import { startupURL, renderStatus, startupFailure, startupStatus } from "./startup-page";
-import { ipcMain, app, BrowserWindow, dialog, Menu, session } from "electron";
+import { ipcMain, app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { fileURLToPath } from "node:url";
 import { localRequest } from "./request";
 import { z } from "zod";
@@ -14,6 +14,7 @@ import { Bootstrap } from "./bootstrap";
 import { ChallengeUnavailable, LocalManager } from "./manager";
 import { backup } from "./backup";
 import { restore, stopPendingImport } from "./restore";
+import { privateDir } from "./installation";
 import { upgrade } from "./upgrade";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
@@ -29,6 +30,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 let window: BrowserWindow | undefined;
 let manager: LocalManager | undefined;
 let daemon: DaemonSupervisor | undefined;
+const authCookieNames = ["multica_auth", "multica_csrf", "multica_csrf_session"];
 let localCookies: string[] = [];
 let workspaceId = "";
 let workspacePath = "";
@@ -48,7 +50,7 @@ async function decideTasks(tasks: Record<string, string>) {
 async function localAction(name: string, value: unknown) {
   const current = manager;
   if (name === "status" && current && current.instance.release.head !== release.head)
-    return {state:"disconnected",tools:[]};
+    return { state: compatibleBundle(current) ? "upgrade_required" : "app_update_required", tools: [] };
   if (!current || !daemon || !servicesRequested || exiting || stopping || removing || current.state !== "ready") return;
   if (current.instance.release.head !== release.head) return;
   if (name === "status") return daemon.status;
@@ -112,6 +114,13 @@ let servicesRequested = true;
 let recoveryGeneration = 0;
 let recovering: Promise<void> | undefined;
 let preferences = { ...offlineDefaults };
+const backupFolder = join(app.getPath("userData"), "Backups");
+function backupNotice() {
+  const message = app.getLocale().startsWith("zh")
+    ? "自动备份包含工作区数据和密钥，删除后仍会保留。请通过 Open Automatic Backups… 单独管理。"
+    : "Automatic backups contain workspace data and keys. They will remain after deletion. Manage them separately with Open Automatic Backups…";
+  return message + "\n" + backupFolder;
+}
 const root = join(app.getPath("userData"), "workbench-colima");
 const resources = app.isPackaged ? join(process.resourcesPath, "local") : join(app.getAppPath(), "resources", "local");
 
@@ -131,9 +140,9 @@ function progress(message: string, status = startupStatus(message)) {
 }
 const bootstrap = new Bootstrap(app.getPath("userData"), resources, progress);
 
-function showError(error: unknown): void {
+function showError(error: unknown, title = "Multica Local"): void {
   if (error instanceof StopCancelled) return;
-  dialog.showErrorBox("Multica Local", error instanceof Error && !/[/\\]|postgres:|secret=|token=/i.test(error.message.replace("Start / Retry","Retry").replace("Start / Stop","Stop")) ? error.message : "Local operation failed. Check permissions, installation and free space, then retry.");
+  dialog.showErrorBox(title, error instanceof Error && !/[/\\]|postgres:|secret=|token=/i.test(error.message.replace("Start / Retry","Retry").replace("Start / Stop","Stop")) ? error.message : "Local operation failed. Check permissions, installation and free space, then retry.");
 }
 
 function action(operation: (current: LocalManager) => Promise<void>, waitForMaintenance = false): void {
@@ -197,7 +206,7 @@ async function openWorkspace(
     const [pair, ...attributes] = header.split(";");
     const index = pair.indexOf("=");
     const name = pair.slice(0, index);
-    if (!["multica_auth", "multica_csrf", "multica_csrf_session"].includes(name)) continue;
+    if (!authCookieNames.includes(name)) continue;
     const maxAge = attributes.map((part) => part.trim()).find((part) => /^max-age=/i.test(part));
     await session.defaultSession.cookies.set({
       url: current.url, name, value: pair.slice(index + 1), path: "/", sameSite: "lax",
@@ -210,17 +219,84 @@ async function openWorkspace(
   const initialized = await initializeBlankWorkspace(current, cookies, undefined, preferredWorkspaceSlug);
   if (!canOpen()) return;
   if (bootstrap.installationId) {
-    daemon ??= new DaemonSupervisor(app.getPath("userData"), bootstrap.installationId, join(resources, "runtime/bin/multica"), decideTasks);
+    ensureDaemon();
     workspaceId = initialized.workspaceId;
     workspacePath = initialized.path;
     localCookies = cookies;
   }
   if (bootstrap.installationId && current.instance.release.head !== release.head)
-    current.note("Use Upgrade to Bundled Version to enable local tools.");
+    current.note(compatibleBundle(current)
+      ? "Use Upgrade to Bundled Version to enable local tools."
+      : "Install a newer compatible Multica Local to enable local tools.");
   await window?.loadURL(`${current.url}${initialized.path}`);
   if (canOpen() && daemon && bootstrap.installationId && current.instance.release.head === release.head) {
     void daemon.connect(current, cookies, initialized.workspaceId).catch(() => current.note("Local daemon unavailable"));
   }
+}
+
+function ensureDaemon() {
+  if (bootstrap.installationId) {
+    daemon ??= new DaemonSupervisor(app.getPath("userData"), bootstrap.installationId, join(resources, "runtime/bin/multica"), decideTasks);
+  }
+}
+
+function compatibleBundle(current: LocalManager) {
+  const active = current.instance.release;
+  return active.migration <= release.migration && active.postgresMajor === release.postgresMajor;
+}
+
+async function explainIncompatibleBundle() {
+  await dialog.showMessageBox({
+    type: "warning",
+    message: app.getLocale().startsWith("zh")
+      ? "当前应用无法升级此数据库。请安装兼容的新版 Multica Local 后再使用本地工具。"
+      : "Install a newer compatible Multica Local to use local tools with this database.",
+  });
+}
+
+async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
+  const active = current.instance.release;
+  if (!bootstrap.installationId || active.head === release.head) return;
+  if (!compatibleBundle(current)) return explainIncompatibleBundle();
+
+  const zh = app.getLocale().startsWith("zh");
+  const versions = [active, release].map(r => r.version + " (" + r.head.slice(0, 8) + ")").join(" → ");
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    message: zh ? "升级本地服务以使用本地文件夹和智能体？" : "Upgrade local services to use local folders and agents?",
+    detail: versions + "\n\n" + (zh
+      ? "本地服务与应用版本不一致。选择稍后可继续使用原工作区，但本地工具不可用。升级前会自动备份到 "
+      : "Local services differ from this app. Choose Later to keep using your workspace without local tools. Before upgrading, a backup will be saved in ") + backupFolder,
+    buttons: zh ? ["备份并升级", "稍后"] : ["Back Up and Upgrade", "Later"],
+    defaultId: 0, cancelId: 1,
+  });
+  if (response !== 0 || signal.aborted) return;
+
+  const previous = current.instance.id;
+  const message = zh ? "正在备份并升级本地服务，请稍候" : "Backing up and upgrading local services";
+  progress(message, { stage: "services", message, actions: [] });
+  try {
+    await privateDir(backupFolder);
+    ensureDaemon();
+    await replaceInstance(current, async () => {
+      signal.throwIfAborted();
+      await upgrade(current, join(backupFolder, `upgrade-${Date.now()}.multicabackup`), release);
+    });
+  } catch (error) {
+    if (signal.aborted || current.needsRecovery || current.state !== "ready" || current.instance.id !== previous) throw error;
+    if (error instanceof StopCancelled) return;
+    current.note("Local service upgrade failed. Original workspace retained.");
+    showError(error, zh ? "升级失败，将打开原工作区" : "Upgrade failed. Opening the original workspace.");
+    return;
+  }
+  await clearUpgradeCredentials(current);
+}
+
+async function clearUpgradeCredentials(current: LocalManager) {
+  localCookies = [];
+  const { cookies } = session.defaultSession;
+  await Promise.all(authCookieNames.map(name => cookies.remove(current.url, name)));
+  await cookies.flushStore();
 }
 
 async function replaceInstance(current: LocalManager, operation: () => Promise<void>) {
@@ -291,6 +367,12 @@ function menu(): void {
         }
         if (active()) await dialog.showMessageBox({ message: "Backup completed", detail: "The backup bundle contains private data and keys. Store it securely." });
       }) },
+      { label: "Open Automatic Backups…", click: () => {
+        void (async () => {
+          await privateDir(backupFolder);
+          if (await shell.openPath(backupFolder)) throw new Error("Cannot open the automatic backup folder.");
+        })().catch(showError);
+      } },
       { label: "Restore Backup…", click: () => action(async (current) => {
         const selected = await dialog.showOpenDialog({ title: "Select a local backup bundle", properties: ["openDirectory"] });
         if (selected.canceled) return;
@@ -304,20 +386,21 @@ function menu(): void {
       }) },
       { label: "Upgrade to Bundled Version…", click: () => action(async (current) => {
         if (current.instance.release.head === release.head) { await dialog.showMessageBox({ message: "The bundled version is already active." }); return; }
+        if (!compatibleBundle(current)) return explainIncompatibleBundle();
         const path = await selectBackupPath();
         if (!path) return;
         servicesRequested = true;
         const last = await lastWorkspace(current);
         await ensureMachine();
         await replaceInstance(current, () => upgrade(current, path, release));
-        await session.defaultSession.clearStorageData();
+        await clearUpgradeCredentials(current);
         await signIn(current, last);
       }) },
       { label: "Remove Local Installation…", click: () => action(async (current) => {
-        const result = await dialog.showMessageBox({ type: "warning", message: "Keep or delete local workbench data?", detail: "Deleting removes only this installation and its dedicated machine. Previous installations and external backups are retained. Remove the app from Applications yourself after quitting.", buttons: ["Cancel", "Keep Data and Quit", "Delete Data…"], defaultId: 0, cancelId: 0 });
+        const result = await dialog.showMessageBox({ type: "warning", message: "Keep or delete local workbench data?", detail: "Deleting removes only this installation and its dedicated machine. Previous installations and external backups are retained. Remove the app from Applications yourself after quitting.\n\n" + backupNotice(), buttons: ["Cancel", "Keep Data and Quit", "Delete Data…"], defaultId: 0, cancelId: 0 });
         if (result.response === 0) return;
         if (result.response === 2) {
-          const confirm = await dialog.showMessageBox({ type: "warning", message: "Permanently delete all local workbench data?", buttons: ["Cancel", "Delete All Local Data"], defaultId: 0, cancelId: 0 });
+          const confirm = await dialog.showMessageBox({ type: "warning", message: "Permanently delete this installation’s workspace data?", detail: backupNotice(), buttons: ["Cancel", "Delete Workspace Data"], defaultId: 0, cancelId: 0 });
           if (confirm.response !== 1) return;
           await pauseDaemon();
           cancelRecovery();
@@ -388,7 +471,7 @@ async function start(): Promise<void> {
       machineStopped = true;
       const choice = await dialog.showMessageBox({
         type: "warning", message: "Local removal was interrupted",
-        detail: "The dedicated machine was removed. Finish deleting this installation’s remaining data?",
+        detail: "The dedicated machine was removed. Finish deleting this installation’s remaining data?\n\n" + backupNotice(),
         buttons: ["Cancel", "Finish Deletion"], defaultId: 0, cancelId: 0,
       });
       if (choice.response === 1) {
@@ -443,12 +526,23 @@ async function start(): Promise<void> {
       controller.signal.throwIfAborted();
       await manager!.start({ signal: controller.signal });
       controller.signal.throwIfAborted();
+      const last = await lastWorkspace(manager!);
+      controller.signal.throwIfAborted();
+      await offerServiceUpgrade(manager!, controller.signal);
+      controller.signal.throwIfAborted();
       progress("Opening workspace");
-      await signIn(manager!, await lastWorkspace(manager!));
+      await signIn(manager!, last);
     });
   })();
-  try { await starting; if (!controller.signal.aborted && manager?.state === "ready") progress("Ready"); }
-  catch (error) {
+  try {
+    await starting;
+    if (!controller.signal.aborted && manager?.state === "ready") {
+      const current = manager.instance.release.head === release.head;
+      progress(current ? "Ready" : compatibleBundle(manager)
+        ? "Local tools require Upgrade to Bundled Version…"
+        : "Local tools require a newer compatible app");
+    }
+  } catch (error) {
     if (exiting || !servicesRequested) return;
     const failure = startupFailure(error);
     if (window && window.webContents.getURL() !== startupURL) await window.webContents.loadURL(startupURL);
@@ -525,6 +619,10 @@ void app.whenReady().then(async () => {
       event.preventDefault();
       void recoverSession();
     }
+  });
+  // Retained frontend images may predate the upgrade_required status.
+  window.on("page-title-updated", event => {
+    if (manager?.state === "ready" && manager.instance.release.head !== release.head) event.preventDefault();
   });
   window.on("close", event => {
     if (daemon && !exiting) { event.preventDefault(); app.quit(); }

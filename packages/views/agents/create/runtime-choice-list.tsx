@@ -503,6 +503,7 @@ export interface RuntimeChoiceListProps {
   /** False on web, where no harness can run on the device in use. */
   localAvailable: boolean;
   localError?: boolean;
+  localUpgradeTarget?: "app" | "services";
   onRescan?: () => void;
   localStarting: boolean;
   remotes: DeviceOption[];
@@ -529,7 +530,7 @@ export interface RuntimeChoiceListProps {
  */
 export function RuntimeChoiceList({
   local,
-  localAvailable, localError, onRescan,
+  localAvailable, localError, localUpgradeTarget, onRescan,
   localStarting,
   remotes,
   hiddenRemoteCount,
@@ -549,6 +550,7 @@ export function RuntimeChoiceList({
   onAddRemote,
 }: RuntimeChoiceListProps) {
   const { t } = useT("agents");
+  const { t: tProjects } = useT("projects");
   const [openOverrides, setOpenOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
@@ -562,7 +564,7 @@ export function RuntimeChoiceList({
         .map((device) => filterDevice(device, query))
         .filter((device): device is DeviceOption => device !== null)
     : devices;
-  const showWebRow = !localAvailable && !searching;
+  const showWebRow = !localAvailable && !localUpgradeTarget && !searching;
 
   const showQoder = !!qoder && !!qoderState && (!q || QODER_NAME.toLowerCase().includes(q));
   const matchedCloud = cloud.filter((option) => harnessMatches(option, "", query));
@@ -607,7 +609,13 @@ export function RuntimeChoiceList({
             title={t(($) => $.creation_studio.runtime_step.groups.machines)}
             count={matchedDevices.length}
           />
-          {onRescan && !searching ? (
+          {localUpgradeTarget && !searching ? (
+            <div role="status" className={cn(ROW, "min-h-10 py-2 text-label")}>
+              {localUpgradeTarget === "app"
+                ? tProjects(($) => $.resources.local_app_update_required)
+                : tProjects(($) => $.resources.local_upgrade_required)}
+            </div>
+          ) : onRescan && !searching ? (
             <div className={cn(ROW, "min-h-10 justify-end text-label")}>
               {localError && <span role="status">{t(($) => $.creation_studio.runtime_step.local_error)}</span>}
               <button type="button" className="text-brand" disabled={localStarting} onClick={onRescan}>

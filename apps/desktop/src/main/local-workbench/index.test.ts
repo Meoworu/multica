@@ -20,10 +20,11 @@ const shell = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+  shell: { openPath: vi.fn(async () => "") },
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   app: {
     setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, setPath: vi.fn(),
-    getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
+    getLocale: () => "en", getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
     requestSingleInstanceLock: () => true,
     on: (name: string, handler: (event: { preventDefault: () => void }) => void) => { shell.events.set(name, handler); },
     whenReady: async () => {}, exit: shell.exit,
@@ -46,7 +47,7 @@ vi.mock("electron", () => ({
   dialog: { showSaveDialog: shell.saveDialog, showMessageBox: shell.messageDialog, showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ["/synthetic-backup.multicabackup"] })), showErrorBox: shell.showErrorBox },
   session: { defaultSession: {
     clearStorageData: vi.fn(), setProxy: vi.fn(), webRequest: { onBeforeRequest: vi.fn() },
-    cookies: { get: vi.fn(async () => []), set: vi.fn(), flushStore: vi.fn() },
+    cookies: { remove: vi.fn(), get: vi.fn(async () => []), set: vi.fn(), flushStore: vi.fn() },
   } },
 }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
@@ -83,6 +84,26 @@ beforeEach(async () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+async function seedBrowserData() {
+  const { session } = await import("electron");
+  const browser = session.defaultSession;
+  const storage = new Map([["issue", "draft"], ["comment", "reply"], ["theme", "dark"]]);
+  const cookies = new Map(["multica_auth", "multica_csrf", "multica_csrf_session", "last_workspace_slug"].map(name => [name, "old"]));
+  vi.mocked(browser.clearStorageData).mockImplementation(async () => {
+    storage.clear();
+    cookies.clear();
+  });
+  vi.mocked(browser.cookies.remove).mockImplementation(async (url, name) => {
+    if (url === "http://127.0.0.1:" + instance.webPort) cookies.delete(name);
+  });
+  return { storage, cookies };
+}
+
+function expectPreservedDrafts(data: Awaited<ReturnType<typeof seedBrowserData>>) {
+  expect(Object.fromEntries(data.storage)).toEqual({ issue: "draft", comment: "reply", theme: "dark" });
+  expect(Object.fromEntries(data.cookies)).toEqual({ last_workspace_slug: "old" });
+}
 
 function localAuth() {
   const auth = createAuthStore({
@@ -232,6 +253,7 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
     vi.mocked(readFile).mockResolvedValue(JSON.stringify({ ...release, head: "d".repeat(40) }));
     const { restore } = await import("./restore");
     const { upgrade } = await import("./upgrade");
+    const data = await seedBrowserData();
     const operation = label === "Restore Backup…" ? restore : upgrade;
     vi.mocked(operation).mockImplementation(async (current) => { current.state = "ready"; });
     shell.saveDialog.mockResolvedValue({ canceled: false, filePath: "/synthetic-backup.multicabackup" });
@@ -247,6 +269,8 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
     click(label);
     await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledTimes(2));
     expect(operation).toHaveBeenCalledOnce();
+    if (label === "Upgrade to Bundled Version…") expectPreservedDrafts(data);
+    else expect(data.storage.size).toBe(0);
     expect(signIn).toHaveBeenCalledTimes(2);
     expect(shell.showErrorBox).not.toHaveBeenCalled();
   });
@@ -536,4 +560,102 @@ it("keeps the previous native choice when the replacement dialog is cancelled", 
   expect(cancel).not.toHaveBeenCalled();
   await action("cancel", undefined);
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+describe("bundled service revision at startup", () => {
+  it.each(["matching", "later", "upgrade", "failure", "incompatible", "unresolved", "shutdown"])("handles %s", async mode => {
+    shell.installationId = "a".repeat(16);
+    const { loadInstance } = await import("./config");
+    if (mode !== "matching") {
+      vi.mocked(loadInstance).mockResolvedValue(newInstance({
+        ...release, version: "0.15.1-local.110", head: "d".repeat(40),
+        migration: mode === "incompatible" ? release.migration + 1 : release.migration,
+      }));
+    }
+    const data = await seedBrowserData();
+    const bind = vi.spyOn(await import("./local-ipc"), "bindLocalIPC");
+    const { LocalManager: Manager } = await import("./manager");
+    const { DaemonSupervisor } = await import("./daemon-supervisor");
+    const { upgrade } = await import("./upgrade");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    const connect = vi.spyOn(DaemonSupervisor.prototype, "connect").mockResolvedValue();
+    const stop = vi.spyOn(DaemonSupervisor.prototype, "stop").mockResolvedValue(true);
+    vi.spyOn(Manager.prototype, "stop").mockResolvedValue();
+    const privateDir = vi.spyOn(await import("./installation"), "privateDir").mockResolvedValue();
+    if (mode === "shutdown") {
+      shell.messageDialog.mockImplementationOnce(async () => {
+        click("Stop Services");
+        return { response: 0 };
+      });
+    } else if (mode !== "matching") {
+      shell.messageDialog.mockResolvedValueOnce({ response: mode === "later" ? 1 : 0 });
+    }
+    vi.mocked(upgrade).mockReset().mockImplementationOnce(async current => {
+      if (mode === "unresolved") current.state = "error";
+      if (mode === "failure" || mode === "unresolved") throw new Error("Upgrade failed");
+      current.instance = newInstance(release);
+    });
+    await import("./index");
+    if (mode === "shutdown") {
+      await vi.waitFor(() => expect(shell.vmStop).toHaveBeenCalledOnce());
+      expect(upgrade).not.toHaveBeenCalled();
+      expect(shell.loadURL).not.toHaveBeenCalled();
+      return;
+    }
+    if (mode === "unresolved") {
+      await vi.waitFor(() => expect(shell.showErrorBox).toHaveBeenCalledOnce());
+      expect(shell.loadURL).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+      return;
+    }
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    expect(shell.messageDialog).toHaveBeenCalledTimes(mode === "matching" ? 0 : 1);
+    if (mode === "upgrade") expectPreservedDrafts(data);
+    else expect(data.cookies.get("multica_auth")).toBe("old");
+    expect(connect).toHaveBeenCalledTimes(["matching", "upgrade"].includes(mode) ? 1 : 0);
+    if (mode === "upgrade" || mode === "failure") {
+      expect(privateDir).toHaveBeenCalledWith("/synthetic-local-app/Backups");
+      expect(stop).toHaveBeenCalledBefore(vi.mocked(upgrade));
+      expect(upgrade).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/Backups\/upgrade-\d+\.multicabackup$/), release);
+    } else {
+      expect(privateDir).not.toHaveBeenCalled();
+      expect(upgrade).not.toHaveBeenCalled();
+    }
+    if (mode === "failure") expect(shell.showErrorBox).toHaveBeenCalledOnce();
+    if (mode !== "upgrade" && mode !== "matching") {
+      const action = bind.mock.calls[0][3];
+      expect(await action("status", undefined)).toEqual({ state: mode === "incompatible" ? "app_update_required" : "upgrade_required", tools: [] });
+      await action("rescan", undefined);
+      expect(connect).not.toHaveBeenCalled();
+      if (mode === "incompatible") {
+        click("Upgrade to Bundled Version…");
+        await vi.waitFor(() => expect(shell.messageDialog).toHaveBeenCalledTimes(2));
+        expect(shell.messageDialog).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringContaining("newer compatible") }));
+        expect(shell.saveDialog).not.toHaveBeenCalled();
+        expect(upgrade).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("discloses retained backups in both removal prompts and opens their folder separately", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    const electron = await import("electron");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    vi.spyOn(await import("./installation"), "privateDir").mockResolvedValue();
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    await settle();
+    shell.messageDialog.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    click("Remove Local Installation…");
+    await vi.waitFor(() => expect(shell.messageDialog).toHaveBeenCalledTimes(2));
+    for (const n of [1, 2]) {
+      expect(shell.messageDialog).toHaveBeenNthCalledWith(n, expect.objectContaining({
+        detail: expect.stringContaining("/synthetic-local-app/Backups"),
+      }));
+    }
+    click("Open Automatic Backups…");
+    await vi.waitFor(() => expect(electron.shell.openPath).toHaveBeenCalledWith("/synthetic-local-app/Backups"));
+  });
 });

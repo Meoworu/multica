@@ -347,7 +347,11 @@ function AddResourceMenu({
   const folderBlocker = !canAddFolder
     ? t(($) => $.resources.add_local_desktop_only)
     : !daemonReady
-      ? t(($) => $.resources.local_daemon_offline_hint)
+      ? daemonStatus.upgradeTarget
+        ? daemonStatus.upgradeTarget === "app"
+          ? t(($) => $.resources.local_app_update_required)
+          : t(($) => $.resources.local_upgrade_required)
+        : t(($) => $.resources.local_daemon_offline_hint)
       : hasCurrentFolder
         ? t(($) => $.resources.add_local_exists)
         : null;

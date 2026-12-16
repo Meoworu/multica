@@ -256,4 +256,8 @@ Session recovery keeps the current workspace when it remains accessible. Stop Se
 
 On first launch, the app creates a local owner and a blank workspace. It reopens the last workspace you used if you still have access. The account menu has no sign-out option. After a backup, the app waits for both local services to be ready before resuming your session.
 
+When the app and local services differ, choose **Back Up and Upgrade** at startup. Multica Local saves a private backup in `~/Library/Application Support/Multica Local/Backups`. If you defer, local folders and agents remain unavailable until you choose **Multica Local → Upgrade to Bundled Version…**. Reauthorize linked folders after upgrading. If the bundled version cannot upgrade the database, install a newer compatible version of Multica Local.
+
+Upgrading preserves drafts and preferences. Removing the installation leaves automatic backups, including private data and keys, in place. Use **Multica Local → Open Automatic Backups…** to review or delete them separately.
+
 Multica Local detects Codex CLI and Claude Code on this Mac. Install and sign in to a tool, then rescan when creating an agent. The tool may need a network connection. Link a folder under project resources. In-place runs can edit your files directly. A Git worktree keeps changes on a separate branch. After restoring a backup or changing the execution mode, select the folder again to authorize access. When quitting with active tasks, wait, cancel the tasks, or return to the workspace.

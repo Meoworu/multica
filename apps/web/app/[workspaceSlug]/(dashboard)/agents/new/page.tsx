@@ -8,6 +8,7 @@ export default function NewAgentRoute() {
   return <ChooseRuntimePage hasLocalMachine={!!local.rescan}
     localDaemonId={local.daemonId} localMachineName={local.deviceName}
     bootstrapping={local.state === "starting"} localTools={local.tools}
+    localUpgradeTarget={local.upgradeTarget}
     localError={local.state === "disconnected"}
     onRescan={local.rescan} />;
 }

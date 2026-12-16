@@ -168,6 +168,8 @@
     "local_this_computer": "本机",
     "local_unknown_computer": "另一台电脑",
     "local_offline": "离线",
+    "local_app_update_required": "请安装支持此数据库的新版 Multica Local。",
+    "local_upgrade_required": "本地服务与应用版本不一致。请通过 Multica Local → Upgrade to Bundled Version... 升级本地服务。",
     "local_daemon_offline_hint": "启动本地守护进程后才能选择文件夹。",
     "chat_hint_prefix": "智能体将直接在以下目录中工作：",
     "chat_hint_worktree_prefix": "智能体将在以下仓库的独立 worktree 中工作：",

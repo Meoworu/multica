@@ -180,6 +180,8 @@
     "local_this_computer": "Этот компьютер",
     "local_unknown_computer": "Другой компьютер",
     "local_offline": "Не в сети",
+    "local_app_update_required": "Установите более новую версию Multica Local с поддержкой этой базы данных.",
+    "local_upgrade_required": "Версии локальных служб и приложения различаются. Выберите Multica Local → Upgrade to Bundled Version…",
     "local_daemon_offline_hint": "Запустите локальный демон, чтобы выбрать папку.",
     "chat_hint_prefix": "Агент будет работать на месте в",
     "chat_hint_worktree_prefix": "Агент будет работать в изолированной рабочей копии",

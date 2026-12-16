@@ -256,4 +256,8 @@ La récupération de session conserve l’espace actuel s’il reste accessible.
 
 Au premier démarrage, l’application crée un compte propriétaire local et un espace de travail vide. Elle rouvre le dernier espace utilisé si vous y avez toujours accès. Le menu du compte ne propose pas de déconnexion. Après une sauvegarde, l’application attend que les deux services locaux soient prêts avant de rétablir la session.
 
+Si les versions diffèrent, choisissez **Back Up and Upgrade** au démarrage. La sauvegarde privée est enregistrée dans `~/Library/Application Support/Multica Local/Backups`. Si vous reportez la mise à niveau, les dossiers et agents locaux restent indisponibles jusqu’à la mise à niveau via **Multica Local → Upgrade to Bundled Version…**. Autorisez ensuite à nouveau les dossiers liés. Si la version intégrée ne peut pas mettre à niveau la base de données, installez une version plus récente et compatible de Multica Local.
+
+La mise à niveau conserve les brouillons et les préférences. La désinstallation conserve les sauvegardes automatiques, qui contiennent des données privées et des clés. Utilisez **Multica Local → Open Automatic Backups…** pour les consulter ou les supprimer séparément.
+
 Multica Local détecte Codex CLI et Claude Code sur ce Mac. Installez un outil, connectez-vous et relancez la détection à la création de l’agent. L’outil peut nécessiter Internet. Associez un dossier dans les ressources du projet. Les modifications se font directement dans le dossier ou sur une branche distincte avec un worktree Git. Après une restauration ou un changement de mode d’exécution, sélectionnez à nouveau le dossier. À la fermeture, attendez la fin des tâches, annulez-les ou revenez à l’espace de travail.

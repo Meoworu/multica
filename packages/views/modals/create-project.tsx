@@ -1050,7 +1050,11 @@ export function CreateProjectModal({
                     </p>
                   ) : (
                     <p className="text-micro text-warning">
-                      {t(($) => $.create_project.local_daemon_offline)}
+                      {daemonStatus.upgradeTarget
+                        ? daemonStatus.upgradeTarget === "app"
+                          ? tProjects(($) => $.resources.local_app_update_required)
+                          : tProjects(($) => $.resources.local_upgrade_required)
+                        : t(($) => $.create_project.local_daemon_offline)}
                     </p>
                   )}
 
