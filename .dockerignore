@@ -57,3 +57,7 @@ Dockerfile*
 
 # Workspace dependencies must never overwrite container-installed packages.
 **/node_modules
+
+# Fumadocs embeds absolute loader paths. Generate them inside the web image.
+/apps/web/.source
+/apps/web/.next
