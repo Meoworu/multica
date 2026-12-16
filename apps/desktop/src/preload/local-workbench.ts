@@ -7,6 +7,7 @@ if (process.isMainFrame && location.protocol === "http:" && location.hostname ==
     return status ?? { state: "disconnected", tools: [] };
   };
   contextBridge.exposeInMainWorld("desktopAPI", {
+    resourceSubscription: (input: unknown) => invoke("resourceSubscription", input),
     pickDirectory: () => invoke("pick"),
     validateLocalDirectory: (path: string) => invoke("validate", path),
     confirmLocalDirectory: (project: string, path: string, mode: string) => invoke("confirm", {project,path,mode}),

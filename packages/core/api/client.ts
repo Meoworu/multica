@@ -344,6 +344,7 @@ import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
+import { parseResourceSubscription, parseResourceSubscriptions } from "./resource-subscriptions";
 import { getApiRequestObserver } from "./request-observer";
 import {
   RuntimeProfileSchema,
@@ -1518,6 +1519,18 @@ export class ApiClient {
    */
   request(path: string, init?: RequestInit): Promise<unknown> {
     return this.fetch<unknown>(path, init);
+  }
+
+  async listResourceSubscriptions(workspaceId: string) {
+    return parseResourceSubscriptions(await this.request("/api/local/resource-subscriptions", {
+      headers: workspaceHeader({ workspaceId }),
+    }));
+  }
+
+  async getResourceSubscription(workspaceId: string, id: string) {
+    return parseResourceSubscription(await this.request(`/api/local/resource-subscriptions/${encodeURIComponent(id)}`, {
+      headers: workspaceHeader({ workspaceId }),
+    }));
   }
 
   // Auth

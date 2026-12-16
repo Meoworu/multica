@@ -58,6 +58,17 @@ The skill's creator and workspace `owner`s / `admin`s can update from source. Sk
 
 To update several skills at once, select them in the skills list and pick **Update** in the selection toolbar. Every selected skill with a hosted source is re-downloaded from its source; skills without one are skipped.
 
+## Subscribe to a Git resource pack in Multica Local [#git-resource-packs]
+
+Workspace owners and admins can install a pack of skills, agents, squads and workflow definitions. Installation does not run scripts. Workflow definitions are available for inspection only.
+
+1. Enable **Allow Optional Resource Downloads** in the app menu. In Settings → **Resource packs**, select **Add Git repository**.
+2. Enter a trusted repository that Git on your Mac can read, a branch and the directory containing `manifest.json` (default `multica`). Confirm trust and install. Choose a compatible runtime if prompted.
+
+Use **Check for updates** to check manually. Automatic updates check at startup and every six hours while the app runs. **Keep current version** pauses automatic updates. Removing a subscription keeps installed resources, bindings and history.
+
+Pack details show each workflow role and its assigned agent name and ID. Check the pack card for pending updates or runtime choices. If a removed resource returns, confirm before reusing the original object.
+
 ## Skill contents
 
 Every skill contains a main file, `SKILL.md`. Spell out:

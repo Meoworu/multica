@@ -1068,6 +1068,7 @@
       "iteration_limit": "Достигнут лимит итераций",
       "agent_blocked": "Ожидание ввода от человека",
       "api_invalid_request": "Отклонено API модели",
+      "resource_binding_invalid": "Восстановите отсутствующие или переименованные ресурсы и повторите попытку",
       "skill_bundle_unavailable": "Не удалось загрузить навыки агента",
       "runtime_cli_timeout": "Истекло время ожидания CLI локальной среды выполнения",
       "environment_prepare_failed": "Не удалось подготовить среду выполнения",

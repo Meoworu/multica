@@ -52,7 +52,7 @@ func (c *SkillBundleCache) Store(workspaceID string, bundle SkillData) error {
 	if c == nil || c.root == "" {
 		return nil
 	}
-	ref := SkillRefData{ID: bundle.ID, Source: bundle.Source, Hash: bundle.Hash}
+	ref := SkillRefData{ID: bundle.ID, Source: bundle.Source, Hash: bundle.Hash, SnapshotID: bundle.SnapshotID}
 	dir := filepath.Dir(c.bundlePath(workspaceID, ref))
 	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".bundle-*")
 	if err != nil {
@@ -94,7 +94,7 @@ func (c *SkillBundleCache) WithRefLock(workspaceID string, ref SkillRefData, fn 
 	if c == nil {
 		return fn()
 	}
-	key := workspaceID + "\x00" + ref.Source + "\x00" + ref.ID + "\x00" + ref.Hash
+	key := workspaceID + "\x00" + ref.Source + "\x00" + ref.ID + "\x00" + ref.SnapshotID + "\x00" + ref.Hash
 	lock := c.lockForKey(key)
 	lock.Lock()
 	defer lock.Unlock()
@@ -113,8 +113,12 @@ func (c *SkillBundleCache) lockForKey(key string) *sync.Mutex {
 }
 
 func (c *SkillBundleCache) bundlePath(workspaceID string, ref SkillRefData) string {
+	root := c.root
+	if ref.SnapshotID != "" {
+		root = filepath.Join(root, "snapshots", safeCacheSegment(ref.SnapshotID))
+	}
 	return filepath.Join(
-		c.root,
+		root,
 		safeCacheSegment(workspaceID),
 		safeCacheSegment(ref.Source),
 		safeCacheSegment(ref.ID),
@@ -123,33 +127,57 @@ func (c *SkillBundleCache) bundlePath(workspaceID string, ref SkillRefData) stri
 	)
 }
 
+func (file SkillFileData) rawContent() string {
+	if file.Bytes != nil {
+		return string(file.Bytes)
+	}
+	return file.Content
+}
+
 func validateSkillBundle(ref SkillRefData, bundle SkillData) bool {
-	if bundle.ID != ref.ID || bundle.Source != ref.Source || bundle.Hash != ref.Hash {
+	if bundle.ID != ref.ID || bundle.Source != ref.Source || bundle.SnapshotID != ref.SnapshotID || bundle.Hash != ref.Hash || len(bundle.Files) != ref.FileCount {
 		return false
 	}
-	if len(bundle.Files) != ref.FileCount {
+	if bundle.SnapshotID != "" && (bundle.Source != skillbundle.SourceWorkspace || bundle.ID == "" || bundle.Content == "") {
 		return false
 	}
-	files := make([]skillbundle.File, 0, len(bundle.Files))
-	for _, file := range bundle.Files {
-		if !safeSkillFilePath(file.Path) {
+	for _, f := range bundle.Files {
+		if !safeSkillFilePath(f.Path) || f.Bytes != nil && (bundle.SnapshotID == "" || f.Content != "") {
 			return false
 		}
-		files = append(files, skillbundle.File{Path: file.Path, Content: file.Content})
 	}
-	manifest := skillbundle.BuildManifest(skillbundle.Skill{
-		ID:          bundle.ID,
-		Source:      bundle.Source,
-		Name:        bundle.Name,
-		Description: bundle.Description,
-		Content:     bundle.Content,
-		Files:       files,
-	})
-	if manifest.Hash != ref.Hash {
+	actual := skillRefFromBundle(bundle)
+	if actual.Hash != ref.Hash || ref.SizeBytes > 0 && actual.SizeBytes != ref.SizeBytes {
 		return false
 	}
-	if ref.SizeBytes > 0 && manifest.SizeBytes != ref.SizeBytes {
-		return false
+	if ref.SnapshotID != "" {
+		if bundle.SizeBytes != actual.SizeBytes {
+			return false
+		}
+		declared := make(map[string]SkillFileData, len(bundle.Files))
+		for _, f := range bundle.Files {
+			declared[f.Path] = f
+		}
+		if len(declared) != len(bundle.Files) {
+			return false
+		}
+		if len(ref.Files) > 0 {
+			if len(ref.Files) != len(actual.Files) {
+				return false
+			}
+			for _, expected := range ref.Files {
+				file, found := declared[expected.Path]
+				if !found || file.SHA256 != expected.SHA256 || file.SizeBytes != expected.SizeBytes {
+					return false
+				}
+			}
+		}
+		for _, f := range actual.Files {
+			d := declared[f.Path]
+			if d.SHA256 != f.SHA256 || d.SizeBytes != f.SizeBytes {
+				return false
+			}
+		}
 	}
 	return true
 }

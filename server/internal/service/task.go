@@ -4020,7 +4020,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	start := time.Now()
 	outcome := "unknown"
 	var getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs int64
-	var claimed *db.AgentTaskQueue
+	var claimed, pinFailure *db.AgentTaskQueue
 	var reclaimCheckAfter time.Time
 	var decisionDetail claimDecisionDetail
 	defer func() {
@@ -4028,7 +4028,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		s.recordClaimDecision(agentID, runtimeID, outcome, scope, decisionDetail)
 	}()
 
-	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+	err := s.runWithTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		t0 := time.Now()
 		agent, err := qtx.GetAgentForClaimUpdate(ctx, agentID)
 		getAgentMs = time.Since(t0).Milliseconds()
@@ -4145,6 +4145,23 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			reanchorMs = time.Since(t0).Milliseconds()
 		}
 
+		if err := PinTaskResources(ctx, tx, agent.WorkspaceID, task); err != nil {
+			if errors.Is(err, errResourcePinUnavailable) {
+				failed, failErr := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
+					ID:            task.ID,
+					Error:         pgtype.Text{String: err.Error(), Valid: true},
+					FailureReason: pgtype.Text{String: taskfailure.ReasonResourceBindingInvalid.String(), Valid: true},
+				})
+				if failErr != nil {
+					return failErr
+				}
+				pinFailure = &failed
+				outcome = "resource_unavailable"
+				return nil
+			}
+			outcome = "error_pin_resources"
+			return fmt.Errorf("pin issue resources: %w", err)
+		}
 		claimedTask := task
 		claimed = &claimedTask
 		return nil
@@ -4154,6 +4171,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			outcome = "error_transaction"
 		}
 		return nil, err
+	}
+	if pinFailure != nil {
+		s.HandleFailedTasks(ctx, []db.AgentTaskQueue{*pinFailure})
+		return nil, nil
 	}
 	if claimed == nil {
 		return nil, nil
@@ -7785,15 +7806,19 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 // (e.g. some tests construct TaskService directly), fn runs against the
 // regular Queries handle without transactional guarantees.
 func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) error {
+	return s.runWithTx(ctx, func(_ pgx.Tx, q *db.Queries) error { return fn(q) })
+}
+
+func (s *TaskService) runWithTx(ctx context.Context, fn func(pgx.Tx, *db.Queries) error) error {
 	if s.TxStarter == nil {
-		return fn(s.Queries)
+		return fn(nil, s.Queries)
 	}
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := fn(s.Queries.WithTx(tx)); err != nil {
+	if err := fn(tx, s.Queries.WithTx(tx)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -7866,9 +7891,35 @@ func (s *TaskService) LoadAgentSkills(ctx context.Context, agentID pgtype.UUID) 
 // scoped load so the two cannot drift on skill order, per-skill file order, or
 // the nil (not empty) file list of a skill that has none.
 func (s *TaskService) skillsWithFiles(ctx context.Context, skills []db.Skill) ([]AgentSkillData, error) {
+	// Live skill.config is editable. Exclude managed IDs by ownership even
+	// when the user has replaced the config or an update withdrew the skill.
 	skillIDs := make([]pgtype.UUID, len(skills))
 	for i, sk := range skills {
 		skillIDs[i] = sk.ID
+	}
+	if len(skills) > 0 && os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+		managed, err := s.Queries.ManagedSkillIDs(ctx, db.ManagedSkillIDsParams{WorkspaceID: skills[0].WorkspaceID, Ids: skillIDs})
+		if err != nil {
+			return nil, fmt.Errorf("read skill ownership: %w", err)
+		}
+		if len(managed) > 0 {
+			excluded := make(map[pgtype.UUID]bool, len(managed))
+			for _, id := range managed {
+				excluded[id] = true
+			}
+			ordinary := skills[:0]
+			skillIDs = skillIDs[:0]
+			for _, sk := range skills {
+				if !excluded[sk.ID] {
+					ordinary = append(ordinary, sk)
+					skillIDs = append(skillIDs, sk.ID)
+				}
+			}
+			skills = ordinary
+			if len(skills) == 0 {
+				return nil, nil
+			}
+		}
 	}
 	// Group by skill_id in a single linear pass — the query orders by
 	// skill_id, path.
@@ -8023,7 +8074,11 @@ func BuildAgentSkillBundles(skills []AgentSkillData) ([]AgentSkillData, []AgentS
 
 		files := make([]skillbundle.File, 0, len(skill.Files))
 		for _, file := range skill.Files {
-			files = append(files, skillbundle.File{Path: file.Path, Content: file.Content})
+			content := file.Content
+			if file.Bytes != nil {
+				content = string(file.Bytes)
+			}
+			files = append(files, skillbundle.File{Path: file.Path, Content: content})
 		}
 		manifest := skillbundle.BuildManifest(skillbundle.Skill{
 			ID:          skill.ID,
@@ -8056,6 +8111,7 @@ func BuildAgentSkillBundles(skills []AgentSkillData) ([]AgentSkillData, []AgentS
 			})
 		}
 		refs = append(refs, AgentSkillRefData{
+			SnapshotID:  skill.SnapshotID,
 			ID:          skill.ID,
 			Source:      skill.Source,
 			Name:        skill.Name,
@@ -8071,6 +8127,7 @@ func BuildAgentSkillBundles(skills []AgentSkillData) ([]AgentSkillData, []AgentS
 
 // AgentSkillData represents a skill for task execution responses.
 type AgentSkillData struct {
+	SnapshotID  string               `json:"snapshot_id,omitempty"`
 	ID          string               `json:"id"`
 	Source      string               `json:"source,omitempty"`
 	Name        string               `json:"name"`
@@ -8083,6 +8140,7 @@ type AgentSkillData struct {
 
 // AgentSkillFileData represents a supporting file within a skill.
 type AgentSkillFileData struct {
+	Bytes     []byte `json:"bytes,omitempty"`
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	SHA256    string `json:"sha256,omitempty"`
@@ -8090,6 +8148,7 @@ type AgentSkillFileData struct {
 }
 
 type AgentSkillRefData struct {
+	SnapshotID  string                  `json:"snapshot_id,omitempty"`
 	ID          string                  `json:"id"`
 	Source      string                  `json:"source"`
 	Name        string                  `json:"name"`

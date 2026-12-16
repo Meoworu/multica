@@ -274,6 +274,7 @@ type IssueStatusForEnv struct {
 }
 
 type SkillContextForEnv struct {
+	SnapshotID  string
 	ID          string
 	Name        string
 	BuiltinName string // original built-in identity; empty for workspace and plugin skills
@@ -284,12 +285,14 @@ type SkillContextForEnv struct {
 
 // SkillFileContextForEnv represents a supporting file within a skill.
 type SkillFileContextForEnv struct {
+	Bytes   []byte
 	Path    string
 	Content string
 }
 
 // Environment represents a prepared, isolated execution environment.
 type Environment struct {
+	SubscriptionRoot string
 	// SkillDirectories records successful writes by skill ID, including any
 	// filesystem collision suffix. It crosses the preparation-helper JSON
 	// boundary like PreparedSkillNames.
@@ -645,6 +648,8 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		}()
 	}
 
+	allSkills := params.Task.AgentSkills
+	params.Task.AgentSkills = nativeSkills(allSkills)
 	preparedSkillNames, err := writeContextFilesTracked(workDir, params.Provider, params.Task, manifest, env.SkillDirectories)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: write context files: %w", err)
@@ -789,6 +794,9 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		env.OpenclawIncludeRoot = result.IncludeRoot
 	}
 
+	if err := env.installSubscriptions(params.Provider, allSkills); err != nil {
+		return nil, err
+	}
 	logger.Info("execenv: prepared env", "root", envRoot, "repos_available", len(params.Task.Repos))
 	prepareSucceeded = true
 	lockClaimed = false // ownership of any lock passes to the Environment
@@ -962,6 +970,8 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 			logger.Warn("execenv: roll back incomplete reused sidecars failed", "error", rollbackErr)
 		}
 	}
+	allSkills := params.Task.AgentSkills
+	params.Task.AgentSkills = nativeSkills(allSkills)
 	preparedSkillNames, err := writeContextFilesTracked(params.WorkDir, params.Provider, params.Task, manifest, env.SkillDirectories)
 	if err != nil {
 		if preparedSkillNames == nil {
@@ -1116,6 +1126,11 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		env.OpenclawIncludeRoot = result.IncludeRoot
 	}
 
+	if err := env.installSubscriptions(params.Provider, allSkills); err != nil {
+		rollbackRefreshedSidecars()
+		logger.Warn("execenv: refresh subscription failed", "error", err)
+		return nil
+	}
 	logger.Info("execenv: reusing env", "workdir", params.WorkDir)
 	return env
 }
@@ -1322,6 +1337,7 @@ func ReadManagedEnvProvenance(envRoot string) (*ManagedEnvProvenance, error) {
 // user's own path — Cleanup MUST NEVER delete it, regardless of removeAll.
 // In that mode we only ever delete the envRoot scratch directory.
 func (env *Environment) Cleanup(removeAll bool) error {
+	env.CleanupSubscriptions()
 	if env == nil {
 		return nil
 	}
@@ -1731,6 +1747,11 @@ func resetEnvRootContents(envRoot string) error {
 	for _, e := range entries {
 		if isEnvRootBookkeeping(e.Name()) {
 			continue
+		}
+		if e.IsDir() && strings.HasPrefix(e.Name(), ".subscription-") {
+			if err := setSubscriptionDirectoryMode(filepath.Join(envRoot, e.Name()), 0o700); err != nil {
+				return err
+			}
 		}
 		if err := os.RemoveAll(filepath.Join(envRoot, e.Name())); err != nil {
 			return err

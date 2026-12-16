@@ -117,6 +117,7 @@
     "iteration_limit": "达到迭代次数上限",
     "agent_blocked": "等待人工输入",
     "api_invalid_request": "模型 API 拒绝了请求",
+    "resource_binding_invalid": "请恢复缺失或改名的资源后重试",
     "skill_bundle_unavailable": "无法下载智能体的技能包",
     "runtime_cli_timeout": "本地运行时 CLI 超时",
     "environment_prepare_failed": "无法准备执行环境",

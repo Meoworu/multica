@@ -83,7 +83,13 @@ func ApplyPreparedSkillNames(task TaskContextForEnv, names []string) TaskContext
 }
 
 func skillModelInvocationVisible(skill SkillContextForEnv) bool {
-	return !skillDisablesModelInvocation(skill.Content)
+	return SkillAllowsModelInvocation(skill.Content)
+}
+
+// SkillAllowsModelInvocation preserves the frontmatter gate when an entry is
+// listed in a per-turn prompt instead of a native provider directory.
+func SkillAllowsModelInvocation(content string) bool {
+	return !skillDisablesModelInvocation(content)
 }
 
 func skillDisablesModelInvocation(content string) bool {

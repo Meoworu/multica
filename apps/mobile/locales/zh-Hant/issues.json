@@ -322,6 +322,7 @@
       "iteration_limit": "迭代達上限",
       "agent_blocked": "需要輸入",
       "api_invalid_request": "請求被拒",
+      "resource_binding_invalid": "請復原缺失或重新命名的資源後再試",
       "skill_bundle_unavailable": "skill 下載失敗",
       "runtime_cli_timeout": "執行時 CLI 超時",
       "environment_prepare_failed": "環境準備失敗",

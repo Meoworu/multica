@@ -995,7 +995,7 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 // its task-local skills need descriptions and file-loading instructions when
 // the runtime does not discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
-	skills := modelVisibleSkills(ctx.AgentSkills)
+	skills := modelVisibleSkills(nativeSkills(ctx.AgentSkills))
 	if len(skills) == 0 {
 		return
 	}

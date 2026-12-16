@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Bell,
@@ -13,6 +13,7 @@ import {
   Lock,
   MessagesSquare,
   Mic,
+  Package,
   Palette,
   Plug,
   Search,
@@ -29,6 +30,7 @@ import {
 import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useFeatureEnabled } from "@multica/core/config";
+import { LocalResourceContext } from "@multica/core/workspace";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import {
@@ -46,6 +48,7 @@ import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
 import { TokensTab } from "./tokens-tab";
 import { WorkspaceTab } from "./workspace-tab";
+import { ResourceSubscriptionsTab } from "./resource-subscriptions";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
 import { ChannelsTab } from "./channels-tab";
@@ -135,6 +138,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
   const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
+  const localResources = useContext(LocalResourceContext);
   const isMember = role === "member";
   // A guest (MUL-9420) has personal settings only.
   const isGuest = role === "guest";
@@ -210,6 +214,14 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
               adminOnly: true,
             }),
+            ...(localResources && workspace && !roleLoading && (role === "owner" || role === "admin")
+              ? [entry(
+                  "resource-subscriptions",
+                  t(($) => $.resources.title),
+                  Package,
+                  <ResourceSubscriptionsTab key={workspace.id} />,
+                )]
+              : []),
             ...(billingEnabled
               ? [
                   entry(

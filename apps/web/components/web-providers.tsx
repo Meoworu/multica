@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { CoreProvider } from "@multica/core/platform";
+import { LocalResourceContext, type LocalResourceHost } from "@multica/core/workspace";
 import { installUserTimingCap } from "@multica/core/diagnostics";
 import { registerEE } from "@multica/ee";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
@@ -74,6 +75,13 @@ export function WebProviders({
 }) {
   const localWorkbench = process.env.NEXT_PUBLIC_LOCAL_WORKBENCH === "1" &&
     typeof window !== "undefined" && window.location.hostname === "127.0.0.1";
+  const localResources = useMemo<LocalResourceHost | null>(() => {
+    if (!localWorkbench) return null;
+    const host = (window as Window & {
+      desktopAPI?: { resourceSubscription?: LocalResourceHost["invoke"] };
+    }).desktopAPI;
+    return typeof host?.resourceSubscription === "function" ? { invoke: host.resourceSubscription } : null;
+  }, [localWorkbench]);
   const cookieAuth = localWorkbench || !hasLegacyToken();
   const syncUserLocale = useUserLocaleSyncEnabled();
   // Stable identity reference so downstream effects keyed on it don't see a
@@ -108,7 +116,9 @@ export function WebProviders({
             syncUserLocale={syncUserLocale}
           >
             <WebNavigationProvider>
-              <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>
+              <LocalResourceContext.Provider value={localResources}>
+                <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>
+              </LocalResourceContext.Provider>
               {process.env.NODE_ENV === "development" && devToolbarApiUrl && (
                 <WebDevToolbar apiUrl={devToolbarApiUrl} />
               )}

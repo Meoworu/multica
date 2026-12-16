@@ -8168,7 +8168,15 @@ func waitCodexRolloutPresent(ctx context.Context, codexHome, sessionID string) b
 }
 
 func (d *Daemon) ensureTaskSkillBundles(ctx context.Context, task *Task) error {
-	if task == nil || task.Agent == nil || len(task.Agent.SkillRefs) == 0 {
+	if task == nil || task.Agent == nil {
+		return nil
+	}
+	if len(task.Agent.SkillRefs) == 0 {
+		for _, b := range task.Agent.Skills {
+			if b.SnapshotID != "" && !validateSkillBundle(skillRefFromBundle(b), b) {
+				return fmt.Errorf("%w: %s: restore the complete pinned skill and retry", errSkillBundleUnavailable, b.Name)
+			}
+		}
 		return nil
 	}
 	resolved := make(map[string]SkillData, len(task.Agent.SkillRefs))
@@ -8221,7 +8229,7 @@ func (d *Daemon) ensureTaskSkillBundles(ctx context.Context, task *Task) error {
 	skills := make([]SkillData, 0, len(task.Agent.SkillRefs))
 	for _, ref := range task.Agent.SkillRefs {
 		bundle, ok := resolved[skillRefKey(ref.Source, ref.ID)]
-		if !ok {
+		if !ok || (bundle.SnapshotID != ref.SnapshotID) || (ref.SnapshotID != "" && bundle.Hash != ref.Hash) {
 			return fmt.Errorf("skill bundle missing after resolve: skill_id=%s source=%s hash=%s", ref.ID, ref.Source, ref.Hash)
 		}
 		skills = append(skills, bundle)
@@ -8255,10 +8263,28 @@ func (d *Daemon) resolveSkillBundle(ctx context.Context, task *Task, ref SkillRe
 	}
 	bundleRef := skillRefFromBundle(bundle)
 	validationRef := bundleRef
-	if ref.Source == skillbundle.SourcePlugin {
+	if ref.Source == skillbundle.SourcePlugin || ref.SnapshotID != "" || bundle.SnapshotID != "" {
 		validationRef = ref
 	}
 	if !validateSkillBundle(validationRef, bundle) {
+		if ref.SnapshotID != "" {
+			for _, expected := range ref.Files {
+				if !safeSkillFilePath(expected.Path) {
+					continue
+				}
+				found := false
+				for _, actual := range bundleRef.Files {
+					if actual == expected {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return SkillData{}, stats, fmt.Errorf("skill %q: missing or invalid %q, restore the pinned version and retry", ref.Name, expected.Path)
+				}
+			}
+			return SkillData{}, stats, fmt.Errorf("skill %q: snapshot or digest mismatch, restore the pinned version and retry", ref.Name)
+		}
 		return SkillData{}, stats, fmt.Errorf("resolve skill bundle returned invalid bundle: skill_id=%s source=%s hash=%s", bundle.ID, bundle.Source, bundle.Hash)
 	}
 	if err := d.skillCache.WithRefLock(task.WorkspaceID, validationRef, func() error {
@@ -8669,7 +8695,7 @@ func skillRefKey(source, id string) string {
 func skillRefFromBundle(bundle SkillData) SkillRefData {
 	files := make([]skillbundle.File, 0, len(bundle.Files))
 	for _, file := range bundle.Files {
-		files = append(files, skillbundle.File{Path: file.Path, Content: file.Content})
+		files = append(files, skillbundle.File{Path: file.Path, Content: file.rawContent()})
 	}
 	manifest := skillbundle.BuildManifest(skillbundle.Skill{
 		ID:          bundle.ID,
@@ -8684,12 +8710,13 @@ func skillRefFromBundle(bundle SkillData) SkillRefData {
 		fileRefs = append(fileRefs, SkillFileRefData{Path: file.Path, SHA256: file.SHA256, SizeBytes: file.SizeBytes})
 	}
 	return SkillRefData{
-		ID:        bundle.ID,
-		Source:    bundle.Source,
-		Hash:      manifest.Hash,
-		SizeBytes: manifest.SizeBytes,
-		FileCount: manifest.FileCount,
-		Files:     fileRefs,
+		SnapshotID: bundle.SnapshotID,
+		ID:         bundle.ID,
+		Source:     bundle.Source,
+		Hash:       manifest.Hash,
+		SizeBytes:  manifest.SizeBytes,
+		FileCount:  manifest.FileCount,
+		Files:      fileRefs,
 	}
 }
 
@@ -9590,6 +9617,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 	}
+	defer env.CleanupSubscriptions()
 	phaseRecorder.Mark(taskPhaseEnvironmentReady)
 	// Belt-and-suspenders: also mark whatever root we ended up with, in case
 	// future changes diverge from ResolveRootDir.
@@ -9876,7 +9904,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// so a sibling coding task may be writing to the same tree right now. That
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
-	var promptOptions []PromptOption
+	promptOptions := []PromptOption{withSubscriptionWorkDir(env.WorkDir)}
 	if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {
 		promptOptions = append(promptOptions, WithSharedLocalDirectory())
 	}
@@ -12173,6 +12201,7 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 	for i, s := range skills {
 		result[i] = execenv.SkillContextForEnv{
 			ID:          s.ID,
+			SnapshotID:  s.SnapshotID,
 			Name:        s.Name,
 			Description: s.Description,
 			Content:     s.Content,
@@ -12185,6 +12214,7 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 		for _, f := range s.Files {
 			result[i].Files = append(result[i].Files, execenv.SkillFileContextForEnv{
 				Path:    f.Path,
+				Bytes:   f.Bytes,
 				Content: f.Content,
 			})
 		}

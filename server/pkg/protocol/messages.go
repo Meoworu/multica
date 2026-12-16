@@ -4,6 +4,7 @@ import "encoding/json"
 
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
+	DaemonCapabilityResourceSnapshotsV1 = "resource-snapshots-v1"
 	DaemonCapabilityCoalescedCommentsV1 = "coalesced-comments-v1"
 	// DaemonCapabilityLocalWorktreeV1 advertises that the daemon implements
 	// worktree mode for local_directory resources (execution_mode=worktree).

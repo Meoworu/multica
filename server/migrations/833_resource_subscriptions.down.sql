@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS resource_execution;
+DROP TABLE IF EXISTS resource_pin;
+DROP TABLE IF EXISTS resource_cycle;
+DROP TABLE IF EXISTS resource_check;
+DROP TABLE IF EXISTS resource_workflow;
+DROP TABLE IF EXISTS resource_binding;
+DROP TABLE IF EXISTS resource_snapshot;
+DROP TABLE IF EXISTS resource_blob;
+DROP TABLE IF EXISTS resource_install;
+DROP TABLE IF EXISTS resource_subscription;

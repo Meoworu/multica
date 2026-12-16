@@ -113,8 +113,8 @@ type Task struct {
 	ProjectWorkflow               *ProjectWorkflowData   `json:"project_workflow,omitempty"`
 	ThreadName                    string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
 	Agent                         *AgentData             `json:"agent,omitempty"`
-	ModelOverride                 string                 `json:"model_override,omitempty"` // claim-time snapshot of the agent's persistent OpenClaw model override
-	ConnectedApps                 []ConnectedAppData     `json:"connected_apps,omitempty"` // per-run app capabilities mounted through runtime MCP overlays
+	ModelOverride                 string                 `json:"model_override,omitempty"`     // claim-time snapshot of the agent's persistent OpenClaw model override
+	ConnectedApps                 []ConnectedAppData     `json:"connected_apps,omitempty"`     // per-run app capabilities mounted through runtime MCP overlays
 	AppsGatewayToken              string                 `json:"apps_gateway_token,omitempty"` // task-scoped run token minted for daemon-managed CLI app auth sidecars
 	Repos                         []RepoData             `json:"repos,omitempty"`
 	ProjectID                     string                 `json:"project_id,omitempty"`                       // active project for this task, when present
@@ -310,6 +310,7 @@ type DisabledRuntimeSkillData struct {
 
 // SkillData represents a structured skill for task execution.
 type SkillData struct {
+	SnapshotID  string          `json:"snapshot_id,omitempty"`
 	ID          string          `json:"id"`
 	Source      string          `json:"source,omitempty"`
 	Name        string          `json:"name"`
@@ -322,6 +323,7 @@ type SkillData struct {
 
 // SkillFileData represents a supporting file within a skill.
 type SkillFileData struct {
+	Bytes     []byte `json:"bytes,omitempty"`
 	Path      string `json:"path"`
 	Content   string `json:"content"`
 	SHA256    string `json:"sha256,omitempty"`
@@ -329,6 +331,7 @@ type SkillFileData struct {
 }
 
 type SkillRefData struct {
+	SnapshotID  string             `json:"snapshot_id,omitempty"`
 	ID          string             `json:"id"`
 	Source      string             `json:"source"`
 	Name        string             `json:"name"`

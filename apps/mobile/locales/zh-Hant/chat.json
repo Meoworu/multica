@@ -117,6 +117,7 @@
     "iteration_limit": "達到迭代次數上限",
     "agent_blocked": "等待人工輸入",
     "api_invalid_request": "模型 API 拒絕了請求",
+    "resource_binding_invalid": "請復原缺失或重新命名的資源後再試",
     "skill_bundle_unavailable": "無法下載 AI 代理的 skill",
     "runtime_cli_timeout": "本機執行時 CLI 逾時",
     "environment_prepare_failed": "無法準備執行環境",

@@ -30,6 +30,7 @@ export const FAILURE_BADGE_REASONS = new Set([
   "iteration_limit",
   "agent_blocked",
   "api_invalid_request",
+  "resource_binding_invalid",
   "skill_bundle_unavailable",
   "runtime_cli_timeout",
   "environment_prepare_failed",

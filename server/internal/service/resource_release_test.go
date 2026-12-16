@@ -1,0 +1,47 @@
+package service
+
+import (
+	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/skill"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestResourceRelease validates the optional external v1 acceptance fixture without running any package code.
+func TestResourceRelease(t *testing.T) {
+	dir := os.Getenv("MULTICA_TEST_RESOURCE_RELEASE")
+	if dir == "" {
+		t.Skip("no acceptance release provided")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest ResourceManifest
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	var files []ResourceFile
+	for path := range manifest.Files {
+		if !skill.IsSafeFilePath(path) {
+			t.Fatal("unsafe fixture path")
+		}
+		b, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, ResourceFile{path, "100644", b})
+	}
+	p, err := ParseResourcePackage(raw, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, a := range p.Agents {
+		n += len(a.Skills)
+	}
+	if len(p.Files) != 256 || len(p.Skills) != 22 || len(p.Agents) != 10 || n != 36 || len(p.Squads) != 1 || len(p.Workflows) != 1 {
+		t.Fatal("unexpected release")
+	}
+}

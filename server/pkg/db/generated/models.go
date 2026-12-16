@@ -2042,6 +2042,109 @@ type RemoteAppOauthClient struct {
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
 }
 
+type ResourceBinding struct {
+	ID             pgtype.UUID `json:"id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	SubscriptionID pgtype.UUID `json:"subscription_id"`
+	Kind           string      `json:"kind"`
+	PackageKey     string      `json:"package_key"`
+	ObjectID       pgtype.UUID `json:"object_id"`
+	Upstream       []byte      `json:"upstream"`
+	Withdrawn      bool        `json:"withdrawn"`
+}
+
+type ResourceBlob struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Sha256      string      `json:"sha256"`
+	Content     []byte      `json:"content"`
+}
+
+type ResourceCheck struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	SubscriptionID  pgtype.UUID        `json:"subscription_id"`
+	Source          []byte             `json:"source"`
+	Revision        int64              `json:"revision"`
+	CandidateCommit pgtype.Text        `json:"candidate_commit"`
+	ManifestSha256  pgtype.Text        `json:"manifest_sha256"`
+	LocalSha256     pgtype.Text        `json:"local_sha256"`
+	Candidate       []byte             `json:"candidate"`
+	State           string             `json:"state"`
+	Result          []byte             `json:"result"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+}
+
+type ResourceCycle struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Generation  int64              `json:"generation"`
+	FixedAt     pgtype.Timestamptz `json:"fixed_at"`
+	ReleasedAt  pgtype.Timestamptz `json:"released_at"`
+	ClosedAt    pgtype.Timestamptz `json:"closed_at"`
+	SkillLinks  []byte             `json:"skill_links"`
+}
+
+type ResourceExecution struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	CycleID     pgtype.UUID `json:"cycle_id"`
+}
+
+type ResourceInstall struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	SubscriptionID pgtype.UUID        `json:"subscription_id"`
+	GitCommit      string             `json:"git_commit"`
+	ManifestSha256 string             `json:"manifest_sha256"`
+	Manifest       []byte             `json:"manifest"`
+	SnapshotID     pgtype.UUID        `json:"snapshot_id"`
+	InstalledAt    pgtype.Timestamptz `json:"installed_at"`
+}
+
+type ResourcePin struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	CycleID         pgtype.UUID `json:"cycle_id"`
+	SubscriptionID  pgtype.UUID `json:"subscription_id"`
+	SnapshotID      pgtype.UUID `json:"snapshot_id"`
+	EffectiveSha256 string      `json:"effective_sha256"`
+}
+
+type ResourceSnapshot struct {
+	ID              pgtype.UUID `json:"id"`
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	SubscriptionID  pgtype.UUID `json:"subscription_id"`
+	BaseInstallID   pgtype.UUID `json:"base_install_id"`
+	EffectiveSha256 string      `json:"effective_sha256"`
+	Resources       []byte      `json:"resources"`
+}
+
+type ResourceSubscription struct {
+	ID               pgtype.UUID        `json:"id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Repository       string             `json:"repository"`
+	Branch           string             `json:"branch"`
+	Directory        string             `json:"directory"`
+	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
+	AutoUpdate       bool               `json:"auto_update"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	Revision         int64              `json:"revision"`
+	CurrentInstallID pgtype.UUID        `json:"current_install_id"`
+	CheckedAt        pgtype.Timestamptz `json:"checked_at"`
+	CheckResult      string             `json:"check_result"`
+	ObservedCommit   string             `json:"observed_commit"`
+	RemovedAt        pgtype.Timestamptz `json:"removed_at"`
+}
+
+type ResourceWorkflow struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Version     string      `json:"version"`
+	Definition  []byte      `json:"definition"`
+	Roles       []byte      `json:"roles"`
+}
+
 type RuntimeProfile struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

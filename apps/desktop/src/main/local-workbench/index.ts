@@ -1,8 +1,9 @@
 import { startupURL, renderStatus, startupFailure, startupStatus } from "./startup-page";
-import { ipcMain, app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { ipcMain, app, net, Notification, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { fileURLToPath } from "node:url";
 import { localRequest } from "./request";
 import { z } from "zod";
+import { ResourceIPC } from "./resource-ipc";
 import { bindLocalIPC } from "./local-ipc";
 import { DaemonSupervisor } from "./daemon-supervisor";
 import { validateLocalDirectory } from "../local-directory";
@@ -32,10 +33,12 @@ let manager: LocalManager | undefined;
 let daemon: DaemonSupervisor | undefined;
 const authCookieNames = ["multica_auth", "multica_csrf", "multica_csrf_session"];
 let localCookies: string[] = [];
+let resourceIPC: ResourceIPC | undefined;
 let workspaceId = "";
 let workspacePath = "";
 class StopCancelled extends Error {}
 async function pauseDaemon(shutdown = false) {
+  resourceIPC?.reset();
   if (daemon && !await daemon.stop(shutdown)) throw new StopCancelled();
 }
 async function decideTasks(tasks: Record<string, string>) {
@@ -53,6 +56,7 @@ async function localAction(name: string, value: unknown) {
     return { state: compatibleBundle(current) ? "upgrade_required" : "app_update_required", tools: [] };
   if (!current || !daemon || !servicesRequested || exiting || stopping || removing || current.state !== "ready") return;
   if (current.instance.release.head !== release.head) return;
+  if (name === "resourceSubscription") return resourceIPC?.invoke(value);
   if (name === "status") return daemon.status;
   const grants = daemon.grants;
   if (name === "pick" && grants && window) {
@@ -156,6 +160,7 @@ function action(operation: (current: LocalManager) => Promise<void>, waitForMain
 }
 
 function cancelRecovery(): void {
+  resourceIPC?.reset();
   servicesRequested = false;
   recoveryGeneration++;
 }
@@ -223,6 +228,17 @@ async function openWorkspace(
     workspaceId = initialized.workspaceId;
     workspacePath = initialized.path;
     localCookies = cookies;
+    resourceIPC?.dispose();
+    const host = { apiURL: current.apiURL, url: current.url };
+    const auth = cookies.find(header => header.startsWith("multica_auth="))?.split(";")[0];
+    resourceIPC = new ResourceIPC(host, cookies, () => preferences.resourceDownloads, async () => {
+      if (!auth) return false;
+      const live = await session.defaultSession.cookies.get({ url: host.url, name: "multica_auth" });
+      return live.length === 1 && auth === "multica_auth=" + live[0].value &&
+        manager === current && current.apiURL === host.apiURL && current.url === host.url &&
+        localCookies === cookies && current.state === "ready" && current.instance.release.head === release.head &&
+        servicesRequested && !exiting && !stopping && !removing && !recovering;
+    });
   }
   if (bootstrap.installationId && current.instance.release.head !== release.head)
     current.note(compatibleBundle(current)
@@ -230,8 +246,20 @@ async function openWorkspace(
       : "Install a newer compatible Multica Local to enable local tools.");
   await window?.loadURL(`${current.url}${initialized.path}`);
   if (canOpen() && daemon && bootstrap.installationId && current.instance.release.head === release.head) {
+    startResourceChecks();
     void daemon.connect(current, cookies, initialized.workspaceId).catch(() => current.note("Local daemon unavailable"));
   }
+}
+
+function startResourceChecks() {
+  resourceIPC?.start(() => net.isOnline(), () => {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: "Multica Local",
+        body: app.getLocale().startsWith("zh") ? "资源包已更新" : "Resource package updated",
+      }).show();
+    }
+  });
 }
 
 function ensureDaemon() {
@@ -293,6 +321,8 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
 }
 
 async function clearUpgradeCredentials(current: LocalManager) {
+  resourceIPC?.dispose();
+  resourceIPC = undefined;
   localCookies = [];
   const { cookies } = session.defaultSession;
   await Promise.all(authCookieNames.map(name => cookies.remove(current.url, name)));
@@ -350,6 +380,8 @@ function menu(): void {
       } },
       { label: "Allow Optional Resource Downloads", type: "checkbox", checked: preferences.resourceDownloads, click: (item) => {
         preferences.resourceDownloads = item.checked;
+        if (!item.checked) resourceIPC?.dispose();
+        else startResourceChecks();
         void saveOnlinePreferences(root, preferences).catch(showError);
       } },
       { label: "Check Publisher Metadata", click: () => { void checkPublisherSource(root, "update", preferences, resources).then((message) => dialog.showMessageBox({ message }), showError); } },
@@ -560,6 +592,7 @@ async function recoverSession(): Promise<void> {
   const current = manager;
   if (!current || exiting || !servicesRequested) return;
   if (recovering) return recovering;
+  resourceIPC?.reset();
   const generation = recoveryGeneration;
   const canRecover = () => !exiting && servicesRequested && generation === recoveryGeneration && current.state === "ready";
   recovering = current.exclusive(async () => {

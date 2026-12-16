@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { configStore } from "@multica/core/config";
+import { LocalResourceContext } from "@multica/core/workspace";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -51,6 +52,7 @@ vi.mock("./preferences-tab", stub("PreferencesTab"));
 vi.mock("./tokens-tab", stub("TokensTab"));
 vi.mock("./workspace-tab", stub("WorkspaceTab"));
 vi.mock("./members-tab", stub("MembersTab"));
+vi.mock("./resource-subscriptions", stub("ResourceSubscriptionsTab"));
 vi.mock("./code-tab", stub("CodeTab"));
 vi.mock("./notifications-tab", stub("NotificationsTab"));
 vi.mock("./labels-tab", stub("LabelsTab"));
@@ -616,5 +618,43 @@ describe("SettingsPage search for the browser notifications row", () => {
     expect(
       within(results).getByRole("option", { name: /Show system notifications/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Local resource subscriptions navigation", () => {
+  const host = { invoke: vi.fn() };
+
+  it.each(["owner", "admin"] as const)("places resource packs immediately after Members for a Local %s", (role) => {
+    shell.role = role;
+    navigationState.search = "tab=resource-subscriptions";
+    renderWithI18n(
+      <LocalResourceContext.Provider value={host}>
+        <SettingsPage />
+      </LocalResourceContext.Provider>,
+    );
+    const workspace = within(nav()).getByRole("region", { name: "Workspace" });
+    const links = within(workspace).getAllByRole("link");
+    const members = within(workspace).getByRole("link", { name: "Members" });
+    const packs = within(workspace).getByRole("link", { name: "Resource packs" });
+    expect(links.indexOf(packs)).toBe(links.indexOf(members) + 1);
+    expect(screen.getByText("ResourceSubscriptionsTab")).toBeInTheDocument();
+  });
+
+  it.each([
+    { local: false, role: "owner" },
+    { local: true, role: "member" },
+    { local: true, role: "guest" },
+    { local: true, role: null },
+  ] as const)("blocks direct access with local=$local and role=$role", ({ local, role }) => {
+    shell.role = role;
+    shell.roleLoading = role === null;
+    navigationState.search = "tab=resource-subscriptions";
+    renderWithI18n(
+      <LocalResourceContext.Provider value={local ? host : null}>
+        <SettingsPage />
+      </LocalResourceContext.Provider>,
+    );
+    expect(screen.queryByRole("link", { name: "Resource packs" })).not.toBeInTheDocument();
+    expect(screen.queryByText("ResourceSubscriptionsTab")).not.toBeInTheDocument();
   });
 });

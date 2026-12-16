@@ -89,6 +89,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(subscriptionContextBlock(task, opts))
 	return b.String()
 }
 
@@ -157,6 +158,7 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	subscriptionWorkDir         string
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -1184,3 +1186,31 @@ func buildEditedTriggerNote(task Task, includeGuidance bool) string {
 // editedCommentGuidance is the shared instruction for any edited comment a
 // resumed session receives, trigger or folded-in (MUL-8218).
 const editedCommentGuidance = "The text quoted in this prompt is the current version and the only one to act on; treat any earlier wording, and plans that depended on it, as withdrawn. Work already done in this session (file changes, commands, posted comments) still happened and was not rolled back — re-evaluate what remains against the current text instead of repeating it or assuming it was undone."
+
+func withSubscriptionWorkDir(workDir string) PromptOption {
+	return func(o *promptOpts) { o.subscriptionWorkDir = workDir }
+}
+
+// These absolute entries are valid only for this execution. A resumed session
+// may have seen a different directory for the very same snapshot.
+func subscriptionContextBlock(task Task, opts promptOpts) string {
+	if task.Agent == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, s := range task.Agent.Skills {
+		dir := opts.skillDirectories[s.ID]
+		if s.SnapshotID == "" || !filepath.IsAbs(dir) || !execenv.SkillAllowsModelInvocation(s.Content) {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("[Subscribed skills — current turn]\nUse these exact read-only entries, even if a local skill has the same name. Read SKILL.md before use. Resolve scripts, templates and references from its parent directory only. Use the specified interpreter with absolute paths as separate arguments. Never copy or install the tools into the project. Set verified variables only for the child process.\n")
+			if task.IssueID != "" {
+				fmt.Fprintf(&b, "Original issue ID: %q, selected project ID: %q, execution working directory: %q.\n", task.IssueID, task.ProjectID, opts.subscriptionWorkDir)
+				b.WriteString("Check the original issue, selected project and actual Git root and branch before acting. If required information is missing or inconsistent, pause and ask one question in a comment on that issue, then end the turn without terminal input. On reply, verify the question, current materials and prior answers before continuing.\n")
+			}
+		}
+		fmt.Fprintf(&b, "- %q (ID %q, snapshot %q): %q\n", s.Name, s.ID, s.SnapshotID, filepath.Join(dir, "SKILL.md"))
+	}
+	return b.String()
+}

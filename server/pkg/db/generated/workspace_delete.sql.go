@@ -380,6 +380,16 @@ func (q *Queries) DeleteWorkspaceIssueRoots(ctx context.Context, workspaceID pgt
 
 const deleteWorkspaceLeafData = `-- name: DeleteWorkspaceLeafData :exec
 WITH
+del_resource_execution AS (DELETE FROM resource_execution WHERE workspace_id = $1),
+del_resource_pin AS (DELETE FROM resource_pin WHERE workspace_id = $1),
+del_resource_cycle AS (DELETE FROM resource_cycle WHERE workspace_id = $1),
+del_resource_check AS (DELETE FROM resource_check WHERE workspace_id = $1),
+del_resource_workflow AS (DELETE FROM resource_workflow WHERE workspace_id = $1),
+del_resource_binding AS (DELETE FROM resource_binding WHERE workspace_id = $1),
+del_resource_snapshot AS (DELETE FROM resource_snapshot WHERE workspace_id = $1),
+del_resource_blob AS (DELETE FROM resource_blob WHERE workspace_id = $1),
+del_resource_install AS (DELETE FROM resource_install WHERE workspace_id = $1),
+del_resource_subscription AS (DELETE FROM resource_subscription WHERE workspace_id = $1),
 ws_agents AS MATERIALIZED (
     SELECT id FROM agent WHERE workspace_id = $1
 ),

@@ -534,3 +534,88 @@ func TestTransferStatsKeepsHighWaterMark(t *testing.T) {
 	}
 	nilStats.observeResponseStarted()
 }
+
+func TestSubscriptionBundlePin(t *testing.T) {
+	b := makeResolvableSkillBundle("fixture")
+	b.SnapshotID = "snapshot-a"
+	ref := skillRefFromBundle(b)
+	if ref.SnapshotID != b.SnapshotID {
+		t.Fatal("lost snapshot identity")
+	}
+	cache := NewSkillBundleCache(t.TempDir())
+	if err := cache.Store("ws", b); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.Load("ws", ref); !ok {
+		t.Fatal("same snapshot missed")
+	}
+	other := ref
+	other.SnapshotID = "snapshot-b"
+	if _, ok := cache.Load("ws", other); ok {
+		t.Fatal("cache crossed snapshots")
+	}
+	if _, ok := cache.Load("other", ref); ok {
+		t.Fatal("cache crossed workspaces")
+	}
+	d := &Daemon{skillCache: cache}
+	task := &Task{ID: "task", RuntimeID: "rt", WorkspaceID: "ws", Agent: &AgentData{Skills: []SkillData{b}}}
+	task.Agent.Skills[0].Files = nil
+	if err := d.ensureTaskSkillBundles(t.Context(), task); !errors.Is(err, errSkillBundleUnavailable) {
+		t.Fatalf("incomplete full fallback: %v", err)
+	}
+	task.Agent.Skills = nil
+	task.Agent.SkillRefs = []SkillRefData{ref}
+	d.skillCache = NewSkillBundleCache(t.TempDir())
+	for _, tc := range []struct {
+		name, snapshot, script string
+		wantErr                bool
+	}{
+		{"different snapshot", "snapshot-b", "rules-fixture", true},
+		{"missing marker", "", "rules-fixture", true},
+		{"newer bytes", "snapshot-a", "changed", true},
+		{"same version", "snapshot-a", "rules-fixture", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.Contains(r.Header.Get("X-Client-Capabilities"), "resource-snapshots-v1") {
+					t.Error("missing delivery capability")
+				}
+				var req struct {
+					Skills []SkillRefData `json:"skills"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Skills) != 1 || req.Skills[0].SnapshotID != ref.SnapshotID {
+					t.Error("missing requested snapshot")
+				}
+				result := makeResolvableSkillBundleWith(b.ID, b.Content, tc.script)
+				result.SnapshotID = tc.snapshot
+				json.NewEncoder(w).Encode(map[string]any{"bundles": []SkillData{result}})
+			}))
+			defer server.Close()
+			d.client = NewClient(server.URL)
+			if err := d.ensureTaskSkillBundles(t.Context(), task); (err != nil) != tc.wantErr {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
+	}
+}
+
+func TestSubscriptionBinaryCache(t *testing.T) {
+	b := SkillData{ID: "bin", Name: "binary", Source: "workspace", SnapshotID: "a", Content: "read", Files: []SkillFileData{{Path: "scripts/input", Bytes: []byte{0, 255, 1}}}}
+	ref := skillRefFromBundle(b)
+	b.Hash = ref.Hash
+	b.SizeBytes = ref.SizeBytes
+	b.Files[0].SHA256 = ref.Files[0].SHA256
+	b.Files[0].SizeBytes = ref.Files[0].SizeBytes
+	c := NewSkillBundleCache(t.TempDir())
+	if err := c.Store("ws", b); err != nil {
+		t.Fatal(err)
+	}
+	restored, ok := c.Load("ws", ref)
+	if !ok || string(restored.Files[0].Bytes) != "\x00\xff\x01" {
+		t.Fatalf("invalid restored binary: %+v", restored)
+	}
+	b.Files[0].Bytes[0] = 1
+	if validateSkillBundle(ref, b) {
+		t.Fatal("binary corruption accepted")
+	}
+}

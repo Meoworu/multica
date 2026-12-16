@@ -2859,6 +2859,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Put("/{sessionId}/draft", h.SaveAgentBuilderDraft)
 			})
 
+			r.Route("/api/local/resource-subscriptions", func(r chi.Router) {
+				r.Get("/", h.ListResourceSubscriptions)
+				r.Get("/{id}", h.ListResourceSubscriptions)
+				r.Post("/prepare", h.PrepareResourceSubscription)
+				r.Post("/evaluate", h.EvaluateResourceSubscription)
+				r.Post("/result", h.ResourceResult)
+				r.Patch("/{id}", h.ChangeResourceSubscription)
+				r.Delete("/{id}", h.ChangeResourceSubscription)
+				r.Post("/{id}/decision", h.EvaluateResourceSubscription)
+			})
 			// Skills
 			r.Route("/api/skills", func(r chi.Router) {
 				r.Get("/", h.ListSkills)

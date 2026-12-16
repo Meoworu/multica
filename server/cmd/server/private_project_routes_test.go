@@ -89,6 +89,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
 	"update/{updateId}":              {why: "a runtime update request"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
+	"resource-subscriptions/{id}":    {why: "a workspace-wide Local Git subscription"},
 	"local-skills/{requestId}":       {why: "a runtime local-skill request"},
 	"import/{requestId}":             {why: "a runtime local-skill import request"},
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},

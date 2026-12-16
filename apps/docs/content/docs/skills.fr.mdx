@@ -58,6 +58,17 @@ Le créateur du skill ainsi que les `owner` et `admin` de l'espace de travail pe
 
 Pour mettre à jour plusieurs skills à la fois, sélectionnez-les dans la liste des skills et choisissez **Mettre à jour** dans la barre d'outils de sélection. Chaque skill sélectionné disposant d'une source hébergée est retéléchargé depuis celle-ci ; les autres sont ignorés.
 
+## S’abonner à un pack de ressources Git dans Multica Local [#git-resource-packs]
+
+Les propriétaires et administrateurs de l’espace de travail peuvent installer des packs de compétences, d’agents, d’équipes et de définitions de workflows. L’installation n’exécute aucun script. Les définitions de workflows sont consultables uniquement.
+
+1. Activez **Allow Optional Resource Downloads** dans le menu de l’application. Dans Paramètres → **Packs de ressources**, sélectionnez **Ajouter un dépôt Git**.
+2. Indiquez un dépôt de confiance accessible en lecture par Git sur votre Mac, la branche et le dossier contenant `manifest.json` (`multica` par défaut). Confirmez votre confiance et installez le pack. Si nécessaire, choisissez un environnement d’exécution compatible.
+
+Sélectionnez **Rechercher des mises à jour** pour lancer une vérification manuelle. La vérification automatique se fait au démarrage puis toutes les six heures tant que l’application est ouverte. **Garder la version actuelle** suspend les mises à jour automatiques. Supprimer l’abonnement conserve les ressources installées, leurs liens et l’historique.
+
+Les détails affichent le nom et l’ID de l’agent associé à chaque rôle du workflow. La fiche signale les mises à jour à confirmer et les environnements à choisir. Si une ressource retirée revient, confirmez la réutilisation de l’objet initial.
+
 ## Contenu d'un skill
 
 Chaque skill contient un fichier principal, `SKILL.md`. Précisez-y :

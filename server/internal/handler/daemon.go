@@ -3328,6 +3328,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error_runtime_access_denied", http.StatusForbidden, "private runtime does not permit task agent",
 		)
 	}
+	resources, resourceErr := h.resourcesForDelivery(r, runtime, *task)
+	if resourceErr != nil {
+		if errors.Is(resourceErr, service.ErrResourceScope) || errors.Is(resourceErr, service.ErrResourceAccess) || errors.Is(resourceErr, errResourceDaemon) {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, resourceErr.Error(), taskfailure.ReasonRuntimeAccessDenied, "resource_delivery_unavailable", http.StatusConflict, resourceErr.Error())
+		}
+		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, resourceErr)
+	}
+	if resources.Agent != nil {
+		agent.Name, agent.Instructions = resources.Agent.Name, resources.Agent.Instructions
+	}
 	useSkillRefs := requestHasClientCapability(r, protocol.DaemonCapabilitySkillBundlesV1)
 	// A daemon older than the multica-platform merge assembles a brief that
 	// still names the built-ins this server stopped shipping. It cannot be
@@ -3478,11 +3488,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if agent.SystemKey.String == service.MikaSystemKey {
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
 	}
+	if resources.Changed {
+		resp.Agent.Instructions += "\n\nThis issue was reopened with different resource versions. Notify the user in the original issue before taking any action."
+	}
+	pinnedBundles, pinnedRefs := service.BuildAgentSkillBundles(resources.Skills)
 	if useSkillRefs {
 		_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
 		if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 		}
+		skillRefs = append(skillRefs, pinnedRefs...)
 		agentSkillCount = len(skillRefs)
 		resp.Agent.SkillRefs = skillRefs
 	} else {
@@ -3490,6 +3505,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 		}
+		skills = append(skills, pinnedBundles...)
 		agentSkillCount = len(skills)
 		builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
 		builtinSkillCount = len(builtinSkills)
@@ -3646,10 +3662,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.IsLeaderTask {
 			injected := false
 			if resp.Agent != nil && task.SquadID.Valid {
-				if squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
-					ID:          task.SquadID,
-					WorkspaceID: issue.WorkspaceID,
-				}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
+				squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{ID: task.SquadID, WorkspaceID: issue.WorkspaceID})
+				if resources.Squad != nil {
+					squad.LeaderID = resources.Roles[resources.Squad.Leader].ID
+				}
+				if err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
 					// Parent-status authority is deliberately NARROWER than
 					// briefing injection. Injection is keyed off is_leader_task
 					// (see above) and therefore also fires on the MUL-3724 path,
@@ -3661,7 +3678,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					ownsIssueStatus := issue.AssigneeType.Valid &&
 						issue.AssigneeType.String == "squad" &&
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
-					briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					steer := requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1)
+					var briefing string
+					if resources.Squad != nil {
+						briefing = resourceSquadBriefing(resources, ownsIssueStatus, leaderWorkflow, steer)
+					} else {
+						briefing = buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, steer)
+					}
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
 					} else {
@@ -4970,24 +4993,81 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": resp})
 }
 
+var errResourceDaemon = errors.New("upgrade your Local daemon to use isolated subscription skills with Codex or Claude")
+
+func (h *Handler) resourcesForDelivery(r *http.Request, runtime db.AgentRuntime, task db.AgentTaskQueue) (service.TaskResources, error) {
+	resources, err := h.TaskService.TaskResources(r.Context(), runtime.WorkspaceID, task)
+	if err != nil || (resources.Agent == nil && resources.Squad == nil && len(resources.Skills) == 0) {
+		return resources, err
+	}
+	if !requestHasClientCapability(r, protocol.DaemonCapabilityResourceSnapshotsV1) || runtime.RuntimeMode != "local" || (runtime.Provider != "codex" && runtime.Provider != "claude") {
+		return service.TaskResources{}, errResourceDaemon
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
+	if err != nil {
+		return service.TaskResources{}, err
+	}
+	if agent.WorkspaceID != runtime.WorkspaceID || agent.RuntimeID != runtime.ID || agent.ArchivedAt.Valid ||
+		(runtime.Visibility == "private" && runtime.OwnerID.Valid && !service.RuntimeAllowsUser(runtime, agent.OwnerID)) {
+		return service.TaskResources{}, service.ErrResourceAccess
+	}
+	user := task.OriginatorUserID
+	if !user.Valid {
+		user = task.InitiatorUserID
+	}
+	if user.Valid && !h.canInvokeAgent(r.Context(), agent, "member", uuidToString(user), uuidToString(user), uuidToString(runtime.WorkspaceID)) {
+		return service.TaskResources{}, service.ErrResourceAccess
+	}
+	return resources, nil
+}
+
+func resourceSquadBriefing(resources service.TaskResources, owns bool, workflow leaderWorkflow, steer bool) string {
+	squad := resources.Squad
+	var b strings.Builder
+	b.WriteString(squadOperatingProtocolFor(owns, workflow))
+	if steer {
+		b.WriteString("\n" + squadSteerRule)
+	}
+	if squad.Handoff == service.SquadHandoffModeDirect {
+		b.WriteString("\n\n" + squadLeaderDirectHandoff)
+	}
+	b.WriteString("\n\n## Squad Roster\n")
+	write := func(key, role string) {
+		member := resources.Roles[key]
+		fmt.Fprintf(&b, "\n- %s — %s — %s", member.Name, role, formatMention(member.Name, "agent", uuidToString(member.ID)))
+		if len(member.Bindings) > 0 {
+			fmt.Fprintf(&b, " — skills: %s", strings.Join(member.Bindings, ", "))
+		}
+	}
+	write(squad.Leader, "Leader (you)")
+	for _, member := range squad.Members {
+		if member.Key != squad.Leader {
+			write(member.Key, member.Role)
+		}
+	}
+	if squad.Instructions != "" {
+		fmt.Fprintf(&b, "\n\n## Squad Instructions (%s)\n\n%s", squad.Name, squad.Instructions)
+	}
+	return b.String()
+}
+
 type resolveSkillBundlesRequest struct {
 	Skills []resolveSkillBundleRef `json:"skills"`
 }
 
 type resolveSkillBundleRef struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Hash   string `json:"hash"`
+	SnapshotID string `json:"snapshot_id,omitempty"`
+	ID         string `json:"id"`
+	Source     string `json:"source"`
+	Hash       string `json:"hash"`
 }
 
 // ResolveTaskSkillBundles returns full skill content for refs from a slim
 // claim. The daemon calls this after claim and before execenv.Prepare so
 // runtimes still see complete local skill files at startup.
 //
-// If a requested hash no longer matches the agent's current skill bundle, the
-// endpoint returns the current bundle and hash. Stage 1 does not snapshot skill
-// content at claim time; the daemon validates the returned bundle before
-// writing it to cache and materializing it.
+// Ordinary skills can refresh at resolve time. A subscription ref must match
+// the immutable execution snapshot and its exact hash.
 func (h *Handler) ResolveTaskSkillBundles(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
 	taskID := chi.URLParam(r, "taskId")
@@ -5045,11 +5125,28 @@ func (h *Handler) ResolveTaskSkillBundles(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	resources, err := h.resourcesForDelivery(r, runtime, task)
+	if err != nil {
+		if errors.Is(err, service.ErrResourceAccess) || errors.Is(err, service.ErrResourceScope) || errors.Is(err, errResourceDaemon) {
+			writeError(w, http.StatusForbidden, err.Error())
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load pinned skill bundles")
+		}
+		return
+	}
+	pinned, _ := service.BuildAgentSkillBundles(resources.Skills)
+	for _, bundle := range pinned {
+		allowed[service.AgentSkillBundleKey(bundle.Source, bundle.ID)] = bundle
+	}
 	resolved := make([]service.AgentSkillData, 0, len(req.Skills))
 	for _, ref := range req.Skills {
 		bundle, ok := allowed[service.AgentSkillBundleKey(ref.Source, ref.ID)]
 		if !ok {
 			writeError(w, http.StatusNotFound, "skill bundle not found")
+			return
+		}
+		if ref.SnapshotID != bundle.SnapshotID || (bundle.SnapshotID != "" && ref.Hash != bundle.Hash) {
+			writeError(w, http.StatusConflict, "pinned subscription skill snapshot or hash mismatch")
 			return
 		}
 		if ref.Source == skillbundle.SourcePlugin && bundle.Hash != ref.Hash {

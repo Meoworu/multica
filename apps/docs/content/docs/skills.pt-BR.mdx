@@ -58,6 +58,17 @@ O criador da skill e os `owner` e `admin` do espaço de trabalho podem atualizar
 
 Para atualizar várias skills de uma vez, selecione-as na lista de skills e escolha **Atualizar** na barra de seleção. Cada skill selecionada com origem hospedada é baixada novamente da origem; skills sem origem são ignoradas.
 
+## Assinar um pacote de recursos Git no Multica Local [#git-resource-packs]
+
+Proprietários e administradores do espaço de trabalho podem instalar pacotes de habilidades, agentes, equipes e definições de fluxos de trabalho. A instalação não executa scripts. As definições de fluxos estão disponíveis apenas para consulta.
+
+1. Ative **Allow Optional Resource Downloads** no menu do aplicativo. Em Configurações → **Pacotes de recursos**, selecione **Adicionar repositório Git**.
+2. Informe um repositório confiável que o Git no Mac possa ler, a branch e o diretório que contém `manifest.json` (por padrão, `multica`). Confirme que confia na origem e instale o pacote. Se solicitado, escolha um ambiente de execução compatível.
+
+Use **Verificar atualizações** para verificar manualmente. A verificação automática ocorre na inicialização e a cada seis horas enquanto o aplicativo estiver aberto. **Manter versão atual** pausa as atualizações automáticas. Remover a assinatura preserva os recursos instalados, os vínculos e o histórico.
+
+Os detalhes mostram o nome e o ID do agente de cada função do fluxo de trabalho. O cartão indica atualizações a confirmar e ambientes de execução a escolher. Se um recurso removido voltar, confirme a reutilização do objeto original.
+
 ## Conteúdo da skill
 
 Toda skill contém um arquivo principal, `SKILL.md`. Deixe claro:

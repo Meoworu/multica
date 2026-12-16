@@ -119,6 +119,9 @@ const (
 	// resume lookup. Written by classifyPoisonedError in daemon/poisoned.go.
 	ReasonAPIInvalidRequest Reason = "api_invalid_request"
 
+	// ReasonResourceBindingInvalid requires a workspace repair before retry.
+	ReasonResourceBindingInvalid Reason = "resource_binding_invalid"
+
 	// ReasonSkillBundleUnavailable: the daemon could not download the
 	// agent's skill bundles from the control plane during task
 	// preparation — the agent process was never launched. Platform-side
@@ -322,6 +325,7 @@ var allReasons = []Reason{
 	ReasonIterationLimit,
 	ReasonAgentBlocked,
 	ReasonAPIInvalidRequest,
+	ReasonResourceBindingInvalid,
 	ReasonSkillBundleUnavailable,
 	ReasonRuntimeCLITimeout,
 	ReasonEnvironmentPrepareFailed,
