@@ -318,6 +318,12 @@ WHERE webhook_delivery.workspace_id = $1
 -- before this step; what is left is keyed by the workspace or by one of the
 -- workspace-scoped id sets below.
 WITH
+del_demand_request AS (DELETE FROM demand_request WHERE workspace_id = $1),
+del_demand_archive AS (DELETE FROM demand_archive WHERE workspace_id = $1),
+del_demand_action AS (DELETE FROM demand_action WHERE workspace_id = $1),
+del_demand_decision AS (DELETE FROM demand_decision WHERE workspace_id = $1),
+del_demand_step AS (DELETE FROM demand_step WHERE workspace_id = $1),
+del_demand_workspace AS (DELETE FROM demand_workspace WHERE workspace_id = $1),
 del_resource_execution AS (DELETE FROM resource_execution WHERE workspace_id = $1),
 del_resource_pin AS (DELETE FROM resource_pin WHERE workspace_id = $1),
 del_resource_cycle AS (DELETE FROM resource_cycle WHERE workspace_id = $1),

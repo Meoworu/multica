@@ -1,3 +1,4 @@
+import { parseDemand, parseDemandArchive, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2064,6 +2065,25 @@ export class ApiClient {
 
   async disableIssueWakeup(issueId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
+  }
+
+  async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/demand${change ? "/" + change.op : ""}`,
+      {
+        headers: workspaceHeader({ workspaceId }),
+        ...(change ? { method: "POST", body: JSON.stringify(change.input) } : {}),
+      },
+    );
+    return parseDemand(raw, workspaceId, issueId);
+  }
+
+  async demandArchive(workspaceId: string, issueId: string, run: string, manifest: string) {
+    const params = new URLSearchParams({ run_id: run, manifest_digest: manifest });
+    return parseDemandArchive(await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/demand/archive?${params}`,
+      { headers: workspaceHeader({ workspaceId }) },
+    ));
   }
 
   async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {

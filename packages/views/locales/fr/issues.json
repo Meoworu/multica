@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "Espace de demande",
+    "branch": "Branche (PMO par défaut)",
+    "remote": "Dépôt distant",
+    "squad": "Démarrer en équipe",
+    "flash": "Démarrer Flash",
+    "takeover": "Passer à Flash",
+    "resume": "Vérifier et reprendre",
+    "stop": "Arrêter et garder les fichiers",
+    "continue": "Continuer avec les précisions",
+    "implement": "Démarrer le développement",
+    "candidate": "Arbre candidat",
+    "report": "Rapport de validation",
+    "manual": "Validation manuelle",
+    "ui": "Validation UI",
+    "repair": "Demander des corrections",
+    "history": "Publier aussi les commits ci-dessus",
+    "publish": "Valider et pousser vers"
+  },
   "web": {
     "open_in_desktop": "Ouvrir dans l’application de bureau"
   },

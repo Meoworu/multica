@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "需求工作區",
+    "branch": "分支（預設 PMO）",
+    "remote": "遠端",
+    "squad": "小隊啟動",
+    "flash": "啟動 Flash",
+    "takeover": "由 Flash 接管",
+    "resume": "核實並恢復",
+    "stop": "停止並保留現場",
+    "continue": "已補充，繼續",
+    "implement": "開始開發",
+    "candidate": "候選樹",
+    "report": "驗收報告",
+    "manual": "人工驗收",
+    "ui": "UI 驗收",
+    "repair": "退回修復",
+    "history": "同時發佈以上歷史提交",
+    "publish": "確認提交並推送至"
+  },
   "web": {
     "open_in_desktop": "在桌面版開啟"
   },

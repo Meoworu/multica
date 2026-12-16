@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "需求工作区",
+    "branch": "分支（默认 PMO）",
+    "remote": "远端",
+    "squad": "小队启动",
+    "flash": "启动 Flash",
+    "takeover": "由 Flash 接管",
+    "resume": "核实并恢复",
+    "stop": "停止并保留现场",
+    "continue": "已补充，继续",
+    "implement": "开始开发",
+    "candidate": "候选树",
+    "report": "验收报告",
+    "manual": "人工验收",
+    "ui": "UI 验收",
+    "repair": "退回修复",
+    "history": "同时发布以上历史提交",
+    "publish": "确认提交并推送至"
+  },
   "web": {
     "open_in_desktop": "在桌面端打开"
   },

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -378,10 +379,27 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if s.ID.Valid {
+		if err := service.ValidateDemandSource(pkg, s.ID, trustedDemandRepository(ws, source.Repository)); err != nil {
+			demandFailure(w, err)
+			return
+		}
 		h.applyResourceUpdate(w, r, tx, s, current, user, id, source, req, pkg, runtime)
 		return
 	}
 	sub, install := resourceID(), resourceID()
+	for _, flow := range pkg.Workflows {
+		if flow.PreviewOnly && trustedDemandRepository(ws, source.Repository) {
+			chosen, ok := parseUUIDOrBadRequest(w, os.Getenv("MULTICA_DEMAND_SUBSCRIPTION_ID"), "preview subscription")
+			if !ok {
+				return
+			}
+			sub = chosen
+		}
+	}
+	if err := service.ValidateDemandSource(pkg, sub, trustedDemandRepository(ws, source.Repository)); err != nil {
+		demandFailure(w, err)
+		return
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO resource_subscription(id,workspace_id,repository,branch,directory,authorized_by,auto_update,runtime_id,current_install_id,observed_commit,checked_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())`, sub, ws, source.Repository, source.Branch, source.Directory, user, source.Auto, runtime.ID, install, req.Commit)
 	if err != nil {
 		resourceFailure(w, err)

@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "Espaço da demanda",
+    "branch": "Branch (padrão PMO)",
+    "remote": "Remoto",
+    "squad": "Iniciar com equipe",
+    "flash": "Iniciar Flash",
+    "takeover": "Mudar para Flash",
+    "resume": "Verificar e retomar",
+    "stop": "Parar e manter arquivos",
+    "continue": "Continuar com os dados",
+    "implement": "Iniciar desenvolvimento",
+    "candidate": "Árvore candidata",
+    "report": "Relatório de aceitação",
+    "manual": "Aceitação manual",
+    "ui": "Aceitação de UI",
+    "repair": "Pedir correções",
+    "history": "Publicar também os commits acima",
+    "publish": "Confirmar e enviar para"
+  },
   "web": {
     "open_in_desktop": "Abrir no desktop"
   },

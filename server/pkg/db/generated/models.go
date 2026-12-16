@@ -903,6 +903,111 @@ type DataEncryptionKey struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type DemandAction struct {
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	DemandID       pgtype.UUID `json:"demand_id"`
+	RunID          pgtype.UUID `json:"run_id"`
+	PhaseRound     string      `json:"phase_round"`
+	Action         string      `json:"action"`
+	TargetDigest   string      `json:"target_digest"`
+	Intent         []byte      `json:"intent"`
+	BeforeSha      string      `json:"before_sha"`
+	ExpectedSha    string      `json:"expected_sha"`
+	ExternalTaskID string      `json:"external_task_id"`
+	ReceiptPath    string      `json:"receipt_path"`
+	Status         string      `json:"status"`
+}
+
+type DemandArchive struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	DemandID       pgtype.UUID        `json:"demand_id"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	ManifestDigest string             `json:"manifest_digest"`
+	RelativePath   string             `json:"relative_path"`
+	SizeBytes      int64              `json:"size_bytes"`
+	Sha256         string             `json:"sha256"`
+	AttachmentID   pgtype.UUID        `json:"attachment_id"`
+	VerifiedAt     pgtype.Timestamptz `json:"verified_at"`
+}
+
+type DemandDecision struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	DemandID       pgtype.UUID        `json:"demand_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	Phase          string             `json:"phase"`
+	Round          int32              `json:"round"`
+	CandidateTree  string             `json:"candidate_tree"`
+	ReportDigest   string             `json:"report_digest"`
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	Choice         string             `json:"choice"`
+	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
+	PublishScope   string             `json:"publish_scope"`
+	IncludeHistory bool               `json:"include_history"`
+}
+
+type DemandRequest struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	ActorID     pgtype.UUID `json:"actor_id"`
+	RequestID   string      `json:"request_id"`
+	Digest      string      `json:"digest"`
+	Response    []byte      `json:"response"`
+}
+
+type DemandStep struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	DemandID      pgtype.UUID        `json:"demand_id"`
+	Phase         string             `json:"phase"`
+	Round         int32              `json:"round"`
+	Attempt       int32              `json:"attempt"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	RoleKey       string             `json:"role_key"`
+	PreviousPhase string             `json:"previous_phase"`
+	ResultDigest  string             `json:"result_digest"`
+	ProducerID    string             `json:"producer_id"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	Outcome       string             `json:"outcome"`
+	Evidence      []byte             `json:"evidence"`
+}
+
+type DemandWorkspace struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ProjectID       pgtype.UUID        `json:"project_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	CycleID         pgtype.UUID        `json:"cycle_id"`
+	ResourceID      pgtype.UUID        `json:"resource_id"`
+	DaemonID        string             `json:"daemon_id"`
+	SubscriptionID  pgtype.UUID        `json:"subscription_id"`
+	SnapshotID      pgtype.UUID        `json:"snapshot_id"`
+	WorkflowVersion string             `json:"workflow_version"`
+	Preview         bool               `json:"preview"`
+	Pmo             string             `json:"pmo"`
+	RequestedBranch string             `json:"requested_branch"`
+	Branch          string             `json:"branch"`
+	Remote          string             `json:"remote"`
+	BaseSha         string             `json:"base_sha"`
+	RunID           pgtype.UUID        `json:"run_id"`
+	FeatureRel      string             `json:"feature_rel"`
+	Phase           string             `json:"phase"`
+	Owner           string             `json:"owner"`
+	Status          string             `json:"status"`
+	Revision        int64              `json:"revision"`
+	ActiveTaskID    pgtype.UUID        `json:"active_task_id"`
+	LeaseEpoch      int64              `json:"lease_epoch"`
+	Heartbeat       pgtype.Timestamptz `json:"heartbeat"`
+	BlockedReason   string             `json:"blocked_reason"`
+	ResumeStatus    string             `json:"resume_status"`
+	Round           int32              `json:"round"`
+	Attempt         int32              `json:"attempt"`
+	State           []byte             `json:"state"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type DingtalkBotIdentity struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	InstallationID   pgtype.UUID        `json:"installation_id"`

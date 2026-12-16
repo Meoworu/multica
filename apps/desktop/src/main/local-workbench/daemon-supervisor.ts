@@ -153,7 +153,7 @@ export class DaemonSupervisor {
     return count;
   }
 
-  constructor(private base: string, private installationId: string, private cli: string, private decide: Decision) {}
+  constructor(private base: string, private installationId: string, private cli: string, private decide: Decision, private development = false) {}
   get status() {
     return { state: this.state, daemonId: this.profile?.daemonId, deviceName: this.profile?.deviceName,
       tools: this.tools, workspaceId: this.binding?.workspaceId };
@@ -226,7 +226,12 @@ export class DaemonSupervisor {
     await rm(marker, { force: true });
     const child = spawn(this.cli, ["daemon", "start", "--foreground", "--no-auto-update", "--no-auto-reload",
       "--workspaces-root", workspaces, ...args], { cwd: dir, stdio: ["ignore","ignore","ignore","pipe","pipe"],
-      env: { ...env, MULTICA_WORKBENCH_BOOT: await bootSession(), MULTICA_WORKBENCH_WORKSPACE: workspaceId, MULTICA_WORKBENCH_SCOPE: scope } });
+      env: { ...env,
+        ...(this.development && process.env.MULTICA_DEMAND_PREVIEW === "1" &&
+          process.env.MULTICA_DEMAND_WORKSPACE_ID === workspaceId
+          ? { MULTICA_DEMAND_PREVIEW: "1", MULTICA_DEMAND_WORKSPACE_ID: workspaceId }
+          : {}),
+        MULTICA_WORKBENCH_BOOT: await bootSession(), MULTICA_WORKBENCH_WORKSPACE: workspaceId, MULTICA_WORKBENCH_SCOPE: scope } });
     const done = new Promise<void>(resolve => {
       child.once("error", () => resolve());
       child.once("exit", () => resolve());

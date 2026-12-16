@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "要件ワークスペース",
+    "branch": "ブランチ（既定は PMO）",
+    "remote": "リモート",
+    "squad": "チームで開始",
+    "flash": "Flash を開始",
+    "takeover": "Flash に引き継ぐ",
+    "resume": "確認して再開",
+    "stop": "ファイルを残して停止",
+    "continue": "補足して続行",
+    "implement": "開発を開始",
+    "candidate": "候補ツリー",
+    "report": "受け入れレポート",
+    "manual": "手動検証",
+    "ui": "UI 検証",
+    "repair": "修正を依頼",
+    "history": "上記のコミットも公開する",
+    "publish": "コミットしてプッシュ"
+  },
   "web": {
     "open_in_desktop": "デスクトップで開く"
   },

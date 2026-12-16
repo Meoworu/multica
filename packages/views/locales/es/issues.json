@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "Espacio de solicitud",
+    "branch": "Rama (PMO por defecto)",
+    "remote": "Remoto",
+    "squad": "Iniciar con el equipo",
+    "flash": "Iniciar Flash",
+    "takeover": "Cambiar a Flash",
+    "resume": "Verificar y reanudar",
+    "stop": "Parar y guardar archivos",
+    "continue": "Continuar con los datos",
+    "implement": "Iniciar desarrollo",
+    "candidate": "Árbol candidato",
+    "report": "Informe de aceptación",
+    "manual": "Aceptación manual",
+    "ui": "Aceptación de UI",
+    "repair": "Solicitar cambios",
+    "history": "Publicar también los commits anteriores",
+    "publish": "Confirmar y enviar a"
+  },
   "web": {
     "open_in_desktop": "Abrir en la aplicación de escritorio"
   },

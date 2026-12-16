@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "요구사항 작업 공간",
+    "branch": "브랜치 (기본 PMO)",
+    "remote": "원격 저장소",
+    "squad": "팀으로 시작",
+    "flash": "Flash 시작",
+    "takeover": "Flash로 전환",
+    "resume": "확인 후 재개",
+    "stop": "파일을 유지하고 중지",
+    "continue": "보완 후 계속",
+    "implement": "개발 시작",
+    "candidate": "후보 트리",
+    "report": "검수 보고서",
+    "manual": "수동 검수",
+    "ui": "UI 검수",
+    "repair": "수정 요청",
+    "history": "위 커밋도 함께 게시",
+    "publish": "커밋 및 푸시"
+  },
   "web": {
     "open_in_desktop": "데스크톱에서 열기"
   },

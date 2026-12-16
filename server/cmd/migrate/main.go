@@ -141,6 +141,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
 	"838_resource_check_active_idx":                             "idx_resource_check_active",
+	"842_demand_issue":                                          "idx_demand_active_issue",
+	"843_demand_branch":                                         "idx_demand_active_branch",
 	"837_resource_cycle_generation_idx":                         "idx_resource_cycle_generation",
 	"836_resource_binding_owner_idx":                            "idx_resource_binding_owner",
 	"835_resource_binding_key_idx":                              "idx_resource_binding_key",

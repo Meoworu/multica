@@ -21,10 +21,15 @@ type ResourceSquad struct {
 	Members                                        []ResourceMember
 }
 type ResourceWorkflow struct {
+	ReportingMode                     string   `json:"reporting_mode"`
+	RequiredCapabilities              []string `json:"required_capabilities"`
+	PreviewOnly                       bool     `json:"preview_only"`
+	MaxReviewRounds                   int      `json:"max_review_rounds"`
 	Workflow, Version, Name, Reviewer string
 	Preparation                       []string
 	InitialDeveloper                  string `json:"initial_developer"`
 	Blocked                           struct {
+		After  int
 		Assign string
 		Before string `json:"before_threshold"`
 	} `json:"on_blocked"`
@@ -67,6 +72,9 @@ func (p *ResourcePackage) resolveBindings() error {
 			return ResourcePathError(path)
 		}
 		w.Definition = b
+		if !validDemandWorkflow(w) {
+			return ResourcePathError(path)
+		}
 		w.Roles = map[string]string{}
 		roles := append([]string{}, w.Preparation...)
 		for _, name := range []string{w.InitialDeveloper, w.Reviewer, w.Blocked.Assign, w.Blocked.Before, w.Terminal} {

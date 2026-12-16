@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	// DemandWorkspace gates new starts only. Keep pinned work available for recovery.
+	DemandWorkspace = "demand_workspace_v1"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,
 	// Stripe Checkout, seat reconcile, and Billing Portal proxy surface. It is
 	// deliberately off by default so the main repository can ship before the

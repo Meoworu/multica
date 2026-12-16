@@ -526,6 +526,9 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	// Only locally verified adapters may be registered. No claim data can
+	// select a binary, supply a sandbox policy, or enable this capability.
+	demandAdapters   map[string]demandAdapter
 	localGrantMu     sync.Mutex
 	localRecordMu    sync.Mutex
 	cfg              Config
@@ -6594,8 +6597,20 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}
 	if err := d.verifyWorkbenchTask(task, provider); err != nil {
 		terminalSummaryPhase = "failed"
+		if task.Demand != nil {
+			_ = d.demandReport(ctx, task, nil, "failed", "grant_expired", map[string]any{})
+		}
 		if reportErr := d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: err.Error(), failureReason: "local_directory_error"}); reportErr != nil {
 			taskLog.Warn("could not report missing local authorization")
+		}
+		return
+	}
+	if task.Demand != nil {
+		if releasePendingEnvMark != nil {
+			releasePendingEnvMark()
+		}
+		if !d.handleDemand(ctx, task, provider, taskLog) {
+			terminalSummaryPhase = "failed"
 		}
 		return
 	}

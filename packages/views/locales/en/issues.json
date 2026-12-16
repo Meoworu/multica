@@ -1,4 +1,23 @@
 {
+  "demand": {
+    "title": "Demand workspace",
+    "branch": "Branch (defaults to PMO)",
+    "remote": "Remote",
+    "squad": "Start with squad",
+    "flash": "Start Flash",
+    "takeover": "Switch to Flash",
+    "resume": "Verify and resume",
+    "stop": "Stop and keep files",
+    "continue": "Continue with input",
+    "implement": "Start development",
+    "candidate": "Candidate tree",
+    "report": "Acceptance report",
+    "manual": "Manual acceptance",
+    "ui": "UI acceptance",
+    "repair": "Request fixes",
+    "history": "Also publish the commits above",
+    "publish": "Commit and push to"
+  },
   "web": {
     "open_in_desktop": "Open in Desktop"
   },
