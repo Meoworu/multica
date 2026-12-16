@@ -26,6 +26,11 @@ export async function localRequest(url: string, options: { method?: string; head
     const timeout = setTimeout(() => operation.destroy(new Error("Local service request timed out")), options.timeout ?? 15_000);
     operation.on("error", reject);
     operation.once("close", () => { clearTimeout(timeout); agent.destroy(); });
+    // Node does not automatically frame DELETE bodies. The revision must
+    // reach the server for optimistic concurrency checks on removal.
+    if (options.method === "DELETE" && options.body !== undefined) {
+      operation.setHeader("Content-Length", Buffer.byteLength(options.body));
+    }
     operation.end(options.body);
   });
 }
