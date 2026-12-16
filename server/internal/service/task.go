@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -1464,6 +1465,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
 	createParams := db.CreateAgentTaskParams{
+		Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 		ID:                   dbid.NewV7(),
 		AgentID:              issue.AssigneeID,
 		RuntimeID:            agent.RuntimeID,
@@ -1519,6 +1521,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	task, err := s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
 		if fireAt.Valid {
 			return q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
+				Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 				ID:                   dbid.NewV7(),
 				AgentID:              createParams.AgentID,
 				RuntimeID:            createParams.RuntimeID,
@@ -1671,6 +1674,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
 	params := db.CreateAgentTaskParams{
+		Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 		ID:                   dbid.NewV7(),
 		AgentID:              agentID,
 		RuntimeID:            agent.RuntimeID,
@@ -1886,6 +1890,8 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	}
 	taskID := dbid.NewV7()
 	createParams := db.CreateQuickCreateTaskParams{
+		Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
+		ProjectID:            projectID,
 		ID:                   taskID,
 		AgentID:              agentID,
 		RuntimeID:            agent.RuntimeID,
@@ -2334,6 +2340,7 @@ func (s *TaskService) enqueueChatTaskTx(
 	}
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+		Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 		ID:                   dbid.NewV7(),
 		AgentID:              chatSession.AgentID,
 		RuntimeID:            agent.RuntimeID,
@@ -2708,6 +2715,7 @@ func (s *TaskService) sendDirectChatMessage(
 			// A string-to-string map has no fallible JSON encoders.
 			chatContext, _ := json.Marshal(map[string]string{"chat_input_actor_type": uploaderType})
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+				Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 				Context:              chatContext,
 				ID:                   dbid.NewV7(),
 				AgentID:              session.AgentID,
@@ -5732,7 +5740,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	)
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
-	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
+	if !report.RequireManualRetry && retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
@@ -7615,6 +7623,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
 		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
+			Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 			ID:                   dbid.NewV7(),
 			AgentID:              target.agent.ID,
 			RuntimeID:            target.agent.RuntimeID,

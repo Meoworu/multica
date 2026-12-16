@@ -90,7 +90,8 @@ vi.mock("@multica/core/paths", () => ({
     repos: [AVAILABLE_REPO, ATTACHABLE_REPO, PINNED_REPO],
   }),
 }));
-vi.mock("../../platform/local-directory", () => ({
+vi.mock("../../platform/local-directory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/local-directory")>()),
   isDesktopShell: () => false,
   pickDirectory: vi.fn(),
   validateLocalDirectory: vi.fn(),

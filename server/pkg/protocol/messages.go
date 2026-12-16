@@ -254,11 +254,12 @@ type TaskUsageUpdatedPayload struct {
 
 // TaskFailRequest reports the terminal failure of a daemon task.
 type TaskFailRequest struct {
-	Error          string `json:"error"`
-	SessionID      string `json:"session_id,omitempty"`
-	WorkDir        string `json:"work_dir,omitempty"`
-	DurableWorkDir string `json:"durable_work_dir,omitempty"`
-	FailureReason  string `json:"failure_reason,omitempty"`
+	RequireManualRetry bool   `json:"require_manual_retry,omitempty"`
+	Error              string `json:"error"`
+	SessionID          string `json:"session_id,omitempty"`
+	WorkDir            string `json:"work_dir,omitempty"`
+	DurableWorkDir     string `json:"durable_work_dir,omitempty"`
+	FailureReason      string `json:"failure_reason,omitempty"`
 	// A worktree can produce a branch even when its task fails.
 	BranchName string `json:"branch_name,omitempty"`
 	// A missing rollout invalidates the withheld session's resume pointer.

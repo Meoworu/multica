@@ -324,3 +324,19 @@ it("reaps a stalled image loader after it has consumed the archive", async () =>
     expect(child.signalCode).toBe("SIGTERM");
   } finally { clearTimeout(fallback); if (!child.signalCode) child.kill(); }
 });
+
+it("exposes only the selected installation and service versions", async () => {
+  const { serviceSnapshot, newInstance } = await import("./config");
+  const instance = newInstance(release);
+  expect(serviceSnapshot("owner", instance, { ...release, version: "next", head: "f".repeat(40) })).toEqual({
+    installationId: "owner", instanceId: instance.id, bundledVersion: "next",
+    serviceVersion: release.version, matchesBundle: false,
+  });
+});
+
+it("bounds the service health check independently of disk preparation", async () => {
+  const manager = new LocalManager(new LocalDocker("missing", "test", {}), await temporary(), "", newInstance(release));
+  const now = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(180_000);
+  try { await expect(manager.waitForServices()).rejects.toThrow("timed out"); }
+  finally { now.mockRestore(); }
+});

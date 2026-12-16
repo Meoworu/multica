@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1430,4 +1431,66 @@ func TestIssueTasksStillSerialiseOnPathMutex(t *testing.T) {
 		t.Error("waiting task never reported waiting_local_directory to the server")
 	}
 	release()
+}
+
+func TestWorkbenchDirectoryGrant(t *testing.T) {
+	dir := t.TempDir()
+	grant := workbenchGrant{Path: dir, Project: "project", Workspace: "ws", Resource: "resource", Device: "daemon"}
+	task := Task{WorkspaceID: "ws", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "resource", ResourceType: "local_directory"}}}
+	task.ProjectResources[0].ResourceRef, _ = json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "daemon"})
+	if err := grant.accept(task, "other"); err == nil {
+		t.Fatal("wrong machine")
+	}
+	if err := grant.accept(task, "daemon"); err != nil {
+		t.Fatal(err)
+	}
+	task.ProjectResources = nil
+	if err := grant.accept(task, "daemon"); err == nil {
+		t.Fatal("unbound project")
+	}
+}
+
+func TestWorkbenchRechecksGrantAfterWait(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MULTICA_WORKBENCH_CONTROL", "1")
+	t.Setenv("MULTICA_WORKBENCH_BIN", dir)
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	d := &Daemon{cfg: Config{LocalControl: true, LocalWorkspace: "ws", DaemonID: "mac", LocalGrants: client}}
+	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
+	task := Task{WorkspaceID: "ws", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "res", ResourceType: "local_directory", ResourceRef: ref}}}
+	go func() {
+		defer server.Close()
+		in, out := json.NewDecoder(server), json.NewEncoder(server)
+		for _, allow := range []bool{true, false} {
+			var g workbenchGrant
+			if in.Decode(&g) != nil || g.accept(task, "mac") != nil || out.Encode(allow) != nil {
+				return
+			}
+		}
+	}()
+	if err := d.verifyWorkbenchTask(task, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.verifyWorkbenchTask(task, "codex"); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expected revoked grant, got %v", err)
+	}
+	d.cfg.DaemonID = "other"
+	if d.verifyWorkbenchTask(task, "codex") == nil {
+		t.Fatal("wrong machine must not fall back")
+	}
+	task.IsLeaderTask = true
+	if err := d.verifyWorkbenchTask(task, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	if d.verifyWorkbenchTask(task, "codex") == nil {
+		t.Fatal("removed tool")
+	}
 }

@@ -651,7 +651,7 @@ INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    id
+    id, context
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued', sqlc.arg(priority), sqlc.narg(autopilot_run_id), sqlc.narg(trigger_summary),
@@ -661,7 +661,18 @@ SELECT
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    CASE WHEN sqlc.arg(workbench)::boolean
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM project_resource pr
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = pr.workspace_id
+            WHERE pr.project_id = sqlc.narg(project_id)::uuid AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE NULL::jsonb END
 FROM enqueue_agent
 RETURNING *;
 

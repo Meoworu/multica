@@ -312,6 +312,13 @@ func multicaConfigRoot() (root string, taskLocal bool, err error) {
 		}
 		return root, true, nil
 	}
+	if os.Getenv("MULTICA_WORKBENCH_CONTROL") == "1" {
+		root := os.Getenv("MULTICA_WORKBENCH_ROOT")
+		if !filepath.IsAbs(root) {
+			return "", false, fmt.Errorf("missing workbench root")
+		}
+		return root, true, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", false, err

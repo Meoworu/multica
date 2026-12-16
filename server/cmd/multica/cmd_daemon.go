@@ -1040,7 +1040,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// entry, never touches one without our marker, and never runs under an
 	// external supervisor (see syncDaemonAutostartDefault). The hint is
 	// announced only to a watching human (stderr is a terminal).
-	syncDaemonAutostart(profile, logger_pkg.StderrIsTerminal())
+	if os.Getenv("MULTICA_WORKBENCH_CONTROL") != "1" {
+		syncDaemonAutostart(profile, logger_pkg.StderrIsTerminal())
+	}
 
 	// Load the profile config once — several daemon knobs fall back to
 	// values persisted here when both the CLI flag and the env var are
@@ -1247,7 +1249,34 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	ctx, stop := notifyShutdownContext(context.Background())
 	defer stop()
 
+	cfg.LocalControl = os.Getenv("MULTICA_WORKBENCH_CONTROL") == "1"
+	if cfg.LocalControl {
+		cfg.LocalWorkspace = os.Getenv("MULTICA_WORKBENCH_WORKSPACE")
+		scope := os.Getenv("MULTICA_WORKBENCH_SCOPE")
+		if profile == "" || cfg.LocalWorkspace == "" || len(scope) != 64 || strings.Trim(scope, "0123456789abcdef") != "" || daemonDirForProfile(profile) == "" {
+			return errors.New("invalid workbench binding")
+		}
+		grants := os.NewFile(4, "workbench-grants")
+		if grants == nil {
+			return errors.New("missing workbench grants")
+		}
+		cfg.LocalGrants, err = net.FileConn(grants)
+		grants.Close()
+		if err != nil {
+			return err
+		}
+		defer cfg.LocalGrants.Close()
+		cfg.LocalStateDir = filepath.Join(daemonDirForProfile(profile), "executions", scope)
+	}
 	d := daemon.New(cfg, logger)
+	if cfg.LocalControl {
+		channel := os.NewFile(3, "workbench-control")
+		if channel == nil {
+			return errors.New("missing workbench control channel")
+		}
+		defer channel.Close()
+		go func() { d.ServeLocalControl(channel); stop() }()
+	}
 
 	// Write PID file so "daemon stop" can find us.
 	if dir := daemonDirForProfile(profile); dir != "" {

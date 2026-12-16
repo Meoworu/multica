@@ -5,7 +5,7 @@ import { scratch } from "./runtime-fixtures.test-helper";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const components = ["colima", "limactl", "docker", "docker-compose"].map(name => ({
+const components = ["colima", "limactl", "docker", "docker-compose", "multica"].map(name => ({
   name, version: "1", path: "bin/" + name, source: "https://example.org/tool", license: "licenses/tool", sha256: "a".repeat(64),
 }));
 const manifest = {

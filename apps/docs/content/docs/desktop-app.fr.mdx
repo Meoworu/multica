@@ -244,7 +244,7 @@ N'ajoutez ces exclusions que si vous avez installé Multica depuis la [page de t
 
 ## Version de développement locale
 
-La version de test interne cible les Mac Apple silicon sous macOS 13 ou ultérieur. Colima et les outils de conteneurs sont inclus. Docker Desktop et Homebrew sont inutiles. Le premier lancement télécharge une image Linux depuis GitHub et la vérifie. Les lancements suivants fonctionnent hors ligne. Quitter arrête la machine virtuelle dédiée. Importez une sauvegarde compatible pour retrouver un ancien espace de travail. Si la signature ad hoc est bloquée, contactez votre administrateur.
+La version de test interne cible les Mac Apple silicon sous macOS 13 ou ultérieur. Colima et les outils de conteneurs sont inclus. Docker Desktop et Homebrew sont inutiles. L’application vérifie localement l’image Linux fournie et fonctionne hors ligne dès le premier lancement. Quitter arrête la machine virtuelle dédiée. Importez une sauvegarde compatible pour retrouver un ancien espace de travail. Si la signature ad hoc est bloquée, contactez votre administrateur.
 
 `pnpm --filter @multica/desktop package:local --smoke`
 
@@ -255,3 +255,5 @@ L’édition locale ouvre automatiquement l’espace de travail et rétablit les
 La récupération de session conserve l’espace actuel s’il reste accessible. Stop Services et la fermeture de l’application annulent la récupération automatique ; choisissez Start / Retry pour redémarrer les services.
 
 Au premier démarrage, l’application crée un compte propriétaire local et un espace de travail vide. Elle rouvre le dernier espace utilisé si vous y avez toujours accès. Le menu du compte ne propose pas de déconnexion. Après une sauvegarde, l’application attend que les deux services locaux soient prêts avant de rétablir la session.
+
+Multica Local détecte Codex CLI et Claude Code sur ce Mac. Installez un outil, connectez-vous et relancez la détection à la création de l’agent. L’outil peut nécessiter Internet. Associez un dossier dans les ressources du projet. Les modifications se font directement dans le dossier ou sur une branche distincte avec un worktree Git. Après une restauration ou un changement de mode d’exécution, sélectionnez à nouveau le dossier. À la fermeture, attendez la fin des tâches, annulez-les ou revenez à l’espace de travail.

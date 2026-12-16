@@ -163,7 +163,8 @@ vi.mock("../projects/components/project-due-date-picker", () => ({
 }));
 
 // Desktop-only surface: without these the Local folder tab never renders.
-vi.mock("../platform/local-directory", () => ({
+vi.mock("../platform/local-directory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../platform/local-directory")>()),
   isDesktopShell: () => true,
   pickDirectory: () =>
     Promise.resolve({ ok: true, path: "/Users/dev/work/game-client", basename: "game-client" }),

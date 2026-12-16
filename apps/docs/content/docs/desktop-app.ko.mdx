@@ -244,7 +244,7 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 
 ## 로컬 워크벤치 개발 빌드
 
-내부 테스트 버전은 macOS 13 이상을 실행하는 Apple silicon Mac용입니다. Colima와 컨테이너 도구가 포함되어 Docker Desktop이나 Homebrew가 필요 없습니다. 처음 실행할 때 GitHub에서 Linux 이미지를 내려받아 검증한 후 오프라인으로 다시 열 수 있습니다. 앱을 종료하면 전용 가상 머신이 중지됩니다. 이전 워크스페이스는 호환되는 백업으로 복원하세요. 임시 서명이 차단되면 관리자에게 문의하세요.
+내부 테스트 버전은 macOS 13 이상을 실행하는 Apple silicon Mac용입니다. Colima와 컨테이너 도구가 포함되어 Docker Desktop이나 Homebrew가 필요 없습니다. 포함된 Linux 이미지를 로컬에서 검증하므로 처음부터 오프라인으로 실행할 수 있습니다. 앱을 종료하면 전용 가상 머신이 중지됩니다. 이전 워크스페이스는 호환되는 백업으로 복원하세요. 임시 서명이 차단되면 관리자에게 문의하세요.
 
 `pnpm --filter @multica/desktop package:local --smoke`
 
@@ -255,3 +255,5 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 세션 복구 시 현재 작업 공간에 계속 접근할 수 있으면 해당 작업 공간을 유지합니다. Stop Services 또는 앱 종료는 자동 복구를 취소합니다. 서비스를 다시 시작하려면 Start / Retry를 선택하세요.
 
 처음 실행하면 로컬 소유자와 빈 워크스페이스가 자동으로 생성됩니다. 다시 실행하면 접근 권한이 있는 경우 마지막으로 사용한 워크스페이스가 열립니다. 계정 메뉴에는 로그아웃 항목이 없습니다. 백업 후에는 두 로컬 서비스가 모두 준비되면 세션이 복구됩니다.
+
+Multica Local은 Mac의 Codex CLI와 Claude Code를 감지합니다. 설치하고 로그인한 후 에이전트를 만들 때 다시 검색하세요. 도구에는 인터넷 연결이 필요할 수 있습니다. 프로젝트 리소스에서 폴더를 연결하세요. 직접 실행하면 파일을 변경하고 Git 워크트리를 사용하면 별도 브랜치에 변경 사항을 저장합니다. 백업을 복원하거나 실행 모드를 변경한 후에는 폴더를 다시 선택해 승인하세요. 종료 시 작업을 기다리거나 취소하거나 워크스페이스로 돌아갈 수 있습니다.

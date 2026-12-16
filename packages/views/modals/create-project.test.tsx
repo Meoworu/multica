@@ -477,3 +477,64 @@ describe("CreateProjectModal", () => {
     expect(screen.getByText("No repositories match your search.")).toBeInTheDocument();
   });
 });
+
+it("keeps the selected local machine and mode on new projects", async () => {
+  const { buildLocalDirectoryResourceRef } = await import("./create-project");
+  expect(buildLocalDirectoryResourceRef({ localPath: "/sample", daemonId: "this-mac", label: null, mode: "in_place" }))
+    .toEqual({ local_path: "/sample", daemon_id: "this-mac", execution_mode: "in_place" });
+});
+
+it.each(["cancel", "failed", "success"])("only confirms a native selection after project creation (%s)", async mode => {
+  const confirm = vi.fn(async () => true);
+  const cancel = vi.fn(async () => {});
+  const pick = vi.fn(async () => mode === "cancel" ? {ok:false,reason:"cancelled"} : {ok:true,path:"/fixture",basename:"fixture"});
+  vi.stubGlobal("desktopAPI",{pickDirectory:pick,validateLocalDirectory:async()=>({ok:true,is_git_repo:false}),confirmLocalDirectory:confirm,cancelLocalDirectory:cancel});
+  vi.stubGlobal("daemonAPI",{getStatus:async()=>({state:"running",daemonId:"machine",deviceName:"Mac"})});
+  try {
+    createProjectMock.mockClear();
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText(/project title/i),"Local fixture");
+    await user.click(screen.getByRole("button",{name:"Local folder"}));
+    await user.click(screen.getByRole("button",{name:/choose folder/i}));
+    expect(pick).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+    if (mode === "cancel") return;
+    if (mode === "failed") createProjectMock.mockRejectedValueOnce(new Error("not created"));
+    await user.click(screen.getByRole("button",{name:/^create project$/i}));
+    expect(createProjectMock).toHaveBeenCalledOnce();
+    if (mode === "failed") {
+      expect(cancel).toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+    } else expect(confirm).toHaveBeenCalledWith("p1","/fixture","in_place");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps the selected folder when the daemon disconnects before submission", async () => {
+  let disconnect = () => {};
+  vi.stubGlobal("desktopAPI", {
+    pickDirectory: async () => ({ ok: true, path: "/fixture", basename: "fixture" }),
+    validateLocalDirectory: async () => ({ ok: true, is_git_repo: false }),
+  });
+  vi.stubGlobal("daemonAPI", {
+    getStatus: async () => ({ state: "running", daemonId: "machine" }),
+    onStatusChange(callback: (value: { state: string }) => void) {
+      disconnect = () => callback({ state: "disconnected" });
+      return () => {};
+    },
+  });
+  try {
+    createProjectMock.mockClear();
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText(/project title/i), "Local project");
+    await user.click(screen.getByRole("button", { name: "Local folder" }));
+    await user.click(screen.getByRole("button", { name: /choose folder/i }));
+    await screen.findByText("/fixture");
+    await React.act(async () => disconnect());
+    const submit = screen.getByRole("button", { name: /^create project$/i });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(createProjectMock).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

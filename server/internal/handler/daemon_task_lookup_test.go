@@ -188,3 +188,24 @@ func TestResolveTaskWorkspaceIDChecked_SeparatesAbsenceFromFailure(t *testing.T)
 		}
 	})
 }
+
+func TestWorkbenchStatusDistinguishesIssueReruns(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "local status runtime")
+	agentID := dbfx.Agent(t, "local status agent", runtimeID)
+	for _, tc := range []struct {
+		column, id string
+		eligible   bool
+	}{
+		{"issue_id", dbfx.Issue(t, "local status issue"), true},
+		{"chat_session_id", dbfx.ChatSession(t, agentID), false},
+	} {
+		taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "failed", "dispatched_at": testutil.Raw("now()"), tc.column: tc.id})
+		req := newOwnerDaemonRequest(http.MethodGet, "/api/daemon/tasks/"+taskID+"/status?workbench=1", nil)
+		req = withURLParam(req, "taskId", taskID)
+		var response map[string]any
+		testutil.Call(t, testHandler.GetTaskStatus, req).Want(http.StatusOK).JSON(&response)
+		if response["issue_linked"] != tc.eligible || response["runtime_id"] != runtimeID || response["dispatched_at"] == nil {
+			t.Fatalf("incorrect status for %s: %v", tc.column, response)
+		}
+	}
+}

@@ -394,6 +394,8 @@
       "download_desktop": "Download desktop app",
       "harness_count_one": "{{count}} runtime",
       "harness_count_other": "{{count}} runtimes",
+      "rescan": "Scan again",
+      "local_error": "Local daemon unavailable. Check the connection and retry.",
       "local_starting": "Starting the local daemon...",
       "local_empty_title": "No agent CLIs found on this machine",
       "local_empty_hint": "Install a CLI such as Claude Code or Codex, and it will show up here.",

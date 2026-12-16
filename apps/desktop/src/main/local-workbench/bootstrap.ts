@@ -9,6 +9,7 @@ export class Bootstrap {
   private machine?: Awaited<ReturnType<typeof createRuntime>>;
   private pending?: AbortController;
   constructor(private base: string, private resources: string, private progress: (message: string) => void) { }
+  get installationId() { return this.machine?.installationId; }
   cancel() { this.pending?.abort(); }
   async start() {
     const controller = new AbortController();
@@ -20,10 +21,10 @@ export class Bootstrap {
       const disk = await verifyRuntime(tools, process.getSystemVersion());
       controller.signal.throwIfAborted();
       this.machine = await createRuntime(this.base, tools);
-      const path = await diskImage(join(this.base, "runtime"), disk, controller.signal, this.progress);
-      controller.signal.throwIfAborted();
-      this.progress("Starting the dedicated local machine");
-      return await this.machine.start(path, controller.signal);
+      return await this.machine.start(
+        () => diskImage(join(this.base, "runtime"), tools, disk, controller.signal, this.progress),
+        controller.signal, this.progress,
+      );
     } finally { this.pending = undefined; }
   }
   pendingRemoval() { return pendingRemoval(this.base); }

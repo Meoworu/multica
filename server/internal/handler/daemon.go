@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,9 +24,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -350,8 +351,8 @@ type DaemonRegisterRequest struct {
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
-	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
-	DeviceName      string   `json:"device_name"`
+	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
@@ -4650,12 +4651,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// user asked to isolate. That is the exact outcome worktree mode exists to
 	// prevent, so it fails closed here, against the version of the runtime that
 	// is actually claiming.
-	if reason := worktreeClaimBlockReason(
+	reason := worktreeClaimBlockReason(
 		resp.ProjectResources,
 		runtime,
 		requestHasClientCapability(r, protocol.DaemonCapabilityLocalWorktreeV1),
-	); reason != "" {
-		slog.Error("task claim: runtime too old for worktree mode; cancelling rather than running in place",
+	)
+	if os.Getenv("MULTICA_LOCAL_MODE") == "1" && !task.IsLeaderTask && localTargetChanged(task.Context, resp.ProjectResources, runtime.DaemonID.String) {
+		reason = "Local task target changed. Review the project folder and retry."
+	}
+	if reason != "" {
+		slog.Error("task claim: unsafe local target",
 			"task_id", uuidToString(task.ID),
 			"runtime_id", runtimeID,
 			"daemon_id", runtime.DaemonID.String,
@@ -6193,6 +6198,19 @@ func (h *Handler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if r.URL.Query().Get("workbench") == "1" {
+		current, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
+		if err != nil || !task.RuntimeID.Valid || current.RuntimeID != task.RuntimeID {
+			writeError(w, http.StatusConflict, "task binding changed")
+			return
+		}
+		response := map[string]any{"status": current.Status, "runtime_id": uuidToString(current.RuntimeID), "issue_linked": current.IssueID.Valid}
+		if current.DispatchedAt.Valid {
+			response["dispatched_at"] = current.DispatchedAt.Time.UTC().Format(time.RFC3339Nano)
+		}
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": task.Status})
 }
 
@@ -7766,4 +7784,46 @@ func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
 	}
 	t := ts.Time
 	return &t
+}
+
+func localTargetChanged(raw []byte, resources []ProjectResourceData, device string) bool {
+	var state struct {
+		Target *struct {
+			None   bool   `json:"none"`
+			ID     string `json:"id"`
+			Device string `json:"daemon_id"`
+			Mode   string `json:"mode"`
+			Path   string `json:"path"`
+		} `json:"local_target"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &state) != nil {
+		return true
+	}
+	// Legacy tasks without a snapshot must never acquire a newly linked folder.
+	if state.Target == nil || state.Target.None {
+		for _, r := range resources {
+			if r.ResourceType == "local_directory" {
+				return true
+			}
+		}
+		return false
+	}
+	expected := state.Target
+	if expected.ID == "" || expected.Path == "" || expected.Device == "" || expected.Device != device {
+		return true
+	}
+	for _, r := range resources {
+		if r.ResourceType != "local_directory" || r.ID != expected.ID {
+			continue
+		}
+		var ref localDirectoryRef
+		if json.Unmarshal(r.ResourceRef, &ref) != nil {
+			return true
+		}
+		if ref.ExecutionMode == "" {
+			ref.ExecutionMode = localDirectoryModeInPlace
+		}
+		return ref.DaemonID != device || ref.ExecutionMode != expected.Mode || ref.LocalPath != expected.Path
+	}
+	return true
 }

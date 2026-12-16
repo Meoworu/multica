@@ -74,7 +74,7 @@ import {
 import {
   isDesktopShell,
   pickDirectory,
-  validateLocalDirectory,
+  validateLocalDirectory, confirmLocalDirectory, cancelLocalDirectory,
 } from "../platform/local-directory";
 import { useLocalDaemonStatus } from "../platform/use-local-daemon-status";
 import {
@@ -314,6 +314,7 @@ export function CreateProjectModal({
       }
       const validation = await validateLocalDirectory(picked.path);
       if (!validation.ok) {
+        cancelLocalDirectory();
         setLocalPickError(
           validation.error ?? t(($) => $.create_project.local_invalid_dir),
         );
@@ -322,12 +323,15 @@ export function CreateProjectModal({
       setSelectedLocalPath(picked.path);
       setSelectedLocalLabel(picked.basename ?? null);
       setLocalIsGitRepo(validation.is_git_repo);
+    } catch {
+      setLocalPickError(t(($) => $.create_project.local_pick_failed));
     } finally {
       setLocalPicking(false);
     }
   };
 
   const clearLocalDirectory = () => {
+    cancelLocalDirectory();
     setSelectedLocalPath(null);
     setSelectedLocalLabel(null);
     setLocalPickError(null);
@@ -384,10 +388,13 @@ export function CreateProjectModal({
     githubRefHasError(repoRefs[url] ?? ""),
   );
 
+  const localUnavailable = sourceMode === "local" && (localPicking ||
+    (!!selectedLocalPath && (!daemonStatus.running || !daemonStatus.daemonId)));
+
   const handleSubmit = async () => {
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
-    if (!titleRef.current.trim() || submitting) return;
+    if (!titleRef.current.trim() || submitting || localUnavailable) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -439,12 +446,16 @@ export function CreateProjectModal({
         resources,
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
+      const authorized = sourceMode !== "local" || !selectedLocalPath ||
+        await confirmLocalDirectory(project.id, selectedLocalPath, effectiveLocalMode);
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
       clearDraft();
       onClose();
-      toast.success(t(($) => $.create_project.toast_created));
+      if (authorized) toast.success(t(($) => $.create_project.toast_created));
+      else toast.error(tProjects(($) => $.resources.local_reauthorize));
       router.push(wsPaths.projectDetail(project.id));
     } catch (err) {
+      if (sourceMode === "local") clearLocalDirectory();
       toast.error(
         paidFeatureError(
           err,
@@ -512,7 +523,7 @@ export function CreateProjectModal({
   return (
     <Dialog
       open={open}
-      onOpenChange={(v) => { if (!v) onClose(); }}
+      onOpenChange={(v) => { if (!v) { cancelLocalDirectory(); onClose(); } }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
@@ -1196,7 +1207,7 @@ export function CreateProjectModal({
             onClick={handleSubmit}
             disabled={
               !hasTitle ||
-              submitting ||
+              submitting || localUnavailable ||
               (sourceMode === "repos" && hasRejectedRepoRef)
             }
             className="shrink-0"

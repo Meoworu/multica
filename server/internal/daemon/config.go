@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -138,6 +139,10 @@ var DefaultGCArtifactPatterns = []string{
 
 // Config holds all daemon configuration.
 type Config struct {
+	LocalGrants                    net.Conn
+	LocalControl                   bool
+	LocalStateDir                  string
+	LocalWorkspace                 string
 	ServerBaseURL                  string
 	DaemonID                       string
 	LegacyDaemonIDs                []string // historical daemon_ids this machine may have registered under; reported at register time so the server can merge old runtime rows
@@ -309,7 +314,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 
 	// Discover installed agent CLIs. Extracted so the periodic workspace sync
 	// can re-run the same discovery on a live daemon (MUL-5439).
-	agents := probeAgentCLIs()
+	agents := discoverLocalAgents()
 	if len(agents) == 0 && !overrides.AllowNoAgents {
 		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
@@ -566,7 +571,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// daemon.id. Surface those UUIDs so the server can merge their runtime
 	// rows into the canonical machine UUID. Fatal-free: a broken profiles
 	// dir shouldn't block startup.
-	if uuids, err := LegacyDaemonUUIDs(); err == nil {
+	if os.Getenv("MULTICA_WORKBENCH_CONTROL") == "1" {
+		legacyDaemonIDs = nil
+	} else if uuids, err := LegacyDaemonUUIDs(); err == nil {
 		legacyDaemonIDs = append(legacyDaemonIDs, uuids...)
 	}
 	// Strip anything that collides with the resolved daemon_id (e.g. when
@@ -1596,4 +1603,29 @@ func applyOpenclawOverride(oc *cli.OpenClawOverride) {
 			_ = os.Setenv(execenv.OpenclawCLITimeoutEnv, oc.CLITimeout)
 		}
 	}
+}
+
+// Workbench discovery never launches a shell or scans the project PATH.
+func probeWorkbenchTools(dirs []string) map[string]AgentEntry {
+	result := map[string]AgentEntry{}
+	for _, name := range []string{"claude", "codex"} {
+		for _, dir := range dirs {
+			if !filepath.IsAbs(dir) {
+				continue
+			}
+			candidate := filepath.Join(dir, name)
+			if st, err := os.Stat(candidate); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
+				result[name] = AgentEntry{Path: candidate, Command: candidate}
+				break
+			}
+		}
+	}
+	return result
+}
+
+func discoverLocalAgents() map[string]AgentEntry {
+	if os.Getenv("MULTICA_WORKBENCH_CONTROL") != "1" {
+		return probeAgentCLIs()
+	}
+	return probeWorkbenchTools(filepath.SplitList(os.Getenv("MULTICA_WORKBENCH_BIN")))
 }

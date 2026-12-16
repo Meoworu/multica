@@ -526,10 +526,12 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
+	localGrantMu     sync.Mutex
+	localRecordMu    sync.Mutex
+	cfg              Config
+	client           *Client
+	repoCache        repoCacheBackend
+	skillCache       *SkillBundleCache
 	warmPool         *agent.WarmSessionPool
 	larkCLIInstaller *larkCLIInstaller
 	logger           *slog.Logger
@@ -817,6 +819,7 @@ type Daemon struct {
 	// race where a new task slipping in during the release-metadata fetch
 	// would be cancelled by triggerRestart's root-ctx cancel.
 	claimMu        sync.Mutex
+	localGate      localGate
 	pauseClaims    bool // when true, the batch poller skips claiming
 	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
 
@@ -910,6 +913,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	cacheRoot := filepath.Join(cfg.WorkspacesRoot, ".repos")
 	skillCacheRoot := filepath.Join(cfg.WorkspacesRoot, ".skill-cache", "v1")
 	client := NewClient(cfg.ServerBaseURL)
+	client.localControl = cfg.LocalControl
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
@@ -2331,6 +2335,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 
 	// Deregister runtimes on shutdown (uses a fresh context since ctx will be cancelled).
 	defer d.deregisterRuntimes()
+	if err := d.reconcileLocalAttempts(ctx); err != nil {
+		return err
+	}
 
 	// Start workspace sync loop to discover newly created workspaces.
 	go d.workspaceSyncLoop(ctx)
@@ -2347,7 +2354,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
 	go d.autoUpdateLoop(ctx)
-	go d.tokenRenewalLoop(ctx)
+	if !d.cfg.LocalControl {
+		go d.tokenRenewalLoop(ctx)
+	}
 	go d.environments.run(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
@@ -3288,6 +3297,9 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // a transient 5xx would silently flip the daemon into thinking the workspace
 // has zero profiles).
 func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string) string {
+	if d.cfg.LocalControl {
+		return ""
+	}
 	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Best-effort: never fail registration because profiles couldn't be
@@ -4551,7 +4563,9 @@ const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 // before creating their first workspace, and workspaceSyncLoop will
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
-	d.tryRenewToken(ctx)
+	if !d.cfg.LocalControl {
+		d.tryRenewToken(ctx)
+	}
 	err := d.syncWorkspacesFromAPI(ctx, false)
 	if d.startupMayProceedWithoutRuntimes(err) {
 		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
@@ -4780,6 +4794,10 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 	workspaces, err := d.client.ListWorkspaces(apiCtx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
+	}
+	if d.cfg.LocalControl && (len(workspaces) != 1 || workspaces[0].ID != d.cfg.LocalWorkspace) {
+		d.localFreeze()
+		return errors.New("invalid workbench workspace scope")
 	}
 	d.logger.Debug("workspace sync: fetched workspaces", "count", len(workspaces))
 
@@ -5798,7 +5816,7 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 func (d *Daemon) tryEnterClaim() bool {
 	d.claimMu.Lock()
 	defer d.claimMu.Unlock()
-	if d.pauseClaims {
+	if d.pauseClaims || (d.cfg.LocalControl && (!d.localGate.connected || !d.localGate.allowed)) {
 		return false
 	}
 	d.claimsInFlight++
@@ -6562,6 +6580,25 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// fires only after execenv.Prepare/Reuse has put env.WorkDir on disk,
 	// so consumers that read status==running can resolve the workdir path
 	// without racing the daemon's os.MkdirAll.
+	if err := d.checkLocalAttempt(task, false); err != nil {
+		terminalSummaryPhase = "failed"
+		taskLog.Warn("blocked unverified local attempt")
+		if d.terminalReports != nil {
+			if _, statErr := os.Stat(filepath.Join(d.terminalReports.dir, terminalReportFileName(task.ID))); statErr == nil {
+				d.signalTerminalReportReplay()
+				return
+			}
+		}
+		// A stale delivery must never fail a different claim by task ID.
+		return
+	}
+	if err := d.verifyWorkbenchTask(task, provider); err != nil {
+		terminalSummaryPhase = "failed"
+		if reportErr := d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: err.Error(), failureReason: "local_directory_error"}); reportErr != nil {
+			taskLog.Warn("could not report missing local authorization")
+		}
+		return
+	}
 	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
 	if abort {
 		terminalSummaryPhase = "cancelled"
@@ -6622,6 +6659,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 	}()
 
+	if err := d.verifyWorkbenchTask(task, provider); err != nil {
+		terminalSummaryPhase = "failed"
+		if reportErr := d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: err.Error(), failureReason: "local_directory_error"}); reportErr != nil {
+			taskLog.Warn("could not report missing local authorization")
+		}
+		return
+	}
 	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
 	// The run is over. The pre-completion status check below covers the rest
 	// of this function, and a live watcher would only answer the server's
@@ -7293,6 +7337,11 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 	}
 
+	if err := d.localDisposition(report.taskID, "pending"); err != nil {
+		// The execution intent already blocks replay. A full disk must not also
+		// prevent an online server from receiving the completed result.
+		d.logger.Error("persist local task phase; continuing with direct delivery", "task", report.taskID, "error", err)
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), terminalTaskReportTimeout)
 	defer cancel()
 	err := d.sendTerminalTaskReport(ctx, report, defaultTerminalRetrySchedule)
@@ -7306,6 +7355,10 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 			d.signalTerminalReportReplay()
 		}
 		return err
+	}
+	if err := d.localDisposition(report.taskID, "confirmed"); err != nil {
+		// The server accepted the report. Reconcile the stale intent on restart.
+		d.logger.Error("persist local acknowledgement", "task", report.taskID, "error", err)
 	}
 	if !persisted {
 		return nil
@@ -9739,7 +9792,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if supplementSupported {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityTaskSupplementV1)
 	}
-	taskSupplementNegotiated, err := d.client.StartTask(prepareCtx, task, taskCapabilities...)
+	if err := d.verifyWorkbenchTask(task, provider); err != nil {
+		return TaskResult{}, err
+	}
+	taskSupplementNegotiated, err := d.startTaskWithIntent(prepareCtx, task, taskCapabilities...)
 	if err != nil {
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)

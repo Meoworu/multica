@@ -323,7 +323,15 @@ func (d *Daemon) skippedAgentsSnapshot() map[string]string {
 // Returns the providers that were added, for logging and tests.
 func (d *Daemon) refreshAgentAvailability() []string {
 	current := d.agents()
-	probed := probeAgentCLIs()
+	probed := discoverLocalAgents()
+	if d.cfg.LocalControl {
+		d.agentsAvailable.Store(&probed)
+		for name := range current {
+			if _, present := probed[name]; !present {
+				d.localFreeze()
+			}
+		}
+	}
 
 	var gained []string
 	for name := range probed {
@@ -339,6 +347,9 @@ func (d *Daemon) refreshAgentAvailability() []string {
 	// Copy-on-write: build the union, then publish. Entries for providers we
 	// already knew about are preserved as-is so this never fights the pinned
 	// path / self-heal bookkeeping (resolvedPaths) for a running provider.
+	if d.cfg.LocalControl {
+		return gained
+	}
 	merged := make(map[string]AgentEntry, len(current)+len(gained))
 	for name, entry := range current {
 		merged[name] = entry

@@ -394,6 +394,8 @@
       "download_desktop": "Baixar aplicativo desktop",
       "harness_count_one": "{{count}} runtime",
       "harness_count_other": "{{count}} runtimes",
+      "rescan": "Detectar novamente",
+      "local_error": "Serviço local indisponível. Verifique a conexão.",
       "local_starting": "Iniciando o daemon local...",
       "local_empty_title": "Nenhuma CLI de agente encontrada nesta máquina",
       "local_empty_hint": "Instale uma CLI como Claude Code ou Codex e ela aparecerá aqui.",

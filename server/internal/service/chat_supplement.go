@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -41,6 +42,7 @@ func requeueChatTaskSupplements(ctx context.Context, q *db.Queries, task db.Agen
 		attr := attribution.DirectHumanRun(row.AuthorID, attribution.EvidenceChat, row.ChatSessionID)
 		source, _, evidenceKind, evidenceRef := attributionCreateParams(attr)
 		next, err := q.CreateChatTask(ctx, db.CreateChatTaskParams{
+			Workbench: os.Getenv("MULTICA_LOCAL_MODE") == "1",
 			// Only members create supplements; the requeued turn keeps the
 			// verified member stamp an explicit skill selection requires.
 			Context: []byte(`{"chat_input_actor_type":"member"}`), ID: dbid.NewV7(), AgentID: task.AgentID, RuntimeID: task.RuntimeID,

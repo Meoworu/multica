@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -255,6 +256,7 @@ func (s *TaskService) ReassignQueuedIssueTask(
 			result.Coalesced = true
 		case errors.Is(mergeErr, pgx.ErrNoRows):
 			created, createErr := qtx.CreateAgentTask(ctx, db.CreateAgentTaskParams{
+				Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 				ID:                   dbid.NewV7(),
 				AgentID:              targetAgentID,
 				RuntimeID:            targetAgent.RuntimeID,

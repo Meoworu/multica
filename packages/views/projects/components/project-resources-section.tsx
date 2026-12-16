@@ -72,10 +72,10 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import {
-  isDesktopShell,
+  isDesktopShell, isWorkbench,
   pickDirectory,
   useLocalDaemonStatus,
-  validateLocalDirectory,
+  validateLocalDirectory, confirmLocalDirectory, revokeLocalDirectory, cancelLocalDirectory,
   type LocalDaemonStatus,
   type ValidateLocalDirectoryResult,
 } from "../../platform";
@@ -417,7 +417,7 @@ function AddResourceMenu({
   };
 
   const addFolder = async () => {
-    if (!pending || !daemonId || saving) return;
+    if (!pending || !daemonId || !daemonReady || picking || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -430,7 +430,8 @@ function AddResourceMenu({
           execution_mode: pending.mode,
         },
       });
-      toast.success(t(($) => $.resources.toast_local_attached));
+      if (await confirmLocalDirectory(projectId, pending.path, pending.mode)) toast.success(t(($) => $.resources.toast_local_attached));
+      else toast.error(t(($) => $.resources.local_reauthorize));
       setPending(null);
     } catch (err) {
       // Keep the choice on screen: the likely failures (the one-per-machine
@@ -490,7 +491,7 @@ function AddResourceMenu({
       <Dialog
         open={pending !== null}
         onOpenChange={(open) => {
-          if (!open && !saving) setPending(null);
+          if (!open && !saving) { cancelLocalDirectory(); setPending(null); }
         }}
       >
         {pending && (
@@ -536,7 +537,7 @@ function AddResourceMenu({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setPending(null)}
+                onClick={() => { cancelLocalDirectory(); setPending(null); }}
                 disabled={saving}
               >
                 {t(($) => $.resources.mode_cancel)}
@@ -544,7 +545,7 @@ function AddResourceMenu({
               <Button
                 size="sm"
                 onClick={() => void addFolder()}
-                disabled={saving}
+                disabled={saving || picking || !daemonReady}
                 aria-busy={saving}
               >
                 {t(($) => $.resources.mode_add)}
@@ -786,6 +787,20 @@ function LocalFolderRow({
       }
       aside={
         <>
+          {current && !readOnly && isWorkbench() && (
+            <button type="button" className="text-caption underline" onClick={async () => {
+              try {
+                const picked = await pickDirectory();
+                if (picked.reason === "cancelled") return;
+                if (picked.path === path && await confirmLocalDirectory(resource.project_id, path, executionModeOf(resource.resource_ref))) {
+                  toast.success(t(($) => $.resources.toast_local_attached));
+                  return;
+                }
+              } catch { /* Show the same recovery action on IPC failure. */ }
+              cancelLocalDirectory();
+              toast.error(t(($) => $.resources.local_reauthorize));
+            }}>{t(($) => $.resources.local_authorize)}</button>
+          )}
           <MachineIcon className="size-3 shrink-0" />
           {machineTitle && <span className="truncate">{machineTitle}</span>}
           {machineTitle && machineNote && <span aria-hidden="true">·</span>}
@@ -854,6 +869,7 @@ function useRemoveResource(resource: ProjectResource) {
     if (deleteResource.isPending) return;
     try {
       await deleteResource.mutateAsync(resource.id);
+      if (isLocalDirectoryRef(resource)) await revokeLocalDirectory(resource.id);
       toast.success(t(($) => $.resources.toast_removed));
     } catch (err) {
       toast.error(errorMessage(err, t(($) => $.resources.toast_remove_failed)));
@@ -1192,7 +1208,8 @@ function ExecutionModeChip({
         // replaces the whole ref, it does not deep-merge.
         data: { resource_ref: { ...ref, execution_mode: next } },
       });
-      toast.success(t(($) => $.resources.toast_local_mode_updated));
+      if (isWorkbench()) toast.info(t(($) => $.resources.local_reauthorize));
+      else toast.success(t(($) => $.resources.toast_local_mode_updated));
       setOpen(false);
     } catch (err) {
       // The most likely failure is the server's daemon-version gate; closing

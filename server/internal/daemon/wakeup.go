@@ -146,6 +146,8 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 	// from a previous connection cannot keep them silenced past disconnect.
 	defer d.clearWSHeartbeatAcks()
 
+	d.localConnection(true)
+	defer d.localConnection(false)
 	d.logger.Info("task wakeup websocket connected", "runtimes", len(runtimeIDs))
 	d.signalTaskWakeup(taskWakeups, "")
 	// A healthy reconnect is the strongest signal that a terminal callback

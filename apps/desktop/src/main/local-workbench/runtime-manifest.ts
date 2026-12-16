@@ -25,7 +25,7 @@ export function parseManifest(raw: unknown, system: string) {
     names.add(c.name);
     return { name: c.name, path: c.path, version: c.version, source: c.source, license: c.license, sha256: c.sha256 };
   });
-  for (const name of ["colima", "limactl", "docker", "docker-compose"]) valid(components.some(c => c.name === name && c.path === "bin/" + name));
+  for (const name of ["colima", "limactl", "docker", "docker-compose", "multica"]) valid(components.some(c => c.name === name && c.path === "bin/" + name));
   const d = raw.disk;
   valid(object(d) && typeof d.url === "string" && /^https:\/\/github\.com\/abiosoft\/colima-core\/releases\/download\/v[\d.]+\/[\w.-]+\.raw\.gz$/.test(d.url)
     && typeof d.bytes === "number" && Number.isSafeInteger(d.bytes) && d.bytes > 0

@@ -594,3 +594,23 @@ func TestRunBatchPollerReleasesSlotAfterTerminalRetryExhaustion(t *testing.T) {
 		t.Fatalf("pending reports = %+v, want only exhausted task t1", items)
 	}
 }
+
+func TestWorkbenchOnlineReportSurvivesUnavailableLocalState(t *testing.T) {
+	root := t.TempDir()
+	blocked := filepath.Join(root, "blocked")
+	if err := os.WriteFile(blocked, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(Config{LocalControl: true, LocalStateDir: blocked, WorkspacesRoot: blocked, DaemonID: "fixture", ServerBaseURL: "https://example.test"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	calls := 0
+	d.terminalReportSend = func(_ context.Context, report terminalTaskReport, _ []time.Duration) error {
+		calls++
+		if report.output != "finished" {
+			t.Fatal("lost output")
+		}
+		return nil
+	}
+	if err := d.reportTerminalTask(t.Context(), terminalTaskReport{kind: terminalTaskReportComplete, taskID: "fixture", output: "finished"}); err != nil || calls != 1 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}

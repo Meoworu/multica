@@ -394,6 +394,8 @@
       "download_desktop": "Télécharger l'application de bureau",
       "harness_count_one": "{{count}} runtime",
       "harness_count_other": "{{count}} runtimes",
+      "rescan": "Relancer la détection",
+      "local_error": "Service local indisponible. Vérifiez la connexion.",
       "local_starting": "Démarrage du démon local…",
       "local_empty_title": "Aucun CLI d'agent trouvé sur cette machine",
       "local_empty_hint": "Installez une CLI comme Claude Code ou Codex et elle apparaîtra ici.",

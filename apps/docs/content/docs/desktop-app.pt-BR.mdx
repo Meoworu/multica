@@ -244,7 +244,7 @@ Adicione essas exclusões somente se você instalou o Multica a partir da [pági
 
 ## Compilação local de desenvolvimento
 
-A versão de teste interno requer um Mac com Apple silicon e macOS 13 ou posterior. Inclui Colima e ferramentas de contêiner, sem exigir Docker Desktop ou Homebrew. A primeira execução baixa e verifica uma imagem Linux do GitHub. Depois, é possível abrir o aplicativo offline. Sair encerra a máquina virtual dedicada. Importe um backup compatível para recuperar o espaço de trabalho anterior. Se o dispositivo bloquear assinaturas ad hoc, fale com o administrador.
+A versão de teste interno requer um Mac com Apple silicon e macOS 13 ou posterior. Inclui Colima e ferramentas de contêiner, sem exigir Docker Desktop ou Homebrew. O aplicativo verifica localmente a imagem Linux incluída e funciona offline desde a primeira execução. Sair encerra a máquina virtual dedicada. Importe um backup compatível para recuperar o espaço de trabalho anterior. Se o dispositivo bloquear assinaturas ad hoc, fale com o administrador.
 
 `pnpm --filter @multica/desktop package:local --smoke`
 
@@ -255,3 +255,5 @@ A edição local abre o espaço automaticamente e recupera sessões expiradas se
 A recuperação da sessão mantém o espaço atual quando ele continua acessível. Stop Services e o encerramento do aplicativo cancelam a recuperação automática; selecione Start / Retry para iniciar os serviços novamente.
 
 Na primeira inicialização, o aplicativo cria uma conta de proprietário local e um espaço de trabalho vazio. Ao reabrir, ele acessa o último espaço usado se você ainda tiver permissão. O menu da conta não oferece a opção de sair. Após um backup, o aplicativo aguarda os dois serviços locais ficarem prontos para restaurar a sessão.
+
+O Multica Local detecta Codex CLI e Claude Code neste Mac. Instale a ferramenta, faça login e repita a busca ao criar o agente. A ferramenta pode precisar de internet. Vincule uma pasta nos recursos do projeto. Edite os arquivos diretamente ou use uma worktree do Git para manter as alterações em outra branch. Após restaurar o backup ou mudar o modo de execução, selecione a pasta novamente. Ao sair, aguarde ou cancele as tarefas ou volte ao espaço de trabalho.

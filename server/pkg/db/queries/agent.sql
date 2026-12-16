@@ -432,7 +432,18 @@ SELECT
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', sqlc.narg(workflow_handoff_revision)::bigint)
         ELSE '{}'::jsonb
-    END, '{}'::jsonb),
+    END || CASE WHEN sqlc.arg(workbench)::boolean AND NOT COALESCE(sqlc.narg('is_leader_task')::boolean, FALSE)
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM issue i
+            JOIN project_resource pr ON pr.project_id = i.project_id AND pr.workspace_id = i.workspace_id
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = i.workspace_id
+            WHERE i.id = sqlc.narg(issue_id) AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END, '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(runtime_mcp_overlay),
@@ -485,7 +496,18 @@ SELECT
     jsonb_strip_nulls(jsonb_build_object(
         'head_sha', NULLIF(COALESCE(sqlc.narg('head_sha')::text, ''), ''),
         'channel_issue_media_pending', TRUE
-    )),
+    )) || CASE WHEN sqlc.arg(workbench)::boolean AND NOT COALESCE(sqlc.narg('is_leader_task')::boolean, FALSE)
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM issue i
+            JOIN project_resource pr ON pr.project_id = i.project_id AND pr.workspace_id = i.workspace_id
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = i.workspace_id
+            WHERE i.id = sqlc.narg(issue_id) AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END,
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(runtime_mcp_overlay),
@@ -549,7 +571,18 @@ INSERT INTO agent_task_queue (
     id
 )
 SELECT
-    sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued', sqlc.arg(priority), sqlc.narg(context),
+    sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued', sqlc.arg(priority), sqlc.narg(context)::jsonb ||
+    CASE WHEN sqlc.arg(workbench)::boolean
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM project_resource pr
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = pr.workspace_id
+            WHERE pr.project_id = sqlc.narg(project_id)::uuid AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END,
     sqlc.narg(usage_squad_id),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),

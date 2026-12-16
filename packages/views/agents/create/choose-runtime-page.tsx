@@ -41,6 +41,9 @@ export interface ChooseRuntimePageProps {
   hasLocalMachine?: boolean;
   /** The bundled daemon is starting and has not registered yet. */
   bootstrapping?: boolean;
+  localTools?: string[];
+  localError?: boolean;
+  onRescan?: () => Promise<void>;
 }
 
 /**
@@ -52,7 +55,7 @@ export function ChooseRuntimePage({
   localDaemonId = null,
   localMachineName = null,
   hasLocalMachine = false,
-  bootstrapping = false,
+  bootstrapping = false, localTools, localError, onRescan,
 }: ChooseRuntimePageProps = {}) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
@@ -76,7 +79,9 @@ export function ChooseRuntimePage({
   });
 
   const groups = useMemo(() => {
-    const machines = buildRuntimeMachines(runtimes, {
+    const visible = localTools && localDaemonId ? runtimes.filter(rt => rt.daemon_id !== localDaemonId ||
+      (!localError && !bootstrapping && localTools.includes(rt.provider))) : runtimes;
+    const machines = buildRuntimeMachines(visible, {
       now: Date.now(),
       localDaemonId,
       localMachineName,
@@ -84,7 +89,7 @@ export function ChooseRuntimePage({
       ensureLocalMachine: hasLocalMachine,
     });
     return buildRuntimeChoiceGroups(machines, currentUserId);
-  }, [runtimes, localDaemonId, localMachineName, currentUserId, hasLocalMachine]);
+  }, [runtimes, localDaemonId, localMachineName, currentUserId, hasLocalMachine, localTools, localError, bootstrapping]);
 
   const member = members.find((m) => m.user_id === currentUserId);
   const canManage = member?.role === "owner" || member?.role === "admin";
@@ -245,6 +250,8 @@ export function ChooseRuntimePage({
             <RuntimeChoiceList
               local={groups.local}
               localAvailable={hasLocalMachine}
+              localError={localError}
+              onRescan={onRescan ? () => { void onRescan().catch(() => undefined).finally(() => qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) })); } : undefined}
               localStarting={bootstrapping}
               remotes={groups.remotes}
               hiddenRemoteCount={groups.hiddenRemoteCount}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -81,6 +82,7 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	}
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+		Workbench:            os.Getenv("MULTICA_LOCAL_MODE") == "1",
 		ID:                   dbid.NewV7(),
 		AgentID:              session.AgentID,
 		RuntimeID:            agent.RuntimeID,

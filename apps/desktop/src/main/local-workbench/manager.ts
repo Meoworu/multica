@@ -13,6 +13,14 @@ import { localRequest } from "./request";
 export class ChallengeUnavailable extends Error {}
 
 export class LocalManager {
+  readonly capability: import("../../shared/local-workbench").LocalCapability = { state: "unavailable", canClaim: false };
+
+  async runCurrent(operation: () => Promise<void>, current: () => boolean, wait = false) {
+    await this.exclusive(async () => {
+      if (current()) await operation();
+    }, { wait });
+  }
+
   readonly diagnostics: string[] = [];
   state: "stopped" | "starting" | "ready" | "maintenance" | "error" = "stopped";
   private relays: LoopbackRelay[] = [];

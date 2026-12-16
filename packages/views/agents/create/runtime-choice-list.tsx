@@ -502,6 +502,8 @@ export interface RuntimeChoiceListProps {
   local: DeviceOption | null;
   /** False on web, where no harness can run on the device in use. */
   localAvailable: boolean;
+  localError?: boolean;
+  onRescan?: () => void;
   localStarting: boolean;
   remotes: DeviceOption[];
   hiddenRemoteCount: number;
@@ -527,7 +529,7 @@ export interface RuntimeChoiceListProps {
  */
 export function RuntimeChoiceList({
   local,
-  localAvailable,
+  localAvailable, localError, onRescan,
   localStarting,
   remotes,
   hiddenRemoteCount,
@@ -605,6 +607,14 @@ export function RuntimeChoiceList({
             title={t(($) => $.creation_studio.runtime_step.groups.machines)}
             count={matchedDevices.length}
           />
+          {onRescan && !searching ? (
+            <div className={cn(ROW, "min-h-10 justify-end text-label")}>
+              {localError && <span role="status">{t(($) => $.creation_studio.runtime_step.local_error)}</span>}
+              <button type="button" className="text-brand" disabled={localStarting} onClick={onRescan}>
+                {t(($) => $.creation_studio.runtime_step.rescan)}
+              </button>
+            </div>
+          ) : null}
           {showWebRow ? (
             <div className={cn(ROW, "min-h-12 py-2")}>
               <Tile>

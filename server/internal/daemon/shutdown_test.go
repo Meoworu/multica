@@ -24,3 +24,20 @@ func TestShutdownCleanupWait(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkbenchControlLost(t *testing.T) {
+	d := &Daemon{cfg: Config{LocalControl: true}}
+	d.localConnection(true)
+	if !d.localResume(d.localStatus().Generation) {
+		t.Fatal("resume")
+	}
+	d.activeTasks.Add(1)
+	d.localFreeze()
+	if d.tryEnterClaim() || d.localStatus().Active != 1 {
+		t.Fatal("busy daemon must freeze")
+	}
+	d.cleanupUnconfirmed.Store(true)
+	if d.localResume(d.localStatus().Generation) || d.ShutdownCleanupConfirmed() {
+		t.Fatal("unconfirmed cleanup")
+	}
+}

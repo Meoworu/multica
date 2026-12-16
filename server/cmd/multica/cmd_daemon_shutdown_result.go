@@ -10,8 +10,9 @@ import (
 )
 
 type daemonShutdownResult struct {
-	PID              int  `json:"pid"`
-	CleanupConfirmed bool `json:"cleanup_confirmed"`
+	BootSession      string `json:"boot_session,omitempty"`
+	PID              int    `json:"pid"`
+	CleanupConfirmed bool   `json:"cleanup_confirmed"`
 }
 
 func daemonShutdownResultPath(profile string) string {
@@ -21,6 +22,9 @@ func daemonShutdownResultPath(profile string) string {
 // Written only while the daemon holds the profile lock, first as unconfirmed
 // at startup, then with the final cleanup outcome before releasing the lock.
 func writeDaemonShutdownResult(profile string, result daemonShutdownResult) error {
+	if os.Getenv("MULTICA_WORKBENCH_CONTROL") == "1" {
+		result.BootSession = os.Getenv("MULTICA_WORKBENCH_BOOT")
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err

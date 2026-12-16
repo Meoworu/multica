@@ -2,6 +2,7 @@
 
 import { GitBranch, Pencil, TriangleAlert } from "@multica/ui/icons";
 import type { LocalDirectoryExecutionMode } from "@multica/core/types";
+import { isWorkbench } from "../../platform/local-directory";
 import { useT } from "../../i18n/use-t";
 
 /**
@@ -52,6 +53,7 @@ export function LocalDirectoryModeOptions({
 
   return (
     <div className="flex flex-col gap-2">
+      {isWorkbench() && <p className="text-caption text-muted-foreground">{t(($) => $.resources.local_tool_notice)}</p>}
       <ModeOption
         icon={<Pencil className="size-4" />}
         title={t(($) => $.resources.mode_in_place_title)}

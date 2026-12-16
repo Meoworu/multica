@@ -1,8 +1,15 @@
-import { app, BrowserWindow, dialog, Menu, session } from "electron";
-import { join } from "node:path";
-import { mkdir, readFile } from "node:fs/promises";
+import { startupURL, renderStatus, startupFailure, startupStatus } from "./startup-page";
+import { ipcMain, app, BrowserWindow, dialog, Menu, session } from "electron";
+import { fileURLToPath } from "node:url";
+import { localRequest } from "./request";
+import { z } from "zod";
+import { bindLocalIPC } from "./local-ipc";
+import { DaemonSupervisor } from "./daemon-supervisor";
+import { validateLocalDirectory } from "../local-directory";
+import { basename, dirname, join, sep } from "node:path";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
-import { newInstance, parseRelease, loadInstance, type LocalRelease } from "./config";
+import { serviceSnapshot, newInstance, parseRelease, loadInstance, type LocalRelease } from "./config";
 import { Bootstrap } from "./bootstrap";
 import { ChallengeUnavailable, LocalManager } from "./manager";
 import { backup } from "./backup";
@@ -21,6 +28,84 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let window: BrowserWindow | undefined;
 let manager: LocalManager | undefined;
+let daemon: DaemonSupervisor | undefined;
+let localCookies: string[] = [];
+let workspaceId = "";
+let workspacePath = "";
+class StopCancelled extends Error {}
+async function pauseDaemon(shutdown = false) {
+  if (daemon && !await daemon.stop(shutdown)) throw new StopCancelled();
+}
+async function decideTasks(tasks: Record<string, string>) {
+  const { response } = await dialog.showMessageBox({
+    type: "warning", message: "Local tasks are still running",
+    detail: Object.entries(tasks).map(([id, state]) => id + " · " + state).join("\n"),
+    buttons: ["Wait for completion", exiting ? "Cancel tasks and quit" : "Cancel tasks and continue", "Return to workspace"],
+    defaultId: 2, cancelId: 2,
+  });
+  return response === 0 ? "wait" as const : response === 1 ? "cancel" as const : "return" as const;
+}
+async function localAction(name: string, value: unknown) {
+  const current = manager;
+  if (name === "status" && current && current.instance.release.head !== release.head)
+    return {state:"disconnected",tools:[]};
+  if (!current || !daemon || !servicesRequested || exiting || stopping || removing || current.state !== "ready") return;
+  if (current.instance.release.head !== release.head) return;
+  if (name === "status") return daemon.status;
+  const grants = daemon.grants;
+  if (name === "pick" && grants && window) {
+    const pick = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
+    if (pick.canceled || !pick.filePaths[0] || grants !== daemon.grants) return { ok:false, reason:"cancelled" };
+    const path = await grants.select(pick.filePaths[0]);
+    const base = await realpath(app.getPath("userData"));
+    if (path === base || path.startsWith(base + sep)) {
+      grants.cancel();
+      return {ok:false,reason:"error"};
+    }
+    return {ok:true,path,basename:basename(path)};
+  }
+  if (name === "validate" && typeof value === "string" && await grants?.selected(value)) return validateLocalDirectory(value);
+  if (name === "confirm") return daemon.confirm(value);
+  if (name === "cancel") return grants?.cancel();
+  if (name === "revoke" && typeof value === "string") return grants?.revoke(value);
+  const rescan = name === "rescan";
+  if (rescan || (name === "workspace" && typeof value === "string" && /^[a-f0-9-]{36}$/.test(value))) {
+    const url = window?.webContents.getURL();
+    const supervisor = daemon;
+    await current.exclusive(async () => {
+      if (!url || window?.webContents.getURL() !== url || current.state !== "ready" || !servicesRequested) return;
+      const path = new URL(url).pathname;
+      const slug = path.split("/")[1];
+      if (!rescan && workspaceId === value && supervisor.status.workspaceId === value &&
+          workspacePath.split("/")[1] === slug) return;
+      try {
+        const response = await localRequest(current.apiURL + "/api/workspaces", {
+          headers: { Cookie: localCookies.map(c => c.split(";")[0]).join("; ") },
+        });
+        if (!response.ok) throw new Error("Cannot verify workspace");
+        const visible = z.array(z.object({ id: z.string().uuid(), slug: z.string() })).parse(await response.json());
+        const target = visible.find(w => w.slug === slug && (rescan || w.id === value));
+        if (!target) throw new Error("Workspace unavailable");
+        if (window?.webContents.getURL() !== url || !servicesRequested) return;
+        if (rescan && supervisor.status.workspaceId === target.id) {
+          await supervisor.rescan(target.id);
+        } else {
+          await supervisor.connect(current, localCookies, target.id);
+        }
+        workspaceId = target.id;
+        workspacePath = path;
+      } catch {
+        if (window?.webContents.getURL() === url && workspacePath.split("/")[1] !== slug &&
+            (!supervisor.status.workspaceId || supervisor.status.workspaceId === workspaceId)) {
+          await window?.loadURL(current.url + workspacePath);
+        } else {
+          current.note("Workspace daemon unavailable");
+        }
+        if (rescan) throw new Error("Cannot rescan this workspace");
+      }
+    }, {wait:true});
+  }
+}
 let release: LocalRelease;
 let exiting = false;
 let servicesRequested = true;
@@ -34,7 +119,11 @@ let machineStopped = false;
 let removing = false;
 let stopping: Promise<void> | undefined;
 let phase = "Preparing local workspace";
-function progress(message: string) {
+function progress(message: string, status = startupStatus(message)) {
+  const contents = window?.webContents;
+  if (contents?.getURL() === startupURL) {
+    void contents.executeJavaScript(renderStatus(status)).catch(() => { /* Window navigated or closed. */ });
+  }
   phase = message;
   window?.setTitle?.("Multica Local — " + message);
   const percent = message.match(/(\d+)%$/);
@@ -43,13 +132,18 @@ function progress(message: string) {
 const bootstrap = new Bootstrap(app.getPath("userData"), resources, progress);
 
 function showError(error: unknown): void {
+  if (error instanceof StopCancelled) return;
   dialog.showErrorBox("Multica Local", error instanceof Error && !/[/\\]|postgres:|secret=|token=/i.test(error.message.replace("Start / Retry","Retry").replace("Start / Stop","Stop")) ? error.message : "Local operation failed. Check permissions, installation and free space, then retry.");
 }
 
 function action(operation: (current: LocalManager) => Promise<void>, waitForMaintenance = false): void {
-  if (stopping || exiting || removing) return;
+  if (starting || stopping || exiting || removing) return;
   if (!manager) { showError(new Error("Choose Start / Retry to start the local machine.")); return; }
-  void manager.exclusive(() => operation(manager!), { wait: waitForMaintenance }).catch(showError);
+  const current = manager;
+  const generation = recoveryGeneration;
+  void current.runCurrent(() => operation(current),
+    () => current === manager && generation === recoveryGeneration && !exiting && !stopping,
+    waitForMaintenance).catch(showError);
 }
 
 function cancelRecovery(): void {
@@ -115,7 +209,32 @@ async function openWorkspace(
   if (!canOpen()) return;
   const initialized = await initializeBlankWorkspace(current, cookies, undefined, preferredWorkspaceSlug);
   if (!canOpen()) return;
+  if (bootstrap.installationId) {
+    daemon ??= new DaemonSupervisor(app.getPath("userData"), bootstrap.installationId, join(resources, "runtime/bin/multica"), decideTasks);
+    workspaceId = initialized.workspaceId;
+    workspacePath = initialized.path;
+    localCookies = cookies;
+  }
+  if (bootstrap.installationId && current.instance.release.head !== release.head)
+    current.note("Use Upgrade to Bundled Version to enable local tools.");
   await window?.loadURL(`${current.url}${initialized.path}`);
+  if (canOpen() && daemon && bootstrap.installationId && current.instance.release.head === release.head) {
+    void daemon.connect(current, cookies, initialized.workspaceId).catch(() => current.note("Local daemon unavailable"));
+  }
+}
+
+async function replaceInstance(current: LocalManager, operation: () => Promise<void>) {
+  const previous = current.instance.id;
+  await pauseDaemon();
+  try {
+    await operation();
+  } catch (error) {
+    if (!exiting && servicesRequested && !current.needsRecovery && current.state === "ready" &&
+        current.instance.id === previous && current.instance.release.head === release.head) {
+      await daemon?.connect(current, localCookies, workspaceId).catch(() => current.note("Local daemon unavailable"));
+    }
+    throw error;
+  }
 }
 
 async function selectBackupPath(): Promise<string | undefined> {
@@ -131,8 +250,20 @@ function menu(): void {
         void shutdown().catch(showError);
       } },
       { label: "Status", click: () => {
-        void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nVersion: ${manager.instance.release.version}` : phase });
+        const active = manager && serviceSnapshot(bootstrap.installationId ?? "", manager.instance, release);
+        void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nService: ${active?.serviceVersion}\nBundle: ${active?.bundledVersion}` : phase });
       } },
+      { label: "Review Local Tasks…", click: () => action(async () => {
+        const count = await daemon?.reviewTasks(async (id, phase, eligible) => {
+          const result = await dialog.showMessageBox({
+            type:"warning",message:"Local task · "+phase,
+            detail:id+"\nCheck existing file changes before starting another run.",
+            buttons:eligible ? ["Close","Retry as a new run"] : ["Close"],cancelId:0,defaultId:0,
+          });
+          return result.response === 1;
+        });
+        if (!count) await dialog.showMessageBox({message:"No local tasks awaiting review in this workspace."});
+      }) },
       { label: "Diagnostics", click: () => {
         void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: manager?.diagnostics.join("\n") || "No lifecycle events recorded." });
       } },
@@ -152,7 +283,12 @@ function menu(): void {
         const path = await selectBackupPath();
         if (!path) return;
         const active = () => !exiting && servicesRequested;
-        await backup(current, path, true, active);
+        await pauseDaemon();
+        try { await backup(current, path, true, active); }
+        finally {
+          if (active() && current.state === "ready" && current.instance.release.head === release.head)
+            await daemon?.connect(current, localCookies, workspaceId);
+        }
         if (active()) await dialog.showMessageBox({ message: "Backup completed", detail: "The backup bundle contains private data and keys. Store it securely." });
       }) },
       { label: "Restore Backup…", click: () => action(async (current) => {
@@ -162,7 +298,7 @@ function menu(): void {
         if (confirmation.response !== 1) return;
         servicesRequested = true;
         await ensureMachine();
-        await restore(current, selected.filePaths[0], release);
+        await replaceInstance(current, () => restore(current, selected.filePaths[0], release));
         await session.defaultSession.clearStorageData();
         await signIn(current);
       }) },
@@ -173,7 +309,7 @@ function menu(): void {
         servicesRequested = true;
         const last = await lastWorkspace(current);
         await ensureMachine();
-        await upgrade(current, path, release);
+        await replaceInstance(current, () => upgrade(current, path, release));
         await session.defaultSession.clearStorageData();
         await signIn(current, last);
       }) },
@@ -183,6 +319,7 @@ function menu(): void {
         if (result.response === 2) {
           const confirm = await dialog.showMessageBox({ type: "warning", message: "Permanently delete all local workbench data?", buttons: ["Cancel", "Delete All Local Data"], defaultId: 0, cancelId: 0 });
           if (confirm.response !== 1) return;
+          await pauseDaemon();
           cancelRecovery();
           await ensureMachine();
           removing = true;
@@ -194,7 +331,7 @@ function menu(): void {
             });
             await session.defaultSession.clearStorageData();
           } finally { removing = false; }
-        } else { cancelRecovery(); if (!machineStopped) await removeInstallation(current, "keep", () => bootstrap.stop()); }
+        } else { await pauseDaemon(); cancelRecovery(); if (!machineStopped) await removeInstallation(current, "keep", () => bootstrap.stop()); }
         exiting = true; app.quit();
       }) },
       { type: "separator" },
@@ -224,6 +361,11 @@ function shutdown(): Promise<void> {
     await starting?.catch(() => undefined);
     const current = manager;
     await current?.exclusive(async () => {
+      try { await pauseDaemon(true); }
+      catch (error) {
+        if (error instanceof StopCancelled) servicesRequested = true;
+        throw error;
+      }
       if (!machineStopped) await current.stop();
     }, { wait: true });
     // The VM may already be running even when engine validation was cancelled.
@@ -300,14 +442,17 @@ async function start(): Promise<void> {
       await ensureMachine();
       controller.signal.throwIfAborted();
       await manager!.start({ signal: controller.signal });
+      controller.signal.throwIfAborted();
       progress("Opening workspace");
       await signIn(manager!, await lastWorkspace(manager!));
     });
   })();
-  try { await starting; if (manager?.state === "ready") progress("Ready"); }
+  try { await starting; if (!controller.signal.aborted && manager?.state === "ready") progress("Ready"); }
   catch (error) {
-    progress("Startup incomplete. Choose Start / Retry");
     if (exiting || !servicesRequested) return;
+    const failure = startupFailure(error);
+    if (window && window.webContents.getURL() !== startupURL) await window.webContents.loadURL(startupURL);
+    progress(failure.message, failure);
     if (manager?.state === "error") await manager.stop();
     if (!manager || manager.state === "stopped") {
       await bootstrap.stop();
@@ -343,6 +488,7 @@ app.on("before-quit", (event) => {
   exiting = true;
   void shutdown().then(() => app.exit(0), (error) => {
     exiting = false;
+    if (error instanceof StopCancelled) return;
     progress("Shutdown incomplete. Retry Stop or Quit.");
     showError(error);
   });
@@ -354,7 +500,7 @@ void app.whenReady().then(async () => {
   preferences = await onlinePreferences(root);
   if (exiting) return;
   await session.defaultSession.setProxy({ mode: "direct" });
-  // This partition has no cloud session, updater, agent runtime or external navigation.
+  // This partition has no cloud session, updater or external navigation.
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     try {
       const url = new URL(details.url);
@@ -363,9 +509,16 @@ void app.whenReady().then(async () => {
       callback({ cancel: !allowed && !["data:", "blob:"].includes(url.protocol) });
     } catch { callback({ cancel: true }); }
   });
-  window = new BrowserWindow({ width: 1280, height: 860, title: "Multica Local", webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  window = new BrowserWindow({ width: 1280, height: 860, title: "Multica Local", webPreferences: { preload: join(dirname(fileURLToPath(import.meta.url)), "../preload/local.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  bindLocalIPC(ipcMain, window, () => manager?.url, localAction);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, url) => {
+    if (window?.webContents.getURL() === startupURL) {
+      event.preventDefault();
+      if (url === "multica-local:retry") void start().catch(showError);
+      if (url === "multica-local:cancel") void shutdown().catch(showError);
+      return;
+    }
     const target = new URL(url);
     if (!manager || target.origin !== manager.url) { event.preventDefault(); return; }
     if (target.pathname === "/__local/session-recovery" || target.pathname === "/login") {
@@ -373,7 +526,11 @@ void app.whenReady().then(async () => {
       void recoverSession();
     }
   });
-  window.on("closed", () => { window = undefined; app.quit(); });
+  window.on("close", event => {
+    if (daemon && !exiting) { event.preventDefault(); app.quit(); }
+  });
+  window.on("closed", () => { daemon?.grants?.cancel(); window = undefined; app.quit(); });
   menu();
+  await window.webContents.loadURL(startupURL);
   await start();
 }).catch(showError);

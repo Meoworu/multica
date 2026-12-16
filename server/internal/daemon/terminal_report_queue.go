@@ -99,6 +99,9 @@ func newTerminalReportStore(cfg Config) *terminalReportStore {
 		return nil
 	}
 	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
+	if cfg.LocalControl {
+		identity += "\x00" + cfg.LocalStateDir
+	}
 	sum := sha256.Sum256([]byte(identity))
 	namespace := hex.EncodeToString(sum[:16])
 	root := filepath.Join(cfg.WorkspacesRoot, ".pending-terminal-reports", "v1")
@@ -247,6 +250,10 @@ func (s *terminalReportStore) enqueue(report terminalTaskReport) error {
 // rename. Callers hold the store mutex. Temp files use the task-derived prefix
 // so startup recovery can validate where an interrupted write belonged.
 func writeTerminalReportRecord(dir, name string, record persistedTerminalTaskReport) error {
+	return writeDurableRecord(dir, name, record)
+}
+
+func writeDurableRecord(dir, name string, record any) error {
 	body, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode terminal report: %w", err)
@@ -758,7 +765,10 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				err := d.sendTerminalTaskReport(ctx, item.report, nil)
 				quarantined := false
 				if err == nil {
-					err = d.terminalReports.acknowledge(item)
+					err = d.localDisposition(item.report.taskID, "confirmed")
+					if err == nil {
+						err = d.terminalReports.acknowledge(item)
+					}
 				} else {
 					quarantined = d.handleTerminalReportDeliveryError(ctx, item, err)
 				}

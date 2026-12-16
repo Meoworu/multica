@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 
@@ -182,7 +183,8 @@ func requireWorktreeCapableDaemon(w http.ResponseWriter, r *http.Request, q *db.
 		return true
 	}
 	var ref localDirectoryRef
-	if err := json.Unmarshal(normalizedRef, &ref); err != nil || ref.ExecutionMode != localDirectoryModeWorktree {
+	local := os.Getenv("MULTICA_LOCAL_MODE") == "1"
+	if err := json.Unmarshal(normalizedRef, &ref); err != nil || (!local && ref.ExecutionMode != localDirectoryModeWorktree) {
 		return true
 	}
 
@@ -193,6 +195,26 @@ func requireWorktreeCapableDaemon(w http.ResponseWriter, r *http.Request, q *db.
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime capabilities")
 		return false
+	}
+	if local {
+		user, ok := requireUserID(w, r)
+		if !ok {
+			return false
+		}
+		owned := false
+		for _, rt := range runtimes {
+			if rt.DaemonID.String == ref.DaemonID && rt.OwnerID.Valid && uuidToString(rt.OwnerID) == user {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			writeError(w, http.StatusForbidden, "local machine is not available in this workspace")
+			return false
+		}
+		if ref.ExecutionMode != localDirectoryModeWorktree {
+			return true
+		}
 	}
 	// Same signal the claim gate uses: what the daemon advertised, recorded on
 	// its runtime row at registration. Version numbers cannot answer this — a

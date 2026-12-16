@@ -422,6 +422,8 @@
       "download_desktop": "Скачать приложение",
       "harness_count_one": "{{count}} среда выполнения",
       "harness_count_other": "{{count}} среды выполнения",
+      "rescan": "Повторить поиск",
+      "local_error": "Локальная служба недоступна. Проверьте подключение.",
       "local_starting": "Запуск локального демона…",
       "local_empty_title": "На этой машине не найдены CLI агентов",
       "local_empty_hint": "Установите CLI, например Claude Code или Codex, и он появится здесь.",

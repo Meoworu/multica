@@ -2,6 +2,7 @@ package execenv
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -2426,4 +2427,26 @@ func TestIsolatedPrepareKeepsTheReadOnlyBranchDrop(t *testing.T) {
 	if _, err := gitTry(t, repo, "rev-parse", "--verify", "agent/j/mul-6881"); err == nil {
 		t.Error("a turn that changed nothing left its branch behind")
 	}
+}
+
+func TestWorkbenchEditingModes(t *testing.T) {
+	source := newTestRepo(t)
+	control := t.TempDir()
+	digest := func(dir string) [32]byte {
+		return sha256.Sum256([]byte(readFile(t, filepath.Join(dir, "tracked.txt"))))
+	}
+	edit := func(dir, body string) { writeFile(t, filepath.Join(dir, "tracked.txt"), body) }
+	edit(control, "untouched")
+	before, other := digest(source), digest(control)
+	edit(source, "in place")
+	edited := digest(source)
+	if before == edited || digest(control) != other {
+		t.Fatal("wrong in-place destination")
+	}
+	wt := prepareForTest(t, source)
+	edit(wt.Path, "isolated")
+	if digest(wt.Path) == edited || digest(source) != edited || digest(control) != other {
+		t.Fatal("worktree changed the source or control")
+	}
+	t.Logf("before=%x in_place=%x worktree=%x control=%x", before, edited, digest(wt.Path), other)
 }

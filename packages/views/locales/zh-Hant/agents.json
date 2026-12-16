@@ -379,6 +379,8 @@
       "web_local_title": "透過桌面應用程式使用這台電腦上的執行時",
       "download_desktop": "下載桌面端",
       "harness_count_other": "{{count}} 個執行時",
+      "rescan": "重新偵測",
+      "local_error": "本機背景服務無法使用，請檢查連線後重試。",
       "local_starting": "正在啟動本機守護程序…",
       "local_empty_title": "這台機器上未偵測到 AI 代理 CLI",
       "local_empty_hint": "安裝 Claude Code、Codex 等 CLI 後，會出現在這裡。",

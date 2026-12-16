@@ -15,11 +15,12 @@ export function runtimeEnv(home: string, tools: string) {
     PATH: join(tools, "bin") + ":/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8"
   };
 }
-export function runtimeArgs(profile: string, shared: string, disk: string, fresh: boolean) {
+export function runtimeArgs(profile: string, shared: string, disk: string | undefined, fresh: boolean) {
   if (/[,:\r\n"]/.test(shared)) throw new Error("Unsupported sharing path. Check the local data directory.");
   return ["start", "--profile", profile, "--runtime", "docker", "--activate=false", "--ssh-config=false",
-    "--vm-type", "vz", "--mount-type", "virtiofs", "--mount", shared + ":w", "--disk-image", disk,
-    ...(fresh ? ["--cpu", "2", "--disk", "30", "--memory", "4"] : [])];
+    "--vm-type", "vz", "--mount-type", "virtiofs", "--mount", shared + ":w", ...(fresh && disk ? ["--disk-image", disk] : []),
+    // Resolve Lima's bootstrap hostname locally even when the host DNS is offline.
+    ...(fresh ? ["--dns-host", "lima-colima-" + profile + "=127.0.1.1", "--cpu", "2", "--disk", "30", "--memory", "4"] : [])];
 }
 export function profileState(output: string, profile: string) {
   if (!output.trim()) return "absent";
@@ -27,6 +28,18 @@ export function profileState(output: string, profile: string) {
   if (!item || typeof item !== "object" || !("name" in item) || item.name !== profile || !("status" in item) ||
     (item.status !== "Running" && item.status !== "Stopped")) throw new Error("Unrecognized local machine. Check ownership before retrying.");
   return item.status;
+}
+
+export async function startMachine(
+  state: ReturnType<typeof profileState>, prepare: () => Promise<string>,
+  start: (disk: string | undefined, signal: AbortSignal) => Promise<void>, cancel: AbortSignal,
+) {
+  cancel.throwIfAborted();
+  const disk = state === "absent" ? await prepare() : undefined;
+  cancel.throwIfAborted();
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(120_000)]);
+  if (state !== "Running") await start(disk, signal);
+  return signal;
 }
 
 export async function createRuntime(base: string, tools: string) {
@@ -77,11 +90,13 @@ export async function createRuntime(base: string, tools: string) {
     await owner.phase("stopped");
   }
   return {
-    stop, state, home,
-    async start(disk: string, cancel: AbortSignal) {
-      const signal = AbortSignal.any([cancel, AbortSignal.timeout(120_000)]);
-      const current = profileState(await run(["list", "--json"], signal), profile);
-      if (current !== "Running") await run(runtimeArgs(profile, shared, disk, current === "absent"), signal);
+    stop, state, home, installationId: owner.id,
+    async start(prepare: () => Promise<string>, cancel: AbortSignal, progress: (message: string) => void) {
+      const current = profileState(await run(["list", "--json"], cancel), profile);
+      const signal = await startMachine(current, prepare, async (disk, deadline) => {
+        progress("Starting the dedicated local machine");
+        await run(runtimeArgs(profile, shared, disk, current === "absent"), deadline);
+      }, cancel);
       signal.throwIfAborted();
       if (!(await lstat(socket)).isSocket() || await realpath(socket) !== socket) throw new Error("Invalid private engine socket.");
       const address = "unix://" + socket;

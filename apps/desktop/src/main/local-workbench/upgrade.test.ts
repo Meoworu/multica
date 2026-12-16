@@ -344,3 +344,10 @@ it("rejects backups inside a runtime directory through a symlink", async () => {
   await expect(backup(f.manager, join(alias, "copy.multicabackup"))).rejects.toThrow("outside");
   expect(f.manager.state).toBe("ready");
 });
+
+it("keeps the previous service selected until an explicit upgrade", async () => {
+  const {manager} = await fixture();
+  const next = await loadInstance(manager.root,release);
+  expect(next.release.head).toBe(manager.instance.release.head);
+  expect(next.release.head).not.toBe(release.head);
+});

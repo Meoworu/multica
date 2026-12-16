@@ -10,7 +10,7 @@ export {
 } from "./window-title-bar";
 export { openExternal } from "./open-external";
 export {
-  isDesktopShell,
+  isDesktopShell, isWorkbench, confirmLocalDirectory, cancelLocalDirectory, revokeLocalDirectory,
   pickDirectory,
   validateLocalDirectory,
   type PickDirectoryResult,
@@ -28,7 +28,7 @@ export {
   type LocalVoiceAPI,
 } from "./local-voice";
 export {
-  useLocalDaemonStatus,
+  notifyLocalWorkspace, useLocalDaemonStatus,
   type LocalDaemonStatus,
 } from "./use-local-daemon-status";
 export {

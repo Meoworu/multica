@@ -7164,3 +7164,37 @@ func TestHermesProfileChainCoversLaunchPrefix(t *testing.T) {
 		t.Errorf("custom = %v, want only the selector's value removed", strippedCustom)
 	}
 }
+
+func TestWorkbenchClaimBarrier(t *testing.T) {
+	d := &Daemon{cfg: Config{LocalControl: true}}
+	if d.tryEnterClaim() {
+		t.Fatal("unmanaged startup claim")
+	}
+	d.localConnection(true)
+	first := d.localStatus()
+	if !first.Connected || !first.Paused || !d.localResume(first.Generation) || !d.tryEnterClaim() {
+		t.Fatal("registration must allow explicit resume")
+	}
+	d.localFreeze()
+	if d.tryEnterClaim() || d.localStatus().Claims != 1 {
+		t.Fatal("freeze must cover in-flight claims")
+	}
+	d.exitClaim()
+	if d.localResume(first.Generation) {
+		t.Fatal("stale resume")
+	}
+	d.localConnection(false)
+	if d.localResume(d.localStatus().Generation) {
+		t.Fatal("disconnected resume")
+	}
+	d.localConnection(true)
+	if d.tryEnterClaim() {
+		t.Fatal("reconnection must start paused")
+	}
+	normal := &Daemon{}
+	normal.localConnection(false)
+	if !normal.tryEnterClaim() {
+		t.Fatal("ordinary daemon changed")
+	}
+	normal.exitClaim()
+}

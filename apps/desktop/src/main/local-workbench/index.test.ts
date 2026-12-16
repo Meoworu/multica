@@ -9,6 +9,7 @@ const shell = vi.hoisted(() => ({
   navigate: undefined as undefined | ((event: { preventDefault: () => void }, url: string) => void),
   items: [] as { label?: string; submenu?: { label?: string; click?: () => void }[] }[],
   currentURL: "",
+  installationId: undefined as string | undefined,
   events: new Map<string, (event: { preventDefault: () => void }) => void>(),
   vmStart: vi.fn(), vmStop: vi.fn(), vmCancel: vi.fn(),
   exit: vi.fn(),
@@ -19,6 +20,7 @@ const shell = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+  ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   app: {
     setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, setPath: vi.fn(),
     getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
@@ -28,11 +30,14 @@ vi.mock("electron", () => ({
   },
   BrowserWindow: class {
     webContents = {
+      loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
+      executeJavaScript: vi.fn(async () => {}),
       setWindowOpenHandler: vi.fn(), getURL: () => shell.currentURL,
       on: (name: string, handler: typeof shell.navigate) => { if (name === "will-navigate") shell.navigate = handler; },
     };
     loadURL = shell.loadURL;
     on = vi.fn();
+    once = vi.fn();
   },
   Menu: {
     buildFromTemplate: (items: typeof shell.items) => { shell.items = items; return items; },
@@ -46,7 +51,7 @@ vi.mock("electron", () => ({
 }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
 vi.mock("./config", async (original) => ({ ...await original<object>(), loadInstance: vi.fn() }));
-vi.mock("./bootstrap", () => ({Bootstrap: class { start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = vi.fn(); pendingRemoval = vi.fn(); }}));
+vi.mock("./bootstrap", () => ({Bootstrap: class { get installationId() { return shell.installationId; } start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = vi.fn(); pendingRemoval = vi.fn(); }}));
 vi.mock("./initialize", () => ({ initializeBlankWorkspace: vi.fn() }));
 vi.mock("./online", () => ({ onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
 vi.mock("./backup", () => ({ backup: vi.fn() }));
@@ -63,6 +68,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   shell.currentURL = "";
+  shell.installationId = undefined;
   shell.events.clear();
   const { readFile } = await import("node:fs/promises");
   vi.mocked(readFile).mockResolvedValue(JSON.stringify(release));
@@ -416,4 +422,118 @@ it("checks the machine on quit even if resumed engine validation is cancelled", 
   shell.events.get("before-quit")!({ preventDefault: vi.fn() });
   await vi.waitFor(() => expect(shell.exit).toHaveBeenCalledWith(0));
   expect(shell.vmStop).toHaveBeenCalledTimes(2);
+});
+
+it("offers a local retry after a broken image and ignores startup links after sign-in", async () => {
+  const { LocalManager: Manager } = await import("./manager");
+  const { startupURL } = await import("./startup-page");
+  shell.vmStart.mockRejectedValueOnce(new Error("Reinstall the complete package"));
+  vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+  vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+  await import("./index");
+  await vi.waitFor(() => expect(shell.showErrorBox).toHaveBeenCalledOnce());
+  expect(shell.currentURL).toBe(startupURL);
+  const event = { preventDefault: vi.fn() };
+  shell.navigate!(event, "multica-local:retry");
+  await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+  expect(shell.vmStart).toHaveBeenCalledTimes(2);
+  const calls = shell.vmStop.mock.calls.length;
+  shell.navigate!(event, "multica-local:cancel");
+  await settle();
+  expect(shell.vmStop).toHaveBeenCalledTimes(calls);
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
+});
+
+it.each(["return", "unconfirmed", "stop"])("guards service shutdown after daemon decision %s", async decision => {
+  shell.installationId = "a".repeat(16);
+  const { LocalManager: Manager } = await import("./manager");
+  const { DaemonSupervisor } = await import("./daemon-supervisor");
+  const connect = vi.spyOn(DaemonSupervisor.prototype,"connect").mockResolvedValue();
+  const stop = vi.spyOn(DaemonSupervisor.prototype,"stop").mockResolvedValue(decision === "stop");
+  if (decision === "unconfirmed") stop.mockRejectedValueOnce(new Error("cleanup not confirmed"));
+  vi.spyOn(Manager.prototype,"start").mockImplementation(async function(this:LocalManager){this.state="ready";});
+  vi.spyOn(Manager.prototype,"signIn").mockResolvedValue([]);
+  const serviceStop = vi.spyOn(Manager.prototype,"stop").mockResolvedValue();
+  await import("./index");
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  shell.events.get("before-quit")!({preventDefault:vi.fn()});
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+  await settle();
+  expect(serviceStop).toHaveBeenCalledTimes(decision === "stop" ? 1 : 0);
+  expect(shell.exit).toHaveBeenCalledTimes(decision === "stop" ? 1 : 0);
+  expect(shell.showErrorBox).toHaveBeenCalledTimes(decision === "unconfirmed" ? 1 : 0);
+});
+
+it("reconnects the original workbench after backup validation fails", async () => {
+  shell.installationId = "a".repeat(16);
+  const { LocalManager: Manager } = await import("./manager");
+  const { DaemonSupervisor } = await import("./daemon-supervisor");
+  const connect = vi.spyOn(DaemonSupervisor.prototype,"connect").mockResolvedValue();
+  vi.spyOn(DaemonSupervisor.prototype,"stop").mockResolvedValue(true);
+  vi.spyOn(Manager.prototype,"start").mockImplementation(async function(this:LocalManager){this.state="ready";});
+  vi.spyOn(Manager.prototype,"signIn").mockResolvedValue([]);
+  const { restore } = await import("./restore");
+  vi.mocked(restore).mockRejectedValueOnce(new Error("Invalid manifest"));
+  await import("./index");
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  await settle();
+  click("Restore Backup…");
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+  expect(connect.mock.calls[1]).toEqual(connect.mock.calls[0]);
+  expect(shell.showErrorBox).toHaveBeenCalledWith("Multica Local","Invalid manifest");
+});
+
+it("revalidates the visible workspace on rescan after a failed switch", async () => {
+  const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  shell.installationId = "a".repeat(16);
+  const ipc = await import("./local-ipc");
+  const bind = vi.spyOn(ipc, "bindLocalIPC");
+  const { LocalManager: Manager } = await import("./manager");
+  const { DaemonSupervisor } = await import("./daemon-supervisor");
+  const { initializeBlankWorkspace } = await import("./initialize");
+  vi.mocked(initializeBlankWorkspace).mockResolvedValue({
+    version: 1, workspaceId: a, requestId: instance.id, status: "skipped", path: workspacePath,
+  });
+  const connect = vi.spyOn(DaemonSupervisor.prototype, "connect").mockResolvedValue();
+  vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+  vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+  await import("./index");
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  await settle();
+  const action = bind.mock.calls[0][3];
+  const { localRequest } = await import("./request");
+  vi.mocked(localRequest).mockImplementation(async () => Response.json([{id:a,slug:"local-workspace"},{id:b,slug:"second"}]));
+  const original = shell.currentURL;
+  shell.currentURL = new URL("/second/issues", original).href;
+  connect.mockRejectedValueOnce(new Error("Cannot issue session"));
+  await action("workspace", b);
+  expect(shell.currentURL).toBe(original);
+  await action("rescan", undefined);
+  expect(connect.mock.calls.map(call => call[2])).toEqual([a,b,a]);
+});
+
+it("keeps the previous native choice when the replacement dialog is cancelled", async () => {
+  shell.installationId = "a".repeat(16);
+  const ipc = await import("./local-ipc");
+  const bind = vi.spyOn(ipc, "bindLocalIPC");
+  const { LocalManager: Manager } = await import("./manager");
+  const { DaemonSupervisor } = await import("./daemon-supervisor");
+  const { DirectoryGrants } = await import("./directory-grants");
+  const { dialog } = await import("electron");
+  const grants = new DirectoryGrants("/fixture", "workspace", "machine");
+  const cancel = vi.spyOn(grants, "cancel");
+  const connect = vi.spyOn(DaemonSupervisor.prototype, "connect").mockImplementation(async function(this: InstanceType<typeof DaemonSupervisor>) {
+    this.grants = grants;
+  });
+  vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+  vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+  await import("./index");
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: true, filePaths: [] });
+  const action = bind.mock.calls[0][3];
+  expect(await action("pick", undefined)).toEqual({ ok: false, reason: "cancelled" });
+  expect(cancel).not.toHaveBeenCalled();
+  await action("cancel", undefined);
+  expect(cancel).toHaveBeenCalledOnce();
 });

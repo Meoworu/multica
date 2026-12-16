@@ -244,7 +244,7 @@ Only add these exclusions if you installed Multica from the [downloads page](htt
 
 ## Local workbench development build
 
-The internal test build targets Apple silicon Macs running macOS 13 or later. It bundles Colima and the container tools, so you do not need Docker Desktop or Homebrew. First launch downloads a verified Linux image from GitHub. You can reopen offline. Quit stops the dedicated virtual machine. Import a compatible backup to restore an older workspace. If your device blocks ad-hoc signed apps, contact your administrator.
+The internal test build targets Apple silicon Macs running macOS 13 or later. It bundles Colima and the container tools, so you do not need Docker Desktop or Homebrew. The app verifies the bundled Linux image locally. First launch and subsequent launches work offline. Quit stops the dedicated virtual machine. Import a compatible backup to restore an older workspace. If your device blocks ad-hoc signed apps, contact your administrator.
 
 `pnpm --filter @multica/desktop package:local --smoke`
 
@@ -255,3 +255,5 @@ The local edition opens the workspace automatically and restores expired local s
 Session recovery keeps the current workspace when it remains accessible. Stop Services and quitting cancel automatic recovery; choose Start / Retry to start services again.
 
 On first launch, the app creates a local owner and a blank workspace. It reopens the last workspace you used if you still have access. The account menu has no sign-out option. After a backup, the app waits for both local services to be ready before resuming your session.
+
+Multica Local detects Codex CLI and Claude Code on this Mac. Install and sign in to a tool, then rescan when creating an agent. The tool may need a network connection. Link a folder under project resources. In-place runs can edit your files directly. A Git worktree keeps changes on a separate branch. After restoring a backup or changing the execution mode, select the folder again to authorize access. When quitting with active tasks, wait, cancel the tasks, or return to the workspace.

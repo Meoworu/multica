@@ -2412,10 +2412,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $28::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $28::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $29::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2448,8 +2448,18 @@ SELECT
         WHEN $15::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
         ELSE '{}'::jsonb
-    END, '{}'::jsonb),
-    $16,
+    END || CASE WHEN $16::boolean AND NOT COALESCE($9::boolean, FALSE)
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM issue i
+            JOIN project_resource pr ON pr.project_id = i.project_id AND pr.workspace_id = i.workspace_id
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = i.workspace_id
+            WHERE i.id = $2 AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END, '{}'::jsonb),
     $17,
     $18,
     $19,
@@ -2459,10 +2469,11 @@ SELECT
     $23,
     $24,
     $25,
+    $26,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($26::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($27::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($27::uuid, gen_random_uuid())
+    COALESCE($28::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -2483,6 +2494,7 @@ type CreateAgentTaskParams struct {
 	HeadSha                 pgtype.Text        `json:"head_sha"`
 	FreshRerun              pgtype.Bool        `json:"fresh_rerun"`
 	WorkflowHandoffRevision pgtype.Int8        `json:"workflow_handoff_revision"`
+	Workbench               bool               `json:"workbench"`
 	OriginatorUserID        pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID       pgtype.UUID        `json:"accountable_user_id"`
 	RuntimeMcpOverlay       []byte             `json:"runtime_mcp_overlay"`
@@ -2539,6 +2551,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.HeadSha,
 		arg.FreshRerun,
 		arg.WorkflowHandoffRevision,
+		arg.Workbench,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,
@@ -2628,10 +2641,10 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 
 const createDeferredChannelIssueTask = `-- name: CreateDeferredChannelIssueTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $25::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $26::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $25::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $26::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2654,8 +2667,18 @@ SELECT
     jsonb_strip_nulls(jsonb_build_object(
         'head_sha', NULLIF(COALESCE($12::text, ''), ''),
         'channel_issue_media_pending', TRUE
-    )),
-    $13,
+    )) || CASE WHEN $13::boolean AND NOT COALESCE($8::boolean, FALSE)
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM issue i
+            JOIN project_resource pr ON pr.project_id = i.project_id AND pr.workspace_id = i.workspace_id
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = i.workspace_id
+            WHERE i.id = $2 AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END,
     $14,
     $15,
     $16,
@@ -2666,9 +2689,10 @@ SELECT
     $21,
     $22,
     $23,
+    $24,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = $2),
-    COALESCE($24::uuid, gen_random_uuid())
+    COALESCE($25::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -2686,6 +2710,7 @@ type CreateDeferredChannelIssueTaskParams struct {
 	SquadID              pgtype.UUID        `json:"squad_id"`
 	UsageSquadID         pgtype.UUID        `json:"usage_squad_id"`
 	HeadSha              pgtype.Text        `json:"head_sha"`
+	Workbench            bool               `json:"workbench"`
 	OriginatorUserID     pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID    pgtype.UUID        `json:"accountable_user_id"`
 	RuntimeMcpOverlay    []byte             `json:"runtime_mcp_overlay"`
@@ -2722,6 +2747,7 @@ func (q *Queries) CreateDeferredChannelIssueTask(ctx context.Context, arg Create
 		arg.SquadID,
 		arg.UsageSquadID,
 		arg.HeadSha,
+		arg.Workbench,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,
@@ -2935,10 +2961,10 @@ func (q *Queries) CreateManualQuickCreateRetryTask(ctx context.Context, arg Crea
 
 const createQuickCreateTask = `-- name: CreateQuickCreateTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $13::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $15::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $13::uuid))
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $15::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2948,16 +2974,27 @@ INSERT INTO agent_task_queue (
     id
 )
 SELECT
-    $1, enqueue_agent.runtime_id, NULL, 'queued', $2, $3,
-    $4,
-    $5,
+    $1, enqueue_agent.runtime_id, NULL, 'queued', $2, $3::jsonb ||
+    CASE WHEN $4::boolean
+        THEN COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM project_resource pr
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = pr.workspace_id
+            WHERE pr.project_id = $5::uuid AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END,
     $6,
     $7,
     $8,
     $9,
     $10,
     $11,
-    COALESCE($12::uuid, gen_random_uuid())
+    $12,
+    $13,
+    COALESCE($14::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -2966,6 +3003,8 @@ type CreateQuickCreateTaskParams struct {
 	AgentID              pgtype.UUID `json:"agent_id"`
 	Priority             int32       `json:"priority"`
 	Context              []byte      `json:"context"`
+	Workbench            bool        `json:"workbench"`
+	ProjectID            pgtype.UUID `json:"project_id"`
 	UsageSquadID         pgtype.UUID `json:"usage_squad_id"`
 	OriginatorUserID     pgtype.UUID `json:"originator_user_id"`
 	AccountableUserID    pgtype.UUID `json:"accountable_user_id"`
@@ -2993,6 +3032,8 @@ func (q *Queries) CreateQuickCreateTask(ctx context.Context, arg CreateQuickCrea
 		arg.AgentID,
 		arg.Priority,
 		arg.Context,
+		arg.Workbench,
+		arg.ProjectID,
 		arg.UsageSquadID,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,

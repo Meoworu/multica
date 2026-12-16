@@ -8,22 +8,28 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { dirname, resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { build } from "esbuild";
 
 if (process.env.MULTICA_RUN_LOCAL_WORKBENCH_TEST !== "1") throw new Error("Set MULTICA_RUN_LOCAL_WORKBENCH_TEST=1 for this isolated Docker fixture");
 const root = resolve(import.meta.dirname, "..");
 await mkdir(join(root,".multica"), {recursive:true});
 const scratch = await mkdtemp(join(root, ".multica/runtime-"));
-await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/runtime.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/upgrade.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
-const { parseRelease, newInstance, loadInstance, writePrivateJSON, createRuntime, LocalManager, restore, upgrade, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
+await build({ stdin: { contents: `export * from './apps/desktop/src/main/local-workbench/daemon-supervisor.ts'; export * from './apps/desktop/src/main/local-workbench/config.ts'; export * from './apps/desktop/src/main/local-workbench/runtime.ts'; export * from './apps/desktop/src/main/local-workbench/disk-image.ts'; export * from './apps/desktop/src/main/local-workbench/runtime-manifest.ts'; export * from './apps/desktop/src/main/local-workbench/manager.ts'; export * from './apps/desktop/src/main/local-workbench/backup.ts'; export * from './apps/desktop/src/main/local-workbench/restore.ts'; export * from './apps/desktop/src/main/local-workbench/upgrade.ts'; export * from './apps/desktop/src/main/local-workbench/initialize.ts'; export * from './apps/desktop/src/main/local-workbench/uninstall.ts';`, resolveDir: root }, bundle: true, platform: "node", format: "esm", outfile: join(scratch, "runtime.mjs") });
+const { DaemonSupervisor, verifyRuntime, diskImage, parseRelease, newInstance, loadInstance, writePrivateJSON, createRuntime, LocalManager, restore, upgrade, initializeBlankWorkspace, removeInstallation } = await import(pathToFileURL(join(scratch, "runtime.mjs")).href);
 const resources = process.env.MULTICA_LOCAL_RESOURCES ? resolve(process.env.MULTICA_LOCAL_RESOURCES) : join(root, "apps/desktop/resources/local");
 const data = join(scratch, "workbench-colima");
-const runtime = await createRuntime(scratch, join(resources,"runtime"));
+const tools = join(resources, "runtime");
+const disk = await verifyRuntime(tools, execFileSync("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8" }).trim());
+const runtime = await createRuntime(scratch, tools);
+const startVM = () => {
+  const signal = new AbortController().signal;
+  return runtime.start(() => diskImage(join(scratch, "runtime"), tools, disk, signal, console.log), signal, console.log);
+};
 try {
 if (process.argv.includes("--preflight")) {
   const lock = JSON.parse(await readFile(join(root,"apps/desktop/build/local-runtime.lock.json"),"utf8"));
-  await preflight(runtime, join(resources,"preflight.raw.gz"), data, lock.postgres);
+  await preflight(runtime, startVM, data, lock.postgres);
 } else {
 const release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
 
@@ -39,7 +45,7 @@ async function unusedPort() {
 instance.webPort = await unusedPort(); instance.apiPort = await unusedPort();
 assert.notEqual(instance.webPort, instance.apiPort);
 await writePrivateJSON(join(data, "instance.json"), instance);
-let manager = new LocalManager(await runtime.start(join(resources,"preflight.raw.gz"), AbortSignal.timeout(120_000)), data, resources, instance);
+let manager = new LocalManager(await startVM(), data, resources, instance);
 if (process.env.MULTICA_LOCAL_PREVIOUS_RELEASE) {
   assert.notEqual(previous.head, release.head, "Use a different previous release");
   assert.notDeepEqual(previous.images, release.images, "Use distinct image sets");
@@ -88,6 +94,28 @@ try {
   assert.equal(initialization.status, "skipped");
   workspace = (await (await api("/api/workspaces")).json()).find((value) => value.id === initialization.workspaceId);
   assert.ok(workspace.id);
+  if (!process.env.MULTICA_LOCAL_PREVIOUS_RELEASE) {
+    // Constrain the real bundled daemon to a synthetic HOME and tool directory.
+    const bin = join(scratch, "fake-tools");
+    await mkdir(bin);
+    await writeFile(join(bin,"codex"), "#!/bin/sh\necho 'codex-cli 0.120.0'\n", {mode:0o700});
+    const wrapper = join(scratch,"fixture-cli");
+    await writeFile(wrapper, `#!/bin/sh
+set -eu
+base=$(dirname "$0")
+export HOME="$base" MULTICA_WORKBENCH_BIN="$base/fake-tools" PATH="$base/fake-tools:/usr/bin:/bin"
+exec "$base/multica" "$@"
+`, {mode:0o700});
+    await filesystem.symlink(join(tools,"bin/multica"),join(scratch,"multica"));
+    const daemon = new DaemonSupervisor(scratch,runtime.installationId,wrapper,async () => {throw new Error("Unexpected active task");});
+    try {
+      await daemon.connect(manager,authCookies,workspace.id);
+      for (let n=0; n<50 && daemon.status.state !== "running"; n++) await new Promise(resolve => setTimeout(resolve,500));
+      assert.equal(daemon.status.state,"running");
+      assert.deepEqual(daemon.status.tools,["codex"]);
+    } finally { assert.equal(await daemon.stop(),true); }
+    console.log("PASS isolated daemon registration, claim gate and verified shutdown");
+  }
   const issue = await (await api("/api/issues", "POST", { title: "Local persistence fixture" })).json();
   assert.ok(issue.id);
   const owner = (await (await api("/api/me")).json()).id;
@@ -109,7 +137,7 @@ try {
   await manager.stop();
   await runtime.stop();
   assert.equal(await runtime.state(), "Stopped");
-  await runtime.start(join(resources,"preflight.raw.gz"), AbortSignal.timeout(120_000));
+  await startVM();
   await manager.start(); await login();
   assert.equal((await (await api(`/api/issues/${issue.id}`)).json()).id, issue.id);
   assert.equal(await (await api(`/api/attachments/${attachment.id}/content`)).text(), before);
@@ -139,6 +167,11 @@ try {
   assert.ok(JSON.stringify(comments).includes("Local comment fixture"));
   assert.equal(manager.instance.release.head, release.head);
   assert.equal(await fixtureSQL(`SELECT row_to_json(t) FROM agent_task_queue t WHERE id='${runId}'`), runSnapshot);
+  if (process.argv.includes("--upgrade-only")) {
+    assert.notEqual(previous.head, release.head);
+    assert.equal((await (await api("/api/me")).json()).id,owner);
+    console.log(`PASS upgrade ${previous.head} -> ${release.head}, owner, workspace, issue, comments, attachment and task snapshot`);
+  } else {
   const stream = manager.docker.stream.bind(manager.docker);
   const active = manager.instance.id;
   manager.docker.stream = (args) => args.includes("pg_restore") ? spawn(process.execPath, ["-e", "process.stdin.resume(); process.stdin.on('end',()=>process.exit(1))"], { stdio: ["pipe", "pipe", "pipe"] }) : stream(args);
@@ -289,6 +322,7 @@ try {
   await assert.rejects(readFile(join(data, "instance.json")));
   assert.ok(await readFile(manifestPath));
   console.log(`PASS: isolated startup, idempotency, private sign-in, blank initialization, core CRUD, attachment content, restart, continuously paused upgrade writers, backup/restore, staged-failure rollback, post-rollback writes across configuration reload, durable double-fault cold recovery, corrupt-backup preservation and keep/delete uninstall; source ${previous.head} -> ${release.head}`);
+  }
 } finally {
   try { if (!removed) await manager.stop(); } finally {
     projects.add(manager.project);

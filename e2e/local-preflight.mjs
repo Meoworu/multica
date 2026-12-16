@@ -3,8 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
-export async function preflight(vm, disk, data, image) {
-  const start = () => vm.start(disk, AbortSignal.timeout(120_000));
+export async function preflight(vm, start, data, image) {
   const folder = join(data, "instances", "probe");
   await mkdir(folder, { recursive: true });
   const docker = await start();

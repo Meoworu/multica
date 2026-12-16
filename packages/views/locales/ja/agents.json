@@ -997,6 +997,8 @@
       "web_local_title": "デスクトップアプリでこのコンピューターのランタイムを使用する",
       "download_desktop": "デスクトップアプリをダウンロード",
       "harness_count_other": "{{count}} 件のランタイム",
+      "rescan": "再検出",
+      "local_error": "ローカルサービスに接続できません。接続を確認してください。",
       "local_starting": "ローカルデーモンを起動中…",
       "local_empty_title": "このマシンにエージェント CLI が見つかりません",
       "local_empty_hint": "Claude Code や Codex などの CLI をインストールすると、ここに表示されます。",

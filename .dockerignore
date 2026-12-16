@@ -54,3 +54,6 @@ coverage
 *.log*
 .dockerignore
 Dockerfile*
+
+# Workspace dependencies must never overwrite container-installed packages.
+**/node_modules

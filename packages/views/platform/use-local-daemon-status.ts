@@ -8,6 +8,9 @@ export interface LocalDaemonStatus {
   daemonId: string | null;
   deviceName: string | null;
   running: boolean;
+  state?: string;
+  tools?: string[];
+  rescan?: () => Promise<void>;
 }
 
 interface DaemonStatusLike {
@@ -18,12 +21,19 @@ interface DaemonStatusLike {
     | "stopping"
     | "installing_cli"
     | "cli_not_found"
-    | "auth_expired";
+    | "auth_expired" | "no-tools" | "disconnected";
+  tools?: string[];
   daemonId?: string;
   deviceName?: string;
 }
 
+export function notifyLocalWorkspace(id: string) {
+  void readDaemonAPI()?.workspace?.(id).catch(() => undefined);
+}
+
 interface DaemonAPILike {
+  workspace?: (id: string) => Promise<void>;
+  rescan?: () => Promise<void>;
   getStatus?: () => Promise<DaemonStatusLike>;
   onStatusChange?: (cb: (s: DaemonStatusLike) => void) => () => void;
 }
@@ -34,11 +44,11 @@ function readDaemonAPI(): DaemonAPILike | undefined {
 }
 
 function toStatus(s: DaemonStatusLike | undefined): LocalDaemonStatus {
-  if (!s) return { daemonId: null, deviceName: null, running: false };
+  if (!s) return { daemonId: null, deviceName: null, running: false, state: "disconnected", rescan:readDaemonAPI()?.rescan };
   return {
     daemonId: s.daemonId ?? null,
     deviceName: s.deviceName ?? null,
-    running: s.state === "running",
+    running: s.state === "running", state: s.state, tools: s.tools, rescan: readDaemonAPI()?.rescan,
   };
 }
 
@@ -64,14 +74,16 @@ export function useLocalDaemonStatus(): LocalDaemonStatus {
     const api = readDaemonAPI();
     if (!api) return;
     let cancelled = false;
+    let pushed = false;
     if (api.getStatus) {
       api.getStatus().then((s) => {
-        if (!cancelled) setStatus(toStatus(s));
+        if (!cancelled && !pushed) setStatus(toStatus(s));
       }).catch(() => {
         // Ignore — onStatusChange will populate once the daemon comes up.
       });
     }
     const unsubscribe = api.onStatusChange?.((s) => {
+      pushed = true;
       setStatus(toStatus(s));
     });
     return () => {

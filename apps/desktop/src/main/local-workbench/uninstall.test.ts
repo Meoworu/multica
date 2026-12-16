@@ -60,3 +60,18 @@ it("blocks deletion of a directory containing a saved backup or a replacement di
   await expect(finishRemoval(base)).rejects.toThrow("changed");
   expect((await stat(data)).isDirectory()).toBe(true);
 });
+
+it("only deletes the owned profile and preserves external folders", async () => {
+  const { installation } = await import("./installation");
+  const { localProfile } = await import("./daemon-profile");
+  const { recordRemoval, finishRemoval } = await import("./removal");
+  const base = await scratch();
+  const project = join(base,"external");
+  await mkdir(project);
+  const {id} = await installation(base);
+  const profile = await localProfile(base,id);
+  await recordRemoval(base);
+  await finishRemoval(base);
+  expect((await stat(project)).isDirectory()).toBe(true);
+  await expect(stat(profile.root)).rejects.toMatchObject({code:"ENOENT"});
+});

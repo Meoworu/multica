@@ -1178,7 +1178,18 @@ SELECT
     sqlc.narg('fire_at')::timestamptz,
     sqlc.narg('channel_context_revision')::bigint,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
-    sqlc.narg('context')::jsonb
+    CASE WHEN sqlc.arg(workbench)::boolean THEN COALESCE(sqlc.narg('context')::jsonb, '{}'::jsonb) || COALESCE((
+            SELECT jsonb_build_object('local_target', jsonb_build_object(
+                'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
+                'mode', COALESCE(pr.resource_ref->>'execution_mode', 'in_place'),
+                'path', pr.resource_ref->>'local_path'))
+            FROM chat_session i
+            JOIN project_resource pr ON pr.project_id = i.project_id AND pr.workspace_id = i.workspace_id
+            JOIN agent_runtime rt ON rt.id = enqueue_agent.runtime_id AND rt.workspace_id = i.workspace_id
+            WHERE i.id = sqlc.narg(chat_session_id) AND pr.resource_type = 'local_directory'
+              AND pr.resource_ref->>'daemon_id' = rt.daemon_id
+        ), '{"local_target":{"none":true}}'::jsonb)
+    ELSE sqlc.narg('context')::jsonb END
 FROM enqueue_agent
 RETURNING *;
 

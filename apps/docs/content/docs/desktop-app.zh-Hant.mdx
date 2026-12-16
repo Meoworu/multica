@@ -244,7 +244,7 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 
 ## 本機工作台開發組建
 
-內部測試版適用於執行 macOS 13 或更新版本的 Apple 晶片 Mac。安裝包內含 Colima 和容器工具，無需安裝 Docker Desktop 或 Homebrew。首次啟動會從 GitHub 下載並驗證 Linux 映像檔，之後可離線開啟。結束應用程式時會停止專屬虛擬機。可透過相容備份匯入舊版工作區。若裝置限制臨時簽署的應用程式，請聯絡管理員。
+內部測試版適用於執行 macOS 13 或更新版本的 Apple 晶片 Mac。安裝包內含 Colima 和容器工具，無需安裝 Docker Desktop 或 Homebrew。應用程式會在本機驗證安裝包內的 Linux 映像檔，首次啟動和後續開啟均可離線完成。結束應用程式時會停止專屬虛擬機。可透過相容備份匯入舊版工作區。若裝置限制臨時簽署的應用程式，請聯絡管理員。
 
 `pnpm --filter @multica/desktop package:local --smoke`
 
@@ -255,3 +255,5 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 工作階段恢復會保留目前仍可存取的工作區。手動停止服務或結束應用程式會取消自動恢復；再次啟動服務時請選擇 Start / Retry。
 
 首次開啟時，應用程式會自動建立本機使用者和空白工作區。再次開啟時，如果仍有存取權限，應用程式會進入上次使用的工作區。帳號選單中沒有登出選項。備份後，應用程式會等待本機前後端服務就緒，再恢復工作階段。
+
+Multica Local 會偵測這台 Mac 上的 Codex CLI 和 Claude Code。安裝並登入工具後，可在建立智慧體時重新掃描。工具可能需要連線。在專案資源中連結資料夾，原地執行會直接修改檔案，Git 工作樹則將變更保留在獨立分支。還原備份或切換執行模式後，請重新選取資料夾授權。結束時可等待任務完成、取消任務或返回工作區。

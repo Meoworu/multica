@@ -98,9 +98,10 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	localControl bool
+	baseURL      string
+	token        string
+	client       *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -849,6 +850,7 @@ func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDi
 
 func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
 	body := protocol.TaskFailRequest{
+		RequireManualRetry:    c.localControl,
 		Error:                 report.errorMessage,
 		SessionID:             report.sessionID,
 		WorkDir:               report.workDir,

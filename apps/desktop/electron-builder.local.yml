@@ -11,7 +11,7 @@ extraMetadata:
 extraResources:
   - from: resources/local
     to: local
-    filter: ["**/*", "!preflight.raw.gz*"]
+    filter: ["**/*", "!preflight.raw.gz*", "!**/*.part"]
   - from: ../../LICENSE
     to: LICENSE
   - from: ../../NOTICE

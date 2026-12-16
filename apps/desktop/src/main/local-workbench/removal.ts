@@ -24,8 +24,23 @@ async function identity(path: string) {
 }
 
 // The journal outlives both trees. Never take a deletion path from the journal.
+export async function ownedDaemon(base: string) {
+  const root = join(base,"daemon");
+  if (!await exists(root)) return;
+  const id = await identity(root);
+  const owner = JSON.parse(await readFile(join(root,"owner.json"),"utf8"));
+  const runtime = JSON.parse(await readFile(join(base,"runtime","owner.json"),"utf8"));
+  if (!/^[a-f0-9]{16}$/.test(runtime.id) || owner.installationId !== runtime.id ||
+      (await readFile(join(root,"daemon.id"),"utf8")).trim() !== owner.daemonId ||
+      (await readdir(join(root,"profiles"))).some(name => name !== "local-"+runtime.id))
+    throw new Error("Cannot verify daemon ownership. Local files retained.");
+  await assertNoBackups(root);
+  return id;
+}
+
 export async function recordRemoval(base: string) {
   await writePrivateJSON(journal(base), {
+    daemon: await ownedDaemon(base),
     data: await identity(join(base, "workbench-colima")),
     runtime: await identity(join(base, "runtime")),
   });
@@ -38,6 +53,10 @@ export async function finishRemoval(base: string) {
   }
   const targets = [join(base, "workbench-colima"), join(base, "runtime")];
   const ids = [record.data, record.runtime];
+  if ("daemon" in record && typeof record.daemon === "string") {
+    targets.unshift(join(base,"daemon"));
+    ids.unshift(record.daemon);
+  }
   for (const [i, path] of targets.entries()) {
     if (!await exists(path)) continue;
     if (await identity(path) !== ids[i]) throw new Error("Installation directory changed. Local files retained.");

@@ -379,6 +379,8 @@
       "web_local_title": "在桌面端可以使用这台电脑上的运行时",
       "download_desktop": "下载桌面端",
       "harness_count_other": "{{count}} 个运行时",
+      "rescan": "重新检测",
+      "local_error": "本机后台服务不可用，请检查连接后重试。",
       "local_starting": "正在启动本机守护进程...",
       "local_empty_title": "这台机器上未检测到可用的智能体 CLI",
       "local_empty_hint": "安装 Claude Code、Codex 等 CLI 后，会出现在这里。",

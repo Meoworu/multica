@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 // localDirectoryResourceType is the project_resource discriminator the daemon
@@ -588,4 +589,88 @@ func (l *LocalPathLocker) releaser(realPath string, entry *pathLockEntry) func()
 			_ = realPath
 		})
 	}
+}
+
+// A second inherited socket is reserved for checks against the native picker.
+// The task process never receives this socket or the desktop owner's token.
+type workbenchGrant struct {
+	Path      string `json:"path"`
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Resource  string `json:"resource"`
+	Device    string `json:"device"`
+	Mode      string `json:"mode"`
+}
+
+func (g workbenchGrant) accept(task Task, device string) error {
+	if g.Device == device && task.WorkspaceID == g.Workspace && task.ProjectID == g.Project {
+		for _, res := range task.ProjectResources {
+			if res.ID != g.Resource || res.ResourceType != localDirectoryResourceType {
+				continue
+			}
+			var ref localDirectoryRef
+			if json.Unmarshal(res.ResourceRef, &ref) == nil && ref.DaemonID == device && ref.LocalPath == g.Path && ref.ExecutionMode == g.Mode {
+				return nil
+			}
+		}
+	}
+	return errors.New("local folder binding changed")
+}
+
+func (d *Daemon) verifyWorkbenchTask(task Task, provider string) error {
+	if !d.cfg.LocalControl {
+		return nil
+	}
+	if task.WorkspaceID != d.cfg.LocalWorkspace || (provider != "codex" && provider != "claude") {
+		return errors.New("local tool or workspace unavailable")
+	}
+	if _, ok := discoverLocalAgents()[provider]; !ok {
+		return errors.New("local tool removed; reinstall and scan again")
+	}
+	if task.IsLeaderTask {
+		return nil
+	}
+	var sawDirectory bool
+	for _, res := range task.ProjectResources {
+		if res.ResourceType != localDirectoryResourceType {
+			continue
+		}
+		sawDirectory = true
+		var ref localDirectoryRef
+		if json.Unmarshal(res.ResourceRef, &ref) != nil {
+			return errors.New("invalid folder binding")
+		}
+		if ref.DaemonID != d.cfg.DaemonID {
+			continue
+		}
+		g := workbenchGrant{ref.LocalPath, task.ProjectID, task.WorkspaceID, res.ID, ref.DaemonID, ref.ExecutionMode}
+		if err := g.accept(task, d.cfg.DaemonID); err != nil {
+			return err
+		}
+		if err := validateLocalPath(ref.LocalPath); err != nil {
+			return errors.New("local folder inaccessible")
+		}
+		d.localGrantMu.Lock()
+		defer d.localGrantMu.Unlock()
+		c := d.cfg.LocalGrants
+		if c == nil {
+			return errors.New("missing desktop authorization")
+		}
+		if err := c.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			return err
+		}
+		var verified bool
+		if json.NewEncoder(c).Encode(g) != nil || json.NewDecoder(c).Decode(&verified) != nil {
+			c.Close()
+			return errors.New("desktop authorization disconnected")
+		}
+		if !verified {
+			return errors.New("local folder authorization expired; select the folder again")
+		}
+		return nil
+	}
+	if sawDirectory {
+		return errors.New("project is bound to another machine")
+	}
+	return nil
 }

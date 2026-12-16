@@ -32,6 +32,9 @@ export type ValidateLocalDirectoryResult = {
 };
 
 interface DesktopLocalDirectoryAPI {
+  confirmLocalDirectory?: (project: string, path: string, mode: "in_place" | "worktree") => Promise<boolean>;
+  revokeLocalDirectory?: (id: string) => Promise<void>;
+  cancelLocalDirectory?: () => Promise<void>;
   pickDirectory?: (defaultPath?: string) => Promise<PickDirectoryResult>;
   validateLocalDirectory?: (
     path: string,
@@ -48,6 +51,10 @@ function readDesktopAPI(): DesktopLocalDirectoryAPI | undefined {
 /** True when the renderer is running inside the Electron desktop shell, as
  *  evidenced by the preload-exposed pickDirectory bridge. Avoids hard-coding
  *  navigator/process checks — those vary across electron-vite + jsdom tests. */
+export function isWorkbench() {
+  return typeof readDesktopAPI()?.confirmLocalDirectory === "function";
+}
+
 export function isDesktopShell(): boolean {
   const api = readDesktopAPI();
   return typeof api?.pickDirectory === "function";
@@ -67,4 +74,18 @@ export async function validateLocalDirectory(
   const api = readDesktopAPI();
   if (!api?.validateLocalDirectory) return { ok: false, reason: "unsupported" };
   return api.validateLocalDirectory(path);
+}
+
+export async function confirmLocalDirectory(project: string, path: string, mode: "in_place" | "worktree") {
+  const api = readDesktopAPI();
+  if (!api?.confirmLocalDirectory) return true;
+  return await api.confirmLocalDirectory(project, path, mode).catch(() => false) === true;
+}
+
+export async function revokeLocalDirectory(id: string) {
+  await readDesktopAPI()?.revokeLocalDirectory?.(id);
+}
+
+export function cancelLocalDirectory() {
+  void readDesktopAPI()?.cancelLocalDirectory?.().catch(() => undefined);
 }

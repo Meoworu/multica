@@ -185,3 +185,11 @@ describe("RuntimeChoiceList", () => {
     expect(screen.getByText("Nothing matches “zzz”")).toBeInTheDocument();
   });
 });
+
+it("offers a local rescan without the web download row", () => {
+  const onRescan = vi.fn();
+  mount({onRescan});
+  fireEvent.click(screen.getByText(enAgents.creation_studio.runtime_step.rescan));
+  expect(onRescan).toHaveBeenCalledOnce();
+  expect(screen.queryByText(enAgents.creation_studio.runtime_step.download_desktop)).toBeNull();
+});

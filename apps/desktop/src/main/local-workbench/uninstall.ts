@@ -1,11 +1,12 @@
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertNoBackups, finishRemoval, recordRemoval } from "./removal";
+import { assertNoBackups, ownedDaemon, finishRemoval, recordRemoval } from "./removal";
 import type { LocalManager } from "./manager";
 
 export async function removeInstallation(manager: LocalManager, choice: "keep" | "delete", shutdown?: () => Promise<void>): Promise<void> {
   await manager.stop();
   if (choice === "keep") return shutdown?.();
+  if (shutdown) await ownedDaemon(dirname(manager.root));
   await assertNoBackups(manager.root);
   const directories = await readdir(join(manager.root, "instances"), { withFileTypes: true });
   for (const directory of directories) {

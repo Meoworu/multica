@@ -189,3 +189,10 @@ export async function loadInstance(root: string, release: LocalRelease, beforeSe
   try { await directory.sync(); } finally { await directory.close(); }
   return instance;
 }
+
+export function serviceSnapshot(installationId: string, instance: LocalInstance, bundled: LocalRelease) {
+  return {
+    installationId, instanceId: instance.id, serviceVersion: instance.release.version,
+    bundledVersion: bundled.version, matchesBundle: instance.release.head === bundled.head,
+  };
+}

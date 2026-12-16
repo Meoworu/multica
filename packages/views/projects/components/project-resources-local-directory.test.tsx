@@ -90,7 +90,8 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "workspace-1", slug: "ws", repos: [] }),
 }));
-vi.mock("../../platform/local-directory", () => ({
+vi.mock("../../platform/local-directory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/local-directory")>()),
   isDesktopShell: () => state.desktop,
   pickDirectory: state.pickDirectory,
   validateLocalDirectory: state.validateLocalDirectory,
