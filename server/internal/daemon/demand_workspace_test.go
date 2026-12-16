@@ -151,6 +151,19 @@ func TestDemandDeliveryAndRecovery(t *testing.T) {
 				calls++
 				return "beta-1", demandSave(run+"/speckit-fe-beta.json", map[string]string{"channelId": "beta-1", "commitSha": sha})
 			}
+			if mode == "automation" {
+				// Interrupt delivery after the branch has advanced but before the index is synchronized.
+				feature := fixtureGit(t, w.Tree, "commit-tree", tree, "-p", a.Head, "-m", "interrupted")
+				action := demandAction{Feature: feature, Approval: demandMapDigest(*a), Status: "committing"}
+				if err := demandSave(filepath.Join(w.home(), "delivery.json"), action); err != nil {
+					t.Fatal(err)
+				}
+				fixtureGit(t, w.Tree, "update-ref", "HEAD", feature, a.Head)
+				w.Head = feature
+				if err := w.save(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "manual" {
 				fixtureGit(t, base, "clone", base+"/remote.git", "sibling")
 				sibling := base + "/sibling"
@@ -193,9 +206,30 @@ func TestDemandDeliveryAndRecovery(t *testing.T) {
 			d := Daemon{client: NewClient(srv.URL)}
 			d.client.SetToken("daemon-test")
 			task := Task{ID: c.TaskID, Demand: c, AuthToken: "mat_test"}
+			patch := filepath.Join(w.runDir(), "review.diff")
+			fixtureWrite(t, patch, "patch")
+			binding := map[string]string{"runId": w.RunID, "branch": w.Branch, "head": w.BaseSHA, "candidateTree": tree, "patchDigest": demandDigest([]byte("patch"))}
+			if err := demandSave(filepath.Join(w.runDir(), "review-round.json"), map[string]any{"binding": binding}); err != nil {
+				t.Fatal(err)
+			}
+			w.Materials = map[string]string{w.FeatureRel + "/materials/missing": demandDigest([]byte("missing"))}
+			if _, err := d.archiveDemand(ctx, w, task); err == nil {
+				t.Fatal("missing material accepted")
+			}
+			w.Materials = nil
 			if _, e = d.archiveDemand(ctx, w, task); e != nil {
 				t.Fatal(e)
 			}
+			for name := range files {
+				if strings.HasSuffix(name, "review.diff") {
+					t.Fatal("uploaded source patch")
+				}
+			}
+			fixtureWrite(t, patch, "edited")
+			if e = w.release(ctx); e == nil {
+				t.Fatal("deleted changed patch")
+			}
+			fixtureWrite(t, patch, "patch")
 			fixtureWrite(t, w.Tree+"/unknown", "retain")
 			if e = w.release(ctx); e == nil {
 				t.Fatal("deleted unknown content")
@@ -324,4 +358,70 @@ func TestDemandPrepareRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
+}
+
+func TestDemandPreserveIgnoredMaterial(t *testing.T) {
+	base, src, c := demandFixture(t)
+	w, unlock, err := openDemand(t.Context(), base, src, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	for _, dir := range []string{src, w.Tree} {
+		if err := os.Mkdir(filepath.Join(dir, "specs"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixtureWrite(t, src+"/specs/input", "upstream")
+	fixtureWrite(t, w.Tree+"/specs/input", "retained")
+	fixtureGit(t, src, "add", "-f", "specs/input")
+	fixtureGit(t, src, "commit", "-m", "add conflicting path")
+	fixtureGit(t, src, "push", "origin", "master")
+	action := demandAction{Feature: w.Head}
+	if w.mergeMaster(t.Context(), &action) == nil {
+		t.Error("accepted a collision with ignored material")
+	}
+	if data, err := os.ReadFile(w.Tree + "/specs/input"); err != nil || string(data) != "retained" {
+		t.Fatal("lost ignored material")
+	}
+}
+
+func TestDemandArchiveAcceptanceFiles(t *testing.T) {
+	w := demandWorkspace{RunID: uuid.NewString(), FeatureRel: "specs/FD-1"}
+	w.Tree, _ = filepath.EvalSymlinks(t.TempDir())
+	w.Issue = "issue"
+	prefix := w.FeatureRel + "/runs/" + w.RunID + "/"
+	folder := prefix + "ui-rounds/1/"
+	if err := os.MkdirAll(filepath.Join(w.Tree, folder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	report := folder + "ui-session-report.json"
+	session := folder + "ui-case-session.json"
+	attachment := prefix + "manual-evidence/" + strings.Repeat("a", 32) + ".png"
+	manual := prefix + "manual-delivery-report.json"
+	for _, rel := range []string{report, session, attachment, manual} {
+		if !demandArtifact(&w, rel) {
+			t.Fatal(rel)
+		}
+	}
+	if demandArtifact(&w, prefix+"manual-evidence-inbox/file.png") || demandArtifact(&w, prefix+"ui-rounds/1/unrelated.json") {
+		t.Fatal("unregistered file")
+	}
+	if err := demandSave(filepath.Join(w.Tree, session), map[string]any{"runId": w.RunID, "reportPath": report, "reportDigest": "ui", "identity": map[string]string{"issue": w.Issue, "round": "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := demandSave(filepath.Join(w.Tree, manual), map[string]any{"items": []any{map[string]any{"evidence": []any{map[string]string{"path": attachment, "digest": "image"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	items := []demandArchiveItem{{Path: session, SHA: "session"}, {Path: report, SHA: "ui"}, {Path: manual, SHA: "report"}, {Path: attachment, SHA: "image"}}
+	if !w.validAcceptanceFiles(items) {
+		t.Fatal("bound evidence rejected")
+	}
+	if w.validAcceptanceFiles(items[:3]) {
+		t.Fatal("missing manual evidence")
+	}
+	items[1].SHA = "changed"
+	if w.validAcceptanceFiles(items) {
+		t.Fatal("changed UI report")
+	}
 }

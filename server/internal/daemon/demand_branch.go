@@ -126,7 +126,7 @@ func (w *demandWorkspace) createBranch(ctx context.Context) error {
 		}
 		_, err = w.origin(ctx, "worktree", "add", w.Tree, w.Branch)
 		if err == nil && old != start {
-			_, err = w.git(ctx, "merge", "--ff-only", start)
+			_, err = w.git(ctx, "merge", "--ff-only", "--no-overwrite-ignore", start)
 		}
 	}
 	if err != nil {

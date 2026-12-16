@@ -40,6 +40,13 @@ func (w *demandWorkspace) cleanupPlan(ctx context.Context, archive demandArchive
 		}
 		return p, nil
 	}
+	patch, err := w.reviewPatch()
+	if err != nil {
+		return p, err
+	}
+	if patch != "" {
+		p.Files[filepath.Join("tree", w.FeatureRel, "runs", w.RunID, "review.diff")] = patch
+	}
 	entries, err := w.inventory(ctx)
 	if err != nil || demandMapDigest(entries) != archive.Manifest {
 		return p, errArchive
@@ -79,6 +86,12 @@ func (w *demandWorkspace) cleanupPlan(ctx context.Context, archive demandArchive
 }
 
 func (w *demandWorkspace) checkPlan(ctx context.Context, a demandArchive, p demandCleanup) ([]demandArchiveItem, error) {
+	patch := filepath.Join("tree", w.FeatureRel, "runs", w.RunID, "review.diff")
+	if _, err := os.Lstat(filepath.Join(w.home(), patch)); !os.IsNotExist(err) {
+		if h, err := demandFileHash(filepath.Join(w.home(), patch)); err != nil || p.Files[patch] != h {
+			return nil, errArchive
+		}
+	}
 	copy := *w
 	copy.Deps = map[string]string{}
 	// Validate remaining dependencies independently of the original full digest.

@@ -39,8 +39,16 @@ func (w *demandWorkspace) mergeMaster(ctx context.Context, a *demandAction) erro
 	if demandSave(filepath.Join(w.home(), "delivery.json"), a) != nil {
 		return errUnknown
 	}
+	return w.applyDemandMerge(ctx, a)
+}
+
+func (w *demandWorkspace) applyDemandMerge(ctx context.Context, a *demandAction) error {
 	if a.Pushed != a.Feature {
-		if _, e = w.git(ctx, "merge", "--ff-only", a.Pushed); e != nil {
+		parents, err := w.git(ctx, "show", "-s", "--format=%P", a.Pushed)
+		if err != nil || parents != a.Feature+" "+a.Master || w.Head != a.Feature || w.verify(ctx) != nil {
+			return errUnknown
+		}
+		if _, e := w.git(ctx, "merge", "--ff-only", "--no-overwrite-ignore", a.Pushed); e != nil {
 			return errUnknown
 		}
 		w.Head = a.Pushed

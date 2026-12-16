@@ -50,6 +50,9 @@ func (w *demandWorkspace) inventory(ctx context.Context) ([]demandArchiveItem, e
 			}
 			return nil
 		}
+		if path == filepath.Join(w.runDir(), "review.diff") && d.Type().IsRegular() {
+			return nil // verified separately against the review or recovery journal
+		}
 		if !d.Type().IsRegular() || !demandArtifact(w, rel) {
 			return errArchive
 		}

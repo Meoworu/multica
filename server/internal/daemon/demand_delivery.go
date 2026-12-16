@@ -118,8 +118,30 @@ func (w *demandWorkspace) deliver(ctx context.Context, c *protocol.DemandContext
 		if w.save() != nil {
 			return nil, errUnknown
 		}
-		if _, e = w.git(ctx, "read-tree", action.Feature); e != nil {
+	}
+	// A restart can find the ref advanced but the index still at the approved base.
+	// Rebuild only that exact transition, never discard unrelated staged edits.
+	if w.Head == action.Feature {
+		identity, err := w.git(ctx, "show", "-s", "--format=%T %P", action.Feature)
+		if err != nil || identity != a.CandidateTree+" "+a.Head || w.verify(ctx) != nil {
 			return nil, errUnknown
+		}
+		if _, err = w.git(ctx, "diff", "--cached", "--quiet", action.Feature, "--"); err != nil {
+			if action.Status != "committing" || w.candidate(ctx, f) != nil {
+				return nil, errCandidate
+			}
+			if _, err = w.git(ctx, "read-tree", action.Feature); err != nil {
+				return nil, errUnknown
+			}
+		}
+		if action.Status == "merging" && action.Pushed != action.Feature {
+			master, err := w.remoteHead(ctx, "master")
+			if err != nil || master != action.Master {
+				return nil, errScope
+			}
+			if err = w.applyDemandMerge(ctx, &action); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if action.Pushed == "" {
