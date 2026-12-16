@@ -139,3 +139,16 @@ func TestResourceRestoreRejectsReplacement(t *testing.T) {
 		t.Fatal("replacement modified")
 	}
 }
+
+func TestResourceAgentUsesSecretCodec(t *testing.T) {
+	enableAgentSecretsForTest(t, 7)
+	ws, _ := installResourceFixture(t)
+	var id string
+	if err := testPool.QueryRow(t.Context(), "SELECT id FROM agent WHERE workspace_id=$1", ws).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	stored := readStoredAgentSecretColumns(t, id)
+	if len(stored.mcpSealed) == 0 || len(stored.mcp) != 0 || string(stored.env) != "{}" || string(stored.args) != "[]" {
+		t.Fatal("resource agent did not use the configured secret codec")
+	}
+}

@@ -72,7 +72,7 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		_, err = tx.Exec(ctx, `UPDATE resource_subscription SET revision=revision+1,auto_update=false,authorized_by=$3,removed_at=NULL,checked_at=now(),check_result='idle' WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, s.ID, user)
 	} else {
 		var objects []service.ResourceObject
-		objects, err = syncResourceObjects(ctx, tx, s.WorkspaceID, user, rt, p, local.Objects, s.ID)
+		objects, err = h.syncResourceObjects(ctx, tx, s.WorkspaceID, user, rt, p, local.Objects, s.ID)
 		install := resourceID()
 		if err == nil {
 			err = service.RecordResourceInstall(ctx, tx, s.WorkspaceID, s.ID, install, req.Commit, req.Manifest, p, objects, upstream)

@@ -151,3 +151,18 @@ func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgty
 	}
 	return json.RawMessage(raw), nil
 }
+
+// Resource packs never supply credentials or host-specific agent configuration.
+func (h *Handler) setEmptyAgentSecrets(p *db.CreateAgentParams) error {
+	var err error
+	p.CustomEnv, p.CustomEnvSealed, err = h.sealAgentCustomEnv(p.WorkspaceID, agentEnvPlaceholder)
+	if err != nil {
+		return err
+	}
+	p.CustomArgs, p.CustomArgsSealed, err = h.sealAgentCustomArgs(p.WorkspaceID, agentArgsPlaceholder)
+	if err != nil {
+		return err
+	}
+	p.McpConfig, p.McpConfigSealed, err = h.sealAgentMcpConfig(p.WorkspaceID, []byte("{}"))
+	return err
+}

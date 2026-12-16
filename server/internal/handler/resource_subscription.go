@@ -387,7 +387,7 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 		resourceFailure(w, err)
 		return
 	}
-	objects, err := syncResourceObjects(ctx, tx, ws, user, runtime, pkg, nil, sub)
+	objects, err := h.syncResourceObjects(ctx, tx, ws, user, runtime, pkg, nil, sub)
 	if err == nil {
 		err = service.RecordResourceInstall(ctx, tx, ws, sub, install, req.Commit, req.Manifest, pkg, objects, objects)
 	}

@@ -42,13 +42,22 @@ runtimes:
 
 func resourceText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
-func createResourceAgent(ctx context.Context, q *db.Queries, ws, user pgtype.UUID, rt db.AgentRuntime, a service.ResourceAgent) (pgtype.UUID, error) {
+func (h *Handler) createResourceAgent(ctx context.Context, q *db.Queries, ws, user pgtype.UUID, rt db.AgentRuntime, a service.ResourceAgent) (pgtype.UUID, error) {
 	visibility := "workspace"
 	perm, _, err := parsePermissionInput(ws, nil, nil, false, false, &visibility)
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
-	row, err := q.CreateAgent(ctx, db.CreateAgentParams{WorkspaceID: ws, Name: a.Name, Instructions: a.Instructions, OwnerID: user, RuntimeID: rt.ID, RuntimeMode: rt.RuntimeMode, RuntimeConfig: []byte("{}"), Visibility: perm.legacyVisibility(), PermissionMode: perm.mode, MaxConcurrentTasks: 1, CustomEnv: []byte("{}"), CustomArgs: []byte("[]"), McpConfig: []byte("{}"), Model: resourceText(a.Model), ThinkingLevel: resourceText(a.ThinkingLevel)})
+	params := db.CreateAgentParams{
+		WorkspaceID: ws, Name: a.Name, Instructions: a.Instructions, OwnerID: user,
+		RuntimeID: rt.ID, RuntimeMode: rt.RuntimeMode, RuntimeConfig: []byte("{}"),
+		Visibility: perm.legacyVisibility(), PermissionMode: perm.mode, MaxConcurrentTasks: 1,
+		Model: resourceText(a.Model), ThinkingLevel: resourceText(a.ThinkingLevel),
+	}
+	if err := h.setEmptyAgentSecrets(&params); err != nil {
+		return pgtype.UUID{}, err
+	}
+	row, err := q.CreateAgent(ctx, params)
 	if err != nil {
 		return row.ID, err
 	}
@@ -99,7 +108,7 @@ func resourceMetadata(v any) json.RawMessage {
 	return data
 }
 
-func syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, rt db.AgentRuntime, p *service.ResourcePackage, old []service.ResourceObject, sub pgtype.UUID) ([]service.ResourceObject, error) {
+func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, rt db.AgentRuntime, p *service.ResourcePackage, old []service.ResourceObject, sub pgtype.UUID) ([]service.ResourceObject, error) {
 	if _, err := tx.Exec(ctx, "SET LOCAL multica.resource_install = 'on'"); err != nil {
 		return nil, err
 	}
@@ -154,7 +163,7 @@ func syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, r
 			if err := json.Unmarshal(o.Value, &a); err != nil {
 				return nil, err
 			}
-			id, err := createResourceAgent(ctx, q, ws, user, rt, a)
+			id, err := h.createResourceAgent(ctx, q, ws, user, rt, a)
 			if err != nil {
 				return nil, err
 			}
