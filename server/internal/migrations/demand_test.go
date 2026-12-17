@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestDemandWorkspaceExclusion(t *testing.T) {
+func TestDemandExclusionIsPerIssue(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("requires migrated Postgres")
@@ -35,7 +35,7 @@ func TestDemandWorkspaceExclusion(t *testing.T) {
 	}
 	insert(ws, issue, "FD-1", 1)
 	insert(ws, issue, "FD-2", 0)
-	insert(ws, uuid.New(), "FD-1", 0)
+	insert(ws, uuid.New(), "FD-1", 1)
 	insert(ws, uuid.New(), "FD-2", 1)
 	insert(uuid.New(), issue, "FD-1", 1)
 	for _, s := range []string{"blocked", "cancelled_retained", "archived", "released"} {
@@ -46,6 +46,6 @@ func TestDemandWorkspaceExclusion(t *testing.T) {
 		if s == "released" {
 			want = 1
 		}
-		insert(ws, uuid.New(), "FD-1", want)
+		insert(ws, issue, "FD-3", want)
 	}
 }

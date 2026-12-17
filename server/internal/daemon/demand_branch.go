@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -66,78 +65,95 @@ func (w *demandWorkspace) fetch(ctx context.Context, branch, sha string) error {
 	}
 	return nil
 }
-func (w *demandWorkspace) createBranch(ctx context.Context) error {
-	if _, err := w.origin(ctx, "check-ref-format", "refs/heads/"+w.Branch); err != nil {
-		return errBranch
+func prepareDirect(ctx context.Context, root, name, expected string) (string, error) {
+	git := func(args ...string) (string, error) { return demandGit(ctx, root, nil, args...) }
+	if !demandClean(root) || strings.EqualFold(name, "master") || strings.EqualFold(name, "main") || strings.EqualFold(name, "HEAD") || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "refs/") {
+		return "", errBranch
 	}
-	url, e := w.origin(ctx, "remote", "get-url", "--all", w.Remote)
-	push, p := w.origin(ctx, "remote", "get-url", "--push", "--all", w.Remote)
-	if e != nil || p != nil || url == "" || strings.Contains(url, "\n") || url != push {
-		return errBranch
+	if _, e := git("check-ref-format", "refs/heads/"+name); e != nil {
+		return "", errBranch
 	}
-	w.RemoteDigest = demandDigest([]byte(url))
-	remote, err := w.remoteHead(ctx, w.Branch)
-	if err != nil {
-		return err
+	top, e := git("rev-parse", "--show-toplevel")
+	if e != nil || top != root {
+		return "", errBranch
 	}
-	ref := "refs/heads/" + w.Branch
-	local, err := w.origin(ctx, "for-each-ref", "--format=%(objectname) %(refname)", ref)
-	if err != nil {
-		return errBranch
+	current, e := git("symbolic-ref", "--short", "HEAD")
+	if e != nil {
+		return "", errBranch
 	}
-	start := strings.TrimSuffix(local, " "+ref)
-	if local != "" && !demandHex.MatchString(start) {
-		return errBranch
-	}
-	if remote != "" {
-		if err = w.fetch(ctx, w.Branch, remote); err != nil {
-			return err
+	for _, f := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
+		path, e := git("rev-parse", "--path-format=absolute", "--git-path", f)
+		if e != nil {
+			return "", errBranch
 		}
-		if start == "" {
-			start = remote
-		} else if _, e := w.origin(ctx, "merge-base", "--is-ancestor", start, remote); e == nil {
-			start = remote
-		} else if _, e = w.origin(ctx, "merge-base", "--is-ancestor", remote, start); e != nil {
-			return errBranch
+		if _, e = os.Lstat(path); !os.IsNotExist(e) {
+			return "", errors.New("git_operation_in_progress")
 		}
 	}
-	if start == "" {
-		start, err = w.remoteHead(ctx, "master")
-		if err != nil || start == "" || w.fetch(ctx, "master", start) != nil {
-			return errBranch
-		}
+	head, e := git("rev-parse", "HEAD")
+	if e != nil {
+		return "", errBranch
 	}
-	release, err := execenv.DemandRepoLock(w.Source)
-	if err != nil {
-		return err
+	if expected != "" {
+		if current != name || head != expected {
+			return "", errors.New("branch_or_head_changed")
+		}
+		return head, nil
+	}
+	if files, e := git("ls-files", "--", "specs"); e != nil || files != "" {
+		return "", errors.New("tracked_specs")
+	}
+	if changes, e := git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)specs"); e != nil || changes != "" {
+		return "", errors.New("dirty_workspace")
+	}
+	if current == name {
+		return head, nil
+	}
+	release, e := execenv.DemandRepoLock(root)
+	if e != nil {
+		return "", e
 	}
 	defer release()
-	listing, err := w.origin(ctx, "worktree", "list", "--porcelain", "-z")
-	if err != nil || strings.Contains("\x00"+listing, "\x00branch "+ref+"\x00") {
-		return errors.New("branch_busy")
+	ref := "refs/heads/" + name
+	start, e := git("for-each-ref", "--format=%(objectname)", ref)
+	if e != nil {
+		return "", errBranch
 	}
-	if local == "" {
-		_, err = w.origin(ctx, "worktree", "add", "--no-track", "-b", w.Branch, w.Tree, start)
+	args := []string{"checkout", "--no-overwrite-ignore"}
+	if start != "" {
+		if !demandHex.MatchString(start) {
+			return "", errBranch
+		}
+		args = append(args, name)
 	} else {
-		old := strings.TrimSuffix(local, " "+ref)
-		check, e := w.origin(ctx, "rev-parse", "--verify", ref)
-		if e != nil || check != old {
-			return errBranch
+		remote, e := git("remote")
+		if e != nil || !demandRemoteName.MatchString(remote) {
+			return "", errors.New("select_unique_remote")
 		}
-		_, err = w.origin(ctx, "worktree", "add", w.Tree, w.Branch)
-		if err == nil && old != start {
-			_, err = w.git(ctx, "merge", "--ff-only", "--no-overwrite-ignore", start)
+		w := demandWorkspace{demandIdentity: demandIdentity{Source: root, Remote: remote}}
+		source := name
+		start, e = w.remoteHead(ctx, name)
+		if e != nil {
+			return "", e
+		}
+		if start == "" {
+			source = "master"
+			start, e = w.remoteHead(ctx, source)
+		}
+		if e != nil || start == "" || w.fetch(ctx, source, start) != nil {
+			return "", errBranch
+		}
+		if source == name {
+			args = append(args, "--track", "-b", name, remote+"/"+source)
+		} else {
+			args = append(args, "--no-track", "-b", name, start)
 		}
 	}
-	if err != nil {
-		return errBranch
+	if paths, e := git("ls-tree", start, "--", "specs"); e != nil || paths != "" {
+		return "", errors.New("tracked_specs")
 	}
-	w.BaseSHA = start
-	w.Head = start
-	admin, e := w.git(ctx, "rev-parse", "--absolute-git-dir")
-	if e != nil || filepath.Dir(admin) != filepath.Join(w.Common, "worktrees") {
-		return errOwnership
+	if _, e = git(args...); e != nil {
+		return "", errors.New("branch_busy_or_checkout_failed")
 	}
-	w.Admin = admin
-	return w.verify(ctx)
+	return prepareDirect(ctx, root, name, start)
 }

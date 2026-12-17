@@ -10,6 +10,12 @@ import { DesktopTabsDemo } from "@/components/demos/desktop-tabs-demo";
 
 Multica Desktop は macOS、Windows、Linux で利用できます。Web 版と同じアカウントとワークスペースデータを使いますが、ローカルマシンのデーモンを自動で管理し、ワークスペースごとに独立したタブのセットを保持します。
 
+## ローカルでのフロントエンド開発
+
+新しいフォルダーでは直接編集が既定です。独立した Worktree も選べます。QSpec の開発では PMO 番号を入力します。ブランチを省略すると番号全体を使用します。master と main では開発できません。
+
+メンバーは `specs/` をローカルで共有します。元のタスクでブランチと差分を確認して承認すると、業務コードの変更だけをローカルにコミットします。差分がなければそのまま完了します。自動プッシュは行いません。
+
 ## Desktop と Web
 
 | | Web | Desktop |

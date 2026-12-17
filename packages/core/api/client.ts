@@ -1,4 +1,4 @@
-import { parseDemand, parseDemandArchive, type DemandInput, type DemandOperation } from "./demand";
+import { parseDemand, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2076,14 +2076,6 @@ export class ApiClient {
       },
     );
     return parseDemand(raw, workspaceId, issueId);
-  }
-
-  async demandArchive(workspaceId: string, issueId: string, run: string, manifest: string) {
-    const params = new URLSearchParams({ run_id: run, manifest_digest: manifest });
-    return parseDemandArchive(await this.fetch<unknown>(
-      `/api/issues/${encodeURIComponent(issueId)}/demand/archive?${params}`,
-      { headers: workspaceHeader({ workspaceId }) },
-    ));
   }
 
   async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {

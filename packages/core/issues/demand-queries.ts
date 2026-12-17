@@ -2,7 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query
 import { api } from "../api";
 import type { DemandInput, DemandOperation } from "../api/demand";
 
-export { canChangeDemand, canPublishDemand, type Demand, type DemandInput } from "../api/demand";
+export { type Demand, type DemandInput } from "../api/demand";
 
 export function demandOptions(workspaceId: string, issueId: string) {
   return queryOptions({
@@ -12,16 +12,8 @@ export function demandOptions(workspaceId: string, issueId: string) {
     retry: false,
     refetchInterval: query => {
       const item = query.state.data;
-      return item && item.active_task_id ? 5000 : false;
+      return item?.status === "released" ? false : 5000;
     },
-  });
-}
-
-export function demandArchiveOptions(workspaceId: string, issueId: string, run: string, digest: string) {
-  return queryOptions({
-    queryKey: [...demandOptions(workspaceId, issueId).queryKey, "archive", run, digest],
-    queryFn: () => api.demandArchive(workspaceId, issueId, run, digest),
-    enabled: Boolean(workspaceId && issueId && run && digest),
   });
 }
 

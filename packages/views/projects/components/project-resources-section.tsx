@@ -28,14 +28,12 @@ import { splitGithubUrlRef } from "@multica/core/github";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type {
-  AgentRuntime,
   GithubRepoResourceRef,
   LocalDirectoryExecutionMode,
   LocalDirectoryResourceRef,
   ProjectResource,
 } from "@multica/core/types";
 import {
-  runtimeAdvertisesLocalWorktree,
   runtimeListOptions,
 } from "@multica/core/runtimes";
 import { useConfigStore } from "@multica/core/config";
@@ -241,7 +239,6 @@ export function ProjectResourcesSection({
             canAddFolder={canAddFolder}
             hasCurrentFolder={hasCurrentFolder}
             daemonStatus={daemonStatus}
-            runtimes={runtimes}
             serverValidatesWorktree={serverValidatesWorktree}
           />
         )
@@ -315,7 +312,6 @@ function AddResourceMenu({
   canAddFolder,
   hasCurrentFolder,
   daemonStatus,
-  runtimes,
   serverValidatesWorktree,
 }: {
   wsId: string;
@@ -325,7 +321,6 @@ function AddResourceMenu({
   canAddFolder: boolean;
   hasCurrentFolder: boolean;
   daemonStatus: LocalDaemonStatus;
-  runtimes: AgentRuntime[];
   serverValidatesWorktree: boolean;
 }) {
   const { t } = useT("projects");
@@ -402,15 +397,7 @@ function AddResourceMenu({
       setPending({
         path,
         label: picked.basename ?? path,
-        // Same preselection rule as the create-project flow: a git repo this
-        // daemon can actually run worktree mode on starts on parallel,
-        // anything else starts on direct. The user still confirms.
-        mode:
-          validation.is_git_repo === true &&
-          serverValidatesWorktree &&
-          runtimeAdvertisesLocalWorktree(runtimes, daemonId)
-            ? "worktree"
-            : "in_place",
+        mode: "in_place",
         isGitRepo: validation.is_git_repo,
       });
     } catch (err) {

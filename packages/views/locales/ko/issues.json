@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "브랜치 준비 및 실행",
+    "previous": "이전 작업 및 실행",
+    "reuse": "자료 재사용",
+    "fresh": "다시 가져오기",
+    "cancel": "취소",
+    "empty": "변경 없이 승인됨",
+    "accept": "승인 후 로컬 커밋",
+    "acceptEmpty": "커밋 없이 승인",
     "title": "요구사항 작업 공간",
     "branch": "브랜치 (기본 PMO)",
     "remote": "원격 저장소",

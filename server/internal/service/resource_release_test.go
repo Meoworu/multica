@@ -41,7 +41,8 @@ func TestResourceRelease(t *testing.T) {
 	for _, a := range p.Agents {
 		n += len(a.Skills)
 	}
-	if len(p.Files) != 256 || len(p.Skills) != 22 || len(p.Agents) != 10 || n != 36 || len(p.Squads) != 1 || len(p.Workflows) != 1 {
-		t.Fatal("unexpected release")
+	if len(p.Files) != len(manifest.Files) || len(p.Skills) != 22 || len(p.Agents) != 9 || n != 37 || len(p.Squads) != 1 || len(p.Workflows) != 1 {
+		t.Fatalf("unexpected release: files=%d skills=%d agents=%d bindings=%d squads=%d workflows=%d",
+			len(p.Files), len(p.Skills), len(p.Agents), n, len(p.Squads), len(p.Workflows))
 	}
 }

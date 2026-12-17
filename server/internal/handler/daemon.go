@@ -4763,7 +4763,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
-	demand, demandErr := h.TaskService.ClaimDemand(r.Context(), runtime.WorkspaceID, *task, runtime.DaemonID.String, requestClientCapabilities(r), demandPreview(runtime.WorkspaceID))
+	demand, demandErr := h.TaskService.ClaimDemand(r.Context(), runtime.WorkspaceID, *task, runtime.DaemonID.String)
 	if demandErr != nil {
 		reason := "demand_workspace_unavailable"
 		if errors.Is(demandErr, service.ErrDemandConflict) {

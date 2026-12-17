@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,8 +58,8 @@ func (w *demandWorkspace) reconcileRun(c *protocol.DemandContext) error {
 	}
 	w.RunID = id
 	w.FeatureRel = rel
-	w.Registering = false
-	return w.save()
+
+	return nil
 }
 
 // The producer returns directory and featureDirectory to its caller, but
@@ -143,67 +143,143 @@ func (w *demandWorkspace) materials() error {
 		}
 		files[rel] = h
 	}
-	if w.Materials != nil {
-		if demandMapDigest(files) != demandMapDigest(w.Materials) {
+	w.Materials = files
+	return nil
+}
+
+// Never overwrite project ignore rules or trust a symlink into another checkout.
+func (w *demandWorkspace) checkSpecs(ctx context.Context, create bool) error {
+	if tracked, e := w.git(ctx, "ls-files", "--", "specs"); e != nil || tracked != "" {
+		return errors.New("tracked_specs")
+	}
+	specs := filepath.Join(w.Tree, "specs")
+	if create {
+		if e := os.Mkdir(specs, 0700); e != nil && !os.IsExist(e) {
 			return errRun
 		}
-		return nil
 	}
-	w.Materials = files
-	return w.save()
+	if !demandClean(specs) {
+		return errRun
+	}
+	ignored := func() bool {
+		for _, probe := range []string{"specs/" + w.PMO + "/runs/check/state.json", "specs/" + w.PMO + "/spec.md", "specs/.history/" + w.PMO + "/probe.png"} {
+			if _, e := w.git(ctx, "check-ignore", "-q", "--", probe); e != nil {
+				return false
+			}
+		}
+		paths, e := w.git(ctx, "ls-files", "--others", "--exclude-standard", "--", "specs")
+		return e == nil && paths == ""
+	}
+	if !ignored() && create {
+		f, e := os.OpenFile(filepath.Join(specs, ".gitignore"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			return errors.New("specs_not_ignored")
+		}
+		_, e = f.WriteString("*\n")
+		if f.Close() != nil || e != nil {
+			return errRun
+		}
+	}
+	if !ignored() {
+		return errors.New("specs_not_ignored")
+	}
+	return nil
 }
 
-func (w *demandWorkspace) memberEnv(c *protocol.DemandContext) (map[string]string, error) {
-	env := map[string]string{"QSPEC_MULTICA_WORKSPACE": w.Tree, "QSPEC_MULTICA_ISSUE": w.Issue, "QSPEC_MULTICA_PMO": w.PMO, "QSPEC_MULTICA_BRANCH": w.Branch}
-	if w.Registering || c.RunID != "" || w.RunID != "" {
-		if err := w.reconcileRun(c); err != nil {
-			return nil, err
-		}
-		if c.Phase != "materials" && w.materials() != nil {
-			return nil, errRun
-		}
-		env["QSPEC_MULTICA_FEATURE"] = filepath.Join(w.Tree, w.FeatureRel)
-		env["QSPEC_MULTICA_RUN"] = w.RunID
-	} else {
-		if c.Phase != "materials" {
-			return nil, errRun
-		}
-		w.Registering = true
-		if e := w.save(); e != nil {
+func (w *demandWorkspace) prepareMaterials(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (map[string]string, error) {
+	w.FeatureRel = filepath.Join("specs", w.PMO)
+	feature := filepath.Join(w.Tree, w.FeatureRel)
+	specs := filepath.Dir(feature)
+	_, statErr := os.Lstat(feature)
+	// Inspect a conflicting run before changing ignore rules.
+	if c.RunID != "" || c.Choice != "" || os.IsNotExist(statErr) {
+		if e := w.checkSpecs(ctx, c.RunID == "" && c.RoleKey == "materials"); e != nil {
 			return nil, e
 		}
-		env["QSPEC_MULTICA_RUN"] = "new"
+	} else if !demandClean(feature) {
+		return nil, errRun
 	}
-	return env, nil
-}
-
-type demandMember func(context.Context, Task, string, map[string]string) (map[string]any, error)
-
-func (w *demandWorkspace) execute(ctx context.Context, t Task, member demandMember) (map[string]any, error) {
-	c := t.Demand
-	env, e := w.memberEnv(c)
+	dirs, e := os.ReadDir(specs)
 	if e != nil {
 		return nil, e
 	}
-	if c.Phase == "implement" || c.Phase == "automation" || c.Phase == "changed_lines" {
-		if e = w.dependencies(ctx); e != nil {
-			return nil, e
-		}
-	}
-	t.AuthToken = ""
-	t.RemoteMCPDaemonToken = ""
-	t.AppsGatewayToken = ""
-	evidence, e := member(ctx, t, w.Tree, env)
-	if w.verify(ctx) != nil {
-		return nil, errOwnership
-	}
-	if c.Phase == "materials" {
-		if w.reconcileRun(c) != nil {
+	for _, d := range dirs {
+		if strings.HasPrefix(d.Name(), w.PMO+"-") {
 			return nil, errRun
 		}
-		if e == nil && w.materials() != nil {
-			return nil, fmt.Errorf("materials_invalid")
+	}
+	env := map[string]string{"QSPEC_MULTICA_WORKSPACE": w.Tree, "QSPEC_MULTICA_FEATURE": feature, "QSPEC_MULTICA_ISSUE": w.Issue, "QSPEC_MULTICA_BRANCH": w.Branch, "QSPEC_MULTICA_PMO": w.PMO}
+	if w.reconcileRun(c) == nil {
+		if e := w.checkSpecs(ctx, false); e != nil {
+			return nil, e
+		}
+		if c.RoleKey != "materials" && w.materials() != nil {
+			return nil, errRun
+		}
+		if c.RoleKey == "materials" && c.Choice == "fresh" && demandUUID.MatchString(c.OldRun) {
+			env["QSPEC_MULTICA_FRESH_FROM"] = c.OldRun
+		}
+		env["QSPEC_MULTICA_RUN"] = w.RunID
+		return env, nil
+	}
+	if c.RunID != "" || c.RoleKey != "materials" {
+		return nil, errors.New("missing_or_conflicting_run")
+	}
+	env["QSPEC_MULTICA_RUN"] = "new"
+	_, e = os.Lstat(feature)
+	exists := e == nil
+	if !exists && !os.IsNotExist(e) {
+		return nil, errRun
+	}
+	if !exists && c.Choice == "" {
+		return env, nil
+	}
+	source := feature
+	history := filepath.Join(specs, ".history", w.PMO, c.OldRun)
+	if c.Choice != "" {
+		if !demandUUID.MatchString(c.OldRun) || !demandUUID.MatchString(c.OldIssue) || (c.Choice != "fresh" && c.Choice != "reuse") {
+			return nil, errRun
+		}
+		if !exists {
+			source = history
 		}
 	}
-	return evidence, e
+	runs := filepath.Join(source, "runs")
+	if !demandClean(runs) {
+		return nil, errRun
+	}
+	entries, e := os.ReadDir(runs)
+	if e != nil || len(entries) != 1 || !entries[0].IsDir() {
+		return nil, errRun
+	}
+	id := entries[0].Name()
+	var old struct{ Issue, Project, PMO, RunID string }
+	if !demandUUID.MatchString(id) || demandRead(filepath.Join(runs, id, "state.json"), &old) != nil || old.RunID != id || old.PMO != w.PMO || old.Project != w.Tree || !demandUUID.MatchString(old.Issue) || old.Issue == w.Issue {
+		return nil, errRun
+	}
+	if c.Choice == "" {
+		ev["old_issue"] = old.Issue
+		ev["old_run"] = id
+		return nil, errors.New("materials_conflict")
+	}
+	if c.OldIssue != old.Issue || c.OldRun != id {
+		return nil, errRun
+	}
+	if exists {
+		for _, dir := range []string{filepath.Join(specs, ".history"), filepath.Dir(history)} {
+			if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+				return nil, errRun
+			}
+			if !demandClean(dir) {
+				return nil, errRun
+			}
+		}
+		if _, e = os.Lstat(history); !os.IsNotExist(e) || os.Rename(feature, history) != nil {
+			return nil, errRun
+		}
+	}
+	if c.Choice == "reuse" {
+		env["QSPEC_MULTICA_REUSE"] = id
+	}
+	return env, nil
 }

@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "ブランチを準備して実行",
+    "previous": "以前のタスクと実行",
+    "reuse": "資料を再利用",
+    "fresh": "再取得",
+    "cancel": "キャンセル",
+    "empty": "承認済み、変更なし",
+    "accept": "承認してローカルにコミット",
+    "acceptEmpty": "コミットせず承認",
     "title": "要件ワークスペース",
     "branch": "ブランチ（既定は PMO）",
     "remote": "リモート",

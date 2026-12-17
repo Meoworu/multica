@@ -214,18 +214,14 @@ describe("CreateProjectModal — local directory execution mode", () => {
     pickedIsGitRepo = true;
   });
 
-  // Preselection, not a silent default change: a git repo the runtime can
-  // actually run worktree mode on starts on parallel, because that is the mode
-  // that fits — and the user sees it selected in a control they can flip before
-  // creating anything.
-  it("preselects parallel for a git repository", async () => {
+  it("preselects direct for a git repository", async () => {
     const user = userEvent.setup();
     renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
 
     await pickLocalDirectory(user);
 
-    expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Run in parallel/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Edit directly/i })).toHaveAttribute(
       "aria-checked",
       "true",
     );
@@ -278,13 +274,13 @@ describe("CreateProjectModal — local directory execution mode", () => {
     renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
 
     await pickLocalDirectory(user);
-    await user.click(screen.getByRole("radio", { name: /Edit directly/i }));
-    expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Run in parallel/i }));
+    expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument();
 
     // Re-pick (the mocked picker returns the same git repo).
     await user.click(screen.getByRole("button", { name: /Change folder/i }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument(),
     );
   });
 
@@ -297,8 +293,8 @@ describe("CreateProjectModal — local directory execution mode", () => {
     await pickLocalDirectory(user);
 
     // The compact button uses the short label; the picker carries the full
-    // title. A git repo preselects parallel, so that is the label here.
-    expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument();
+    // title. Direct editing is the initial selection.
+    expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Change folder/i })).toBeInTheDocument();
   });
 

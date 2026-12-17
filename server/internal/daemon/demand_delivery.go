@@ -3,157 +3,215 @@ package daemon
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var errCandidate = errors.New("candidate_changed")
-var errUnknown = errors.New("delivery_unknown")
 
-type demandFinal struct {
-	RunID, Branch, Head, CandidateTree, AcceptanceReceiptDigest, FinalDigest string
-	IncludedPaths                                                            []string
-}
-type demandAction struct {
-	BusinessChanged         bool
-	Approval                string
-	Feature, Master, Pushed string
-	Status                  string
-}
-
-func (w *demandWorkspace) candidate(ctx context.Context, f demandFinal) error {
-	if f.RunID != w.RunID || f.Branch != w.Branch || f.Head != w.BaseSHA || !demandHex.MatchString(f.CandidateTree) || len(f.IncludedPaths) == 0 {
-		return errCandidate
+func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.DemandContext, ev map[string]any) error {
+	if err := w.directCandidate(ctx, ev); err != nil {
+		return err
 	}
-	if _, e := w.git(ctx, "diff", "--cached", "--quiet", f.Head, "--"); e != nil {
-		return errCandidate
-	}
-	temp, e := os.MkdirTemp(w.home(), "candidate-")
-	if e != nil {
-		return e
-	}
-	index := filepath.Join(temp, "index")
-	defer os.Remove(temp)
-	defer os.Remove(index)
-	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, e = demandGit(ctx, w.Tree, env, "read-tree", f.Head); e != nil {
-		return errCandidate
-	}
-	for _, rel := range f.IncludedPaths {
-		if !fs.ValidPath(rel) || strings.ContainsAny(rel, "\\:\x00\n") || rel == "." || strings.HasPrefix(rel, "specs/") || strings.HasPrefix(rel, ".git") || strings.HasPrefix(rel, ".specify/") || strings.HasPrefix(rel, ".env") {
+	if c.PreviousTree != "" && ev["tree"] != c.PreviousTree {
+		if !demandHex.MatchString(c.PreviousTree) || ev["diff"] == "" {
 			return errCandidate
 		}
-		p := filepath.Join(w.Tree, rel)
-		if st, err := os.Lstat(p); err == nil {
-			if !st.Mode().IsRegular() || !demandClean(p) {
-				return errCandidate
-			}
-		} else if !os.IsNotExist(err) {
+		// If a prior path no longer appears in the diff, it must still
+		// have a matching write record (for example an intentional revert).
+		prior, err := w.git(ctx, "diff", "--name-only", "--no-renames", "-z", w.BaseSHA, c.PreviousTree, "--")
+		if err != nil || (prior != "" && w.checkDirectTargets(splitGitPaths(prior), false) != nil) {
 			return errCandidate
 		}
-		if _, e = demandGit(ctx, w.Tree, env, "--literal-pathspecs", "add", "-A", "--", rel); e != nil {
-			return errCandidate
-		}
-	}
-	tree, e := demandGit(ctx, w.Tree, env, "write-tree")
-	before, err := w.git(ctx, "rev-parse", f.Head+"^{tree}")
-	if e != nil || err != nil || tree != f.CandidateTree || before == tree {
-		return errCandidate
 	}
 	return nil
 }
 
-func (w *demandWorkspace) deliver(ctx context.Context, c *protocol.DemandContext) (map[string]any, error) {
+func splitGitPaths(paths string) []string {
+	if paths == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00")
+}
+
+// Snapshot the business files without staging anything in the user's index.
+func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any) error {
+	if w.BaseSHA == "" {
+		return errBranch
+	}
+	if _, e := prepareDirect(ctx, w.Tree, w.Branch, w.BaseSHA); e != nil {
+		return errBranch
+	}
+	if e := w.checkSpecs(ctx, false); e != nil {
+		return e
+	}
+	if _, e := w.git(ctx, "diff", "--cached", "--quiet", "HEAD", "--"); e != nil {
+		return errors.New("staged_changes")
+	}
+	temp, e := os.MkdirTemp("", "multica-candidate-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(temp)
+	git := func(args ...string) (string, error) {
+		return demandGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + filepath.Join(temp, "index")}, args...)
+	}
+	if _, e = git("read-tree", w.BaseSHA); e != nil {
+		return errCandidate
+	}
+	if _, e = git("add", "-A", "--", ".", ":(exclude)specs", ":(exclude).specify", ":(exclude).multica", ":(exclude).agents", ":(exclude).claude", ":(exclude).codex", ":(exclude).tars", ":(exclude).qfe", ":(exclude).env*"); e != nil {
+		return errCandidate
+	}
+	tree, e := git("write-tree")
+	if e != nil || !demandHex.MatchString(tree) {
+		return errCandidate
+	}
+	diff, e := git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", w.BaseSHA, "--")
+	base, be := w.git(ctx, "rev-parse", w.BaseSHA+"^{tree}")
+	if e != nil || be != nil || (diff == "") != (base == tree) || len(diff) > 512*1024 || !utf8.ValidString(diff) {
+		return errors.New("diff_unavailable")
+	}
+	paths, e := git("diff", "--cached", "--name-only", "--no-renames", "-z", w.BaseSHA, "--")
+	if e != nil || (paths == "") != (diff == "") || w.checkDirectTargets(splitGitPaths(paths), true) != nil {
+		return errors.New("unverified_business_changes")
+	}
+	ev["tree"] = tree
+	ev["diff"] = diff
+	return nil
+}
+
+// QSpec records file ownership and final content after each write. Reject
+// unrelated edits made while a member was active, even in the same file.
+func (w *demandWorkspace) checkDirectTargets(paths []string, current bool) error {
+	var baseline struct {
+		Version        int
+		RunID, Writing string
+		Checkout       struct{ Head, Branch string }
+		Targets        map[string]struct {
+			Initial, Latest string
+			Mode            *uint32
+		}
+	}
+	file := filepath.Join(w.runDir(), "flash-baseline.json")
+	// Before implementation there need not be a baseline at all.
+	if _, err := os.Lstat(file); os.IsNotExist(err) && len(paths) == 0 {
+		return nil
+	}
+	if w.RunID == "" || demandRead(file, &baseline) != nil || baseline.Version != 1 || baseline.Writing != "" || baseline.RunID != w.RunID || baseline.Checkout.Head != w.BaseSHA || baseline.Checkout.Branch != w.Branch {
+		return errCandidate
+	}
+	changed := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		if _, ok := baseline.Targets[name]; !ok {
+			return errCandidate
+		}
+		changed[name] = true
+	}
+	// A restored file disappears from git diff, but remains in the write ledger.
+	for name, target := range baseline.Targets {
+		if current && target.Initial != "" && target.Initial != target.Latest && !changed[name] {
+			return errCandidate
+		}
+		if !filepath.IsLocal(name) || filepath.Clean(name) != name {
+			return errCandidate
+		}
+		path := filepath.Join(w.Tree, name)
+		st, e := os.Lstat(path)
+		if os.IsNotExist(e) && target.Latest == "missing" && target.Mode == nil {
+			continue
+		}
+		if e != nil || !st.Mode().IsRegular() || target.Mode == nil || uint32(st.Mode().Perm()&0111) != *target.Mode {
+			return errCandidate
+		}
+		hash, e := demandFileHash(path)
+		if e != nil || hash != target.Latest {
+			return errCandidate
+		}
+	}
+	return nil
+}
+
+func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (TaskResult, error) {
+	failed := TaskResult{Status: "failed"}
 	a := c.Approval
-	if a == nil || a.ActorID == "" || a.Choice != "approve" || a.Head != w.BaseSHA || a.FinalDigest == "" || a.ReportDigest == "" || a.Acceptance != "manual" && a.Acceptance != "automation" {
-		return nil, errCandidate
+	if a == nil || a.ActorID == "" || a.Choice != "approve" || a.Acceptance != "manual" || a.Head != c.BaseSHA || !demandHex.MatchString(a.Head) || !demandHex.MatchString(a.CandidateTree) || c.RunID == "" || c.DemandID == "" {
+		return failed, errCandidate
 	}
-	var f demandFinal
-	if demandRead(filepath.Join(w.runDir(), "flash-final.json"), &f) != nil || f.CandidateTree != a.CandidateTree || f.AcceptanceReceiptDigest != a.ReportDigest || f.FinalDigest != a.FinalDigest || f.Head != a.Head {
-		return nil, errCandidate
+	w.BaseSHA = c.BaseSHA
+	if w.reconcileRun(c) != nil || w.materials() != nil || w.checkSpecs(ctx, false) != nil {
+		return failed, errRun
 	}
-	original := *a
-	original.ReconfirmedCommit = ""
-	action := demandAction{Approval: demandMapDigest(original)}
-	record := filepath.Join(w.home(), "delivery.json")
-	if _, e := os.Lstat(record); e == nil {
-		var prev demandAction
-		if demandRead(record, &prev) != nil || prev.Approval != action.Approval || prev.Feature == "" {
-			return nil, errUnknown
-		}
-		action = prev
-		if action.Status == "pushing" || action.Status == "verified" || action.Status == "beta_pending" {
-			return w.recoverPush(ctx, c, action)
-		}
-	} else if !os.IsNotExist(e) {
-		return nil, errUnknown
+	head, e := w.git(ctx, "rev-parse", "HEAD")
+	if e != nil || !demandHex.MatchString(head) {
+		return failed, errBranch
 	}
-	scope, e := w.scope(ctx, f.CandidateTree)
-	if e != nil || demandMapDigest(scope) != a.PublishScope || len(scope.History) > 0 && !a.IncludeHistory {
-		return nil, errScope
+	if _, e = prepareDirect(ctx, w.Tree, w.Branch, head); e != nil {
+		return failed, e
 	}
-	if action.Feature == "" {
-		if w.verify(ctx) != nil || w.candidate(ctx, f) != nil {
-			return nil, errCandidate
+	done := TaskResult{Status: "completed", BranchName: w.Branch}
+	msg := w.PMO + "\n\nMultica-Demand: " + c.DemandID
+	if head != a.Head {
+		// A previous attempt may have committed successfully before losing its receipt.
+		proof, e := w.git(ctx, "log", "-1", "--format=%P%n%T%n%B")
+		if e != nil || strings.TrimSpace(proof) != a.Head+"\n"+a.CandidateTree+"\n"+msg {
+			return failed, errCandidate
 		}
-		feature, e := w.git(ctx, "commit-tree", f.CandidateTree, "-p", a.Head, "-m", "Deliver "+w.PMO)
-		if e != nil || !demandHex.MatchString(feature) {
-			return nil, errUnknown
+		// The ref can advance before the index is installed. Never overwrite
+		// a possibly user-edited index or acknowledge an incomplete transaction.
+		index, err := w.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		if err != nil || !demandClean(index) {
+			return failed, errors.New("index_update_failed")
 		}
-		action.Feature = feature
-		action.Status = "committing"
-		if demandSave(record, action) != nil {
-			return nil, errUnknown
+		if _, err = os.Lstat(index + ".lock"); !os.IsNotExist(err) {
+			return failed, errors.New("index_update_failed")
 		}
+		if _, err = w.git(ctx, "diff", "--cached", "--quiet", head, "--"); err != nil {
+			return failed, errors.New("index_update_failed")
+		}
+		ev["commit"] = head
+		return done, nil
 	}
-	if w.Head == a.Head {
-		if _, e = w.git(ctx, "update-ref", "refs/heads/"+w.Branch, action.Feature, a.Head); e != nil {
-			return nil, errUnknown
-		}
-		w.Head = action.Feature
-		if w.save() != nil {
-			return nil, errUnknown
-		}
+	current := map[string]any{}
+	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree {
+		return failed, errCandidate
 	}
-	// A restart can find the ref advanced but the index still at the approved base.
-	// Rebuild only that exact transition, never discard unrelated staged edits.
-	if w.Head == action.Feature {
-		identity, err := w.git(ctx, "show", "-s", "--format=%T %P", action.Feature)
-		if err != nil || identity != a.CandidateTree+" "+a.Head || w.verify(ctx) != nil {
-			return nil, errUnknown
-		}
-		if _, err = w.git(ctx, "diff", "--cached", "--quiet", action.Feature, "--"); err != nil {
-			if action.Status != "committing" || w.candidate(ctx, f) != nil {
-				return nil, errCandidate
-			}
-			if _, err = w.git(ctx, "read-tree", action.Feature); err != nil {
-				return nil, errUnknown
-			}
-		}
-		if action.Status == "merging" && action.Pushed != action.Feature {
-			master, err := w.remoteHead(ctx, "master")
-			if err != nil || master != action.Master {
-				return nil, errScope
-			}
-			if err = w.applyDemandMerge(ctx, &action); err != nil {
-				return nil, err
-			}
-		}
+	if current["diff"] == "" {
+		return done, nil
 	}
-	if action.Pushed == "" {
-		if e = w.mergeMaster(ctx, &action); e != nil {
-			return nil, e
-		}
+	// Hold Git's index lock until the CAS succeeds. Never stage unapproved bytes.
+	index, e := w.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if e != nil || !demandClean(index) {
+		return failed, errCandidate
 	}
-	if w.verify(ctx) != nil || w.Head != action.Pushed {
-		return nil, errUnknown
+	lock := index + ".lock"
+	f, e := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return failed, errCandidate
 	}
-	if action.BusinessChanged && a.ReconfirmedCommit != action.Pushed {
-		return map[string]any{"reconfirmed_commit": action.Pushed}, errors.New("local_review_required")
+	defer os.Remove(lock)
+	if f.Close() != nil {
+		return failed, errCandidate
 	}
-	return w.push(ctx, c, action)
+	if _, e = demandGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + lock}, "read-tree", a.CandidateTree); e != nil {
+		return failed, errCandidate
+	}
+	sha, e := w.git(ctx, "commit-tree", a.CandidateTree, "-p", a.Head, "-m", msg)
+	if e != nil || !demandHex.MatchString(sha) {
+		return failed, errors.New("commit_failed")
+	}
+	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree {
+		return failed, errCandidate
+	}
+	if _, e = w.git(ctx, "update-ref", "refs/heads/"+w.Branch, sha, a.Head); e != nil {
+		return failed, errCandidate
+	}
+	if os.Rename(lock, index) != nil {
+		return failed, errors.New("index_update_failed")
+	}
+	ev["commit"] = sha
+	return done, nil
 }

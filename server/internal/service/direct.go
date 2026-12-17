@@ -1,0 +1,446 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+var directPMO = regexp.MustCompile(`\b(?:FD|PT|TRAIN)-[0-9]+\b`)
+var directBranch = regexp.MustCompile("(?i)(?:分支(?:号|名)?|\\bbranch)\\s*(?:[:：=]|为|是|\\s)\\s*[`\"]?([^\\s，。；、`\"]+)")
+var directJSON = regexp.MustCompile(`"development"\s*:\s*(\{[^{}]*\})`)
+
+func directInput(title, note string) (protocol.Development, error) {
+	var v, empty protocol.Development
+	for _, p := range directPMO.FindAllString(directBranch.ReplaceAllString(title, ""), -1) {
+		if v.PMO != "" && p != v.PMO {
+			return empty, ErrDemandInvalid
+		}
+		v.PMO = p
+	}
+	for _, m := range directBranch.FindAllStringSubmatch(title, -1) {
+		if v.Branch != "" && v.Branch != m[1] {
+			return empty, ErrDemandInvalid
+		}
+		v.Branch = m[1]
+	}
+	for _, m := range directJSON.FindAllStringSubmatch(note, -1) {
+		var x protocol.Development
+		if json.Unmarshal([]byte(m[1]), &x) != nil || x.PMO == "" || v.PMO != "" && x.PMO != v.PMO || v.Branch != "" && x.Branch != "" && v.Branch != x.Branch {
+			return empty, ErrDemandInvalid
+		}
+		v.PMO = x.PMO
+		if x.Branch != "" {
+			v.Branch = x.Branch
+		}
+	}
+	return normalizeDevelopment(v)
+}
+func normalizeDevelopment(v protocol.Development) (protocol.Development, error) {
+	v.Branch = strings.TrimSpace(v.Branch)
+	if v.Branch == "" {
+		v.Branch = v.PMO
+	}
+	if !demandPMO.MatchString(v.PMO) || !validDemandRef(v.Branch) || strings.HasPrefix(v.Branch, "refs/") || strings.EqualFold(v.Branch, "main") || strings.EqualFold(v.Branch, "master") || strings.EqualFold(v.Branch, "HEAD") {
+		return protocol.Development{}, ErrDemandInvalid
+	}
+	return v, nil
+}
+
+// Bind once before issuing an ordinary task. Retries reuse the issue record.
+func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAgentTaskParams, manual *protocol.Development, resource string) error {
+	if !p.Workbench || s.TxStarter == nil || !i.ProjectID.Valid || p.IsLeaderTask.Bool {
+		return nil
+	}
+	tx, e := s.TxStarter.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(ctx)
+	var sub, rid pgtype.UUID
+	var daemon, role string
+	rows, e := tx.Query(ctx, `SELECT b.subscription_id,pr.id,ar.daemon_id,b.package_key FROM resource_binding b
+ JOIN agent_runtime ar ON ar.workspace_id=b.workspace_id AND ar.id=$3
+ JOIN project_resource pr ON pr.workspace_id=b.workspace_id AND pr.project_id=$4 AND pr.resource_type='local_directory'
+ AND pr.resource_ref->>'daemon_id'=ar.daemon_id AND coalesce(pr.resource_ref->>'execution_mode','') IN ('','in_place')
+ WHERE b.workspace_id=$1 AND b.kind='agent' AND b.object_id=$2 AND NOT b.withdrawn
+ AND EXISTS(SELECT FROM resource_binding w WHERE w.workspace_id=b.workspace_id AND w.subscription_id=b.subscription_id AND w.kind='workflow' AND w.package_key='pmo-flash' AND NOT w.withdrawn)`, i.WorkspaceID, p.AgentID, p.RuntimeID, i.ProjectID)
+	if e != nil {
+		return e
+	}
+	_, e = pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (bool, error) { return true, row.Scan(&sub, &rid, &daemon, &role) })
+	if errors.Is(e, pgx.ErrTooManyRows) {
+		return ErrDemandConflict
+	}
+	if errors.Is(e, pgx.ErrNoRows) && manual == nil {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if resource != "" && resource != util.UUIDToString(rid) {
+		return ErrDemandForbidden
+	}
+	if _, e = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "demand-"+util.UUIDToString(i.ID)); e != nil {
+		return e
+	}
+	d, e := demandRead(ctx, tx, i.WorkspaceID, i.ID, true, true)
+	if e == nil && d.Status != "released" {
+		if d.WorkflowVersion != "direct" || d.ProjectID != i.ProjectID || d.ResourceID != rid || d.SubscriptionID != sub {
+			return ErrDemandConflict
+		}
+		if manual != nil && (manual.PMO != d.PMO || manual.Branch != d.Branch) {
+			return ErrDemandConflict
+		}
+		return nil
+	}
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	}
+	var v protocol.Development
+	if manual != nil {
+		data, _ := json.Marshal(map[string]any{"development": manual})
+		v, e = directInput(i.Title+"\n"+i.Description.String, string(data))
+	} else {
+		note := p.HandoffNote.String
+		if p.TriggerCommentID.Valid {
+			comment, err := db.New(tx).GetComment(ctx, p.TriggerCommentID)
+			if err != nil {
+				return err
+			}
+			note += "\n" + comment.Content
+		}
+		title := i.Title + "\n" + i.Description.String
+		if role == "coordinator" && !directPMO.MatchString(title) && !directJSON.MatchString(note) {
+			return nil
+		}
+		v, e = directInput(title, note)
+	}
+	if e != nil {
+		return fmt.Errorf("%w: check PMO and branch", e)
+	}
+	actor := p.OriginatorUserID
+	if !actor.Valid {
+		actor = p.AccountableUserID
+	}
+	if !actor.Valid {
+		return ErrDemandForbidden
+	}
+	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, demandState{Agent: p.AgentID, RoleKey: role})
+	if e != nil {
+		return e
+	}
+	return tx.Commit(ctx)
+}
+
+func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTaskQueue, device string) (*protocol.DemandContext, error) {
+	if t.IsLeaderTask || t.ChatSessionID.Valid {
+		return nil, nil
+	}
+	if d.Status == "released" {
+		return nil, ErrDemandConflict
+	}
+	if device != d.DaemonID {
+		return nil, ErrDemandConflict
+	}
+	recoverWrites := d.TaskID == t.ID && d.Status == "preparing" && d.State.RecoverWrites && d.State.Agent == t.AgentID
+	d.State.RecoverWrites = false
+	control := d.TaskID == t.ID && d.Phase == "deliver" && d.Status == "delivering"
+	if d.Phase == "deliver" && !control {
+		return nil, ErrDemandConflict
+	}
+	if d.TaskID.Valid && d.TaskID != t.ID && !control {
+		old, e := db.New(tx).GetAgentTask(ctx, d.TaskID)
+		if e != nil || !old.CompletedAt.Valid || d.Phase == "deliver" {
+			return nil, ErrDemandConflict
+		}
+	}
+	var role string
+	e := tx.QueryRow(ctx, `SELECT b.package_key FROM resource_binding b JOIN issue i ON i.workspace_id=b.workspace_id AND i.id=$4 AND i.project_id=$5 WHERE b.workspace_id=$1 AND b.subscription_id=$2 AND b.object_id=$3 AND b.kind='agent' AND NOT b.withdrawn`, d.WorkspaceID, d.SubscriptionID, t.AgentID, d.IssueID, d.ProjectID).Scan(&role)
+	if e != nil {
+		return nil, ErrDemandForbidden
+	}
+	if !control {
+		if d.Status == "materials_conflict" && d.State.Choice == "" {
+			return nil, ErrDemandConflict
+		}
+		d.State.Agent = t.AgentID
+		d.State.RoleKey = role
+		d.TaskID = t.ID
+		d.Status = "active"
+		d.Phase = role
+		if role == "review" && d.State.Previous == "review" && !t.RerunOfTaskID.Valid {
+			d.Round++
+		}
+		d.State.AcceptanceResult = ""
+		d.State.Commit = ""
+		d.State.Diff = ""
+		d.State.Approval = nil
+	}
+	d.Epoch++
+	d.BlockedReason = ""
+	if e = d.save(ctx, tx); e != nil {
+		return nil, e
+	}
+	c := &protocol.DemandContext{RecoverWrites: recoverWrites, Direct: true, Version: protocol.DemandVersion, Command: protocol.DemandExecute, TaskID: util.UUIDToString(t.ID), IssueID: util.UUIDToString(d.IssueID), WorkspaceID: util.UUIDToString(d.WorkspaceID), ProjectID: util.UUIDToString(d.ProjectID), DemandID: util.UUIDToString(d.ID), ResourceID: util.UUIDToString(d.ResourceID), DaemonID: device, Branch: d.Branch, PMO: d.PMO, RunID: util.UUIDToString(d.RunID), BaseSHA: d.BaseSHA, Epoch: d.Epoch, Revision: d.Revision, Phase: d.Phase, RoleKey: role, Choice: d.State.Choice, OldRun: d.State.OldRun, OldIssue: d.State.OldIssue, PreviousTree: d.State.CandidateTree}
+	if control {
+		c.Command = protocol.DemandDeliver
+		c.Approval = d.State.Approval
+		if c.Approval == nil {
+			return nil, ErrDemandForbidden
+		}
+	}
+	return c, tx.Commit(ctx)
+}
+
+// A failed or unacknowledged import must remain selectable across restarts.
+func (d *demandRecord) blockDirect(reason string) {
+	d.Status = "blocked"
+	d.BlockedReason = reason
+	if d.Phase == "materials" && d.State.Choice == "reuse" && d.State.OldRun != "" {
+		d.Status = "materials_conflict"
+		d.State.Choice = ""
+	}
+}
+
+func (d *demandRecord) reportDirect(ctx context.Context, tx pgx.Tx, r protocol.DemandReport, task pgtype.UUID) error {
+	if d.TaskID != task || r.Epoch != d.Epoch || r.Phase != d.Phase {
+		return ErrDemandConflict
+	}
+	var ev protocol.DirectEvidence
+	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
+		return ErrDemandInvalid
+	}
+	if r.BaseSHA != "" {
+		if !demandSHA.MatchString(r.BaseSHA) || d.BaseSHA != "" && d.BaseSHA != r.BaseSHA {
+			return ErrDemandConflict
+		}
+		d.BaseSHA = r.BaseSHA
+	}
+	if r.RunID != "" {
+		run, err := util.ParseUUID(r.RunID)
+		if err != nil || d.RunID.Valid && d.RunID != run {
+			return ErrDemandConflict
+		}
+		d.RunID = run
+		d.FeatureRel = "specs/" + d.PMO
+	}
+	if r.Outcome == "completed" {
+		d.State.Choice = ""
+		d.State.OldRun = ""
+		d.State.OldIssue = ""
+	}
+	switch r.Outcome {
+	case "prepared":
+		if d.BaseSHA == "" || d.Phase == "deliver" {
+			return ErrDemandInvalid
+		}
+	case "failed":
+		d.blockDirect(r.Reason)
+		if d.Phase == "deliver" && (r.Reason == "candidate_changed" || r.Reason == "staged_changes" || r.Reason == "unverified_business_changes") {
+			d.State.Approval = nil
+			d.Phase = d.State.Previous
+		}
+		if ev.OldRun != "" {
+			if _, e := util.ParseUUID(ev.OldIssue); e != nil {
+				return ErrDemandInvalid
+			}
+			if _, e := util.ParseUUID(ev.OldRun); e != nil {
+				return ErrDemandInvalid
+			}
+			var permitted bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM demand_workspace WHERE workspace_id=$1 AND issue_id::text=$2 AND project_id=$3 AND actor_id=$4 AND run_id::text=$5 AND resource_id=$6 AND pmo=$7 AND active_task_id IS NULL)`, d.WorkspaceID, ev.OldIssue, d.ProjectID, d.ActorID, ev.OldRun, d.ResourceID, d.PMO).Scan(&permitted); err != nil {
+				return err
+			}
+			if !permitted {
+				d.BlockedReason = "prior_run_unavailable"
+				d.TaskID = pgtype.UUID{}
+				break
+			}
+			d.State.OldRun = ev.OldRun
+			d.State.OldIssue = ev.OldIssue
+			d.Status = "materials_conflict"
+			d.State.Choice = ""
+		}
+		d.TaskID = pgtype.UUID{}
+	case "completed":
+		if d.Phase == "deliver" {
+			if d.State.Approval == nil || ev.Commit != "" && !demandSHA.MatchString(ev.Commit) || (ev.Commit == "") != (d.State.Diff == "") {
+				return ErrDemandConflict
+			}
+			d.State.Commit = ev.Commit
+			d.State.AcceptanceResult = "passed"
+			d.Status = "released"
+			d.Phase = "complete"
+			d.State.Approval = nil
+		} else {
+			if !d.RunID.Valid || !demandSHA.MatchString(ev.Tree) || d.BaseSHA == "" {
+				return ErrDemandInvalid
+			}
+			d.State.Head = d.BaseSHA
+			d.State.CandidateTree = ev.Tree
+			d.State.Diff = ev.Diff
+			d.State.Previous = d.Phase
+			switch d.Phase {
+			case "materials", "product", "planning":
+				d.Status = "ready"
+			default:
+				d.Status = "awaiting_user"
+				d.Phase = "confirm"
+			}
+		}
+		d.TaskID = pgtype.UUID{}
+	default:
+		return ErrDemandInvalid
+	}
+	if err := d.save(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Start and retry use the same local resource and normal task admission.
+func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype.UUID, op string, r DemandRequest) (json.RawMessage, error) {
+	if op == "start" {
+		if r.Development == nil || !i.AssigneeID.Valid {
+			return nil, ErrDemandInvalid
+		}
+		v, e := normalizeDevelopment(*r.Development)
+		if e != nil {
+			return nil, e
+		}
+		aid := i.AssigneeID
+		if i.AssigneeType.String == "squad" {
+			tx, e := s.TxStarter.Begin(ctx)
+			if e != nil {
+				return nil, e
+			}
+			e = tx.QueryRow(ctx, `SELECT a.object_id FROM resource_binding a JOIN resource_binding b ON b.subscription_id=a.subscription_id AND b.workspace_id=a.workspace_id WHERE a.workspace_id=$1 AND b.kind='squad' AND b.object_id=$2 AND a.kind='agent' AND a.package_key='materials' AND NOT a.withdrawn AND NOT b.withdrawn`, i.WorkspaceID, i.AssigneeID).Scan(&aid)
+			tx.Rollback(ctx)
+			if e != nil {
+				return nil, ErrDemandForbidden
+			}
+		} else if i.AssigneeType.String != "agent" {
+			return nil, ErrDemandInvalid
+		}
+		a, e := s.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: aid, WorkspaceID: i.WorkspaceID})
+		if e != nil || !CanMemberInvokeAgent(ctx, s.Queries, a, actor, i.WorkspaceID) {
+			return nil, ErrDemandForbidden
+		}
+		if e = s.bindDirect(ctx, i, db.CreateAgentTaskParams{Workbench: true, AgentID: aid, RuntimeID: a.RuntimeID, OriginatorUserID: actor}, &v, r.ResourceID); e != nil {
+			return nil, e
+		}
+	}
+	tx, e := s.TxStarter.Begin(ctx)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback(ctx)
+	d, e := demandRead(ctx, tx, i.WorkspaceID, i.ID, true, true)
+	if e != nil {
+		return nil, e
+	}
+	if d.WorkflowVersion != "direct" || d.ActorID != actor || d.ProjectID != i.ProjectID {
+		return nil, ErrDemandForbidden
+	}
+	if op == "decision" && d.Status == "released" && d.State.AcceptanceResult == "passed" && r.Choice == "approve" && r.DemandID == util.UUIDToString(d.ID) && r.Head == d.State.Head && r.CandidateTree == d.State.CandidateTree {
+		return d.view()
+	}
+	if op != "start" && (r.DemandID != util.UUIDToString(d.ID) || r.Revision != d.Revision) {
+		return nil, ErrDemandConflict
+	}
+	if d.TaskID.Valid {
+		previous, err := db.New(tx).GetAgentTask(ctx, d.TaskID)
+		if err != nil || !previous.CompletedAt.Valid {
+			return nil, ErrDemandConflict
+		}
+		d.TaskID = pgtype.UUID{}
+	}
+	enqueue := true
+	switch op {
+	case "start":
+		if d.Status != "preparing" {
+			return d.view()
+		}
+	case "resume":
+		if d.Status != "blocked" && d.Status != "materials_conflict" {
+			return nil, ErrDemandConflict
+		}
+		if d.State.OldRun != "" {
+			if r.Choice == "" {
+				r.Choice = d.State.Choice
+			}
+			if r.Choice != "reuse" && r.Choice != "fresh" {
+				return nil, ErrDemandInvalid
+			}
+			old, err := util.ParseUUID(d.State.OldIssue)
+			if err != nil {
+				return nil, ErrDemandConflict
+			}
+			var ok bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM demand_workspace WHERE issue_id=$1 AND workspace_id=$2 AND project_id=$3 AND actor_id=$4 AND run_id::text=$5 AND active_task_id IS NULL)`, old, d.WorkspaceID, d.ProjectID, actor, d.State.OldRun).Scan(&ok); err != nil || !ok {
+				return nil, ErrDemandForbidden
+			}
+			d.State.Choice = r.Choice
+		}
+		// Only the owner-initiated retry may reconcile a failed writer.
+		d.State.RecoverWrites = d.Status == "blocked" && (d.BlockedReason == "member_failed" || d.BlockedReason == "missing_receipt" || d.BlockedReason == "candidate_changed") && (d.Phase == "developer" || d.Phase == "senior")
+		if d.Phase == "deliver" && d.State.Approval != nil {
+			d.Status = "delivering"
+		} else {
+			d.Status = "preparing"
+		}
+	case "decision":
+		enqueue, e = d.decide(actor, r)
+		if e != nil {
+			return nil, e
+		}
+	case "cancel":
+		if d.Status != "materials_conflict" {
+			return nil, ErrDemandConflict
+		}
+		d.Status = "released"
+		enqueue = false
+	default:
+		return nil, ErrDemandInvalid
+	}
+	var task db.AgentTaskQueue
+	if enqueue {
+		issue := i
+		issue.AssigneeID = d.State.Agent
+		issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
+		task, e = s.enqueueIssueTaskWithAdmission(ctx, issue, pgtype.UUID{}, nil, true, "", actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true, func(p db.CreateAgentTaskParams) (db.AgentTaskQueue, error) {
+			p.FireAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+			if i.AssigneeType.String == "squad" {
+				p.UsageSquadID = i.AssigneeID
+			}
+			return db.New(tx).CreateAgentTask(ctx, p)
+		})
+		if e != nil {
+			return nil, e
+		}
+		d.TaskID = task.ID
+	}
+	if e = d.save(ctx, tx); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return nil, e
+	}
+	if enqueue {
+		s.publishDeferredWorkflowHandoff(ctx, task)
+	}
+	return d.view()
+}

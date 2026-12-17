@@ -119,12 +119,6 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 // assignment" there to free the lock would have silently moved chat out of the
 // user's directory as well.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
-	if task.Demand != nil {
-		if task.demandTree == "" || task.IsLeaderTask || task.ChatSessionID != "" || task.Demand.DaemonID != daemonID {
-			return nil, errOwnership
-		}
-		return &localDirectoryAssignment{Ref: localDirectoryRef{DaemonID: daemonID, LocalPath: task.demandTree, ExecutionMode: localDirectoryModeInPlace}, AbsPath: task.demandTree, RealPath: task.demandTree}, nil
-	}
 	if task.IsLeaderTask {
 		return nil, nil
 	}

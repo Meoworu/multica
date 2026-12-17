@@ -277,10 +277,10 @@ describe("ProjectResourcesSection — local folders", () => {
 
     expect(within(dialog).getByText("/Users/dev/work/game-client")).toBeInTheDocument();
     const [direct, parallel] = within(dialog).getAllByRole("radio");
-    expect(parallel).toHaveAttribute("aria-checked", "true");
+    expect(direct).toHaveAttribute("aria-checked", "true");
     expect(state.createMock).not.toHaveBeenCalled();
 
-    fireEvent.click(direct!);
+    fireEvent.click(parallel!);
     fireEvent.click(within(dialog).getByRole("button", { name: strings.mode_add }));
 
     await waitFor(() =>
@@ -290,7 +290,7 @@ describe("ProjectResourcesSection — local folders", () => {
           local_path: "/Users/dev/work/game-client",
           daemon_id: "daemon-1",
           label: "game-client",
-          execution_mode: "in_place",
+          execution_mode: "worktree",
         },
       }),
     );

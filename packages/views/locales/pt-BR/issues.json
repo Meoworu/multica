@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "Preparar branch e executar",
+    "previous": "Tarefa e execução anteriores",
+    "reuse": "Reutilizar arquivos",
+    "fresh": "Buscar novamente",
+    "cancel": "Cancelar",
+    "empty": "Aprovado sem alterações",
+    "accept": "Aprovar e criar commit local",
+    "acceptEmpty": "Aprovar sem commit",
     "title": "Espaço da demanda",
     "branch": "Branch (padrão PMO)",
     "remote": "Remoto",

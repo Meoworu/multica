@@ -10,6 +10,12 @@ import { DesktopTabsDemo } from "@/components/demos/desktop-tabs-demo";
 
 O Multica Desktop está disponível para macOS, Windows e Linux. Ele usa a mesma conta e os mesmos dados de espaço de trabalho do aplicativo web, mas gerencia automaticamente o daemon na sua máquina e mantém um conjunto separado de abas para cada espaço de trabalho.
 
+## Desenvolvimento local do frontend
+
+Novas pastas usam edição direta por padrão. Também é possível escolher um worktree separado. Para o QSpec, informe o número PMO e uma branch opcional. O padrão é o número completo. O desenvolvimento em master ou main é bloqueado.
+
+Os membros compartilham `specs/` localmente. Confira a branch e as diferenças na tarefa. Após aprovação manual, apenas as alterações de negócio entram no commit local. Sem alterações, a tarefa termina sem commit. Não há push automático.
+
 ## Desktop e web
 
 | | Web | Desktop |

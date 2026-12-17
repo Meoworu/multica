@@ -270,7 +270,7 @@ function startResourceChecks() {
 
 function ensureDaemon() {
   if (bootstrap.installationId) {
-    daemon ??= new DaemonSupervisor(app.getPath("userData"), bootstrap.installationId, join(resources, "runtime/bin/multica"), decideTasks, !app.isPackaged);
+    daemon ??= new DaemonSupervisor(app.getPath("userData"), bootstrap.installationId, join(resources, "runtime/bin/multica"), decideTasks);
   }
 }
 

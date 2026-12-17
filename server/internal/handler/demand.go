@@ -10,10 +10,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/multica-ai/multica/server/internal/featureflags"
+
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
+
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -62,31 +62,9 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	op := path.Base(r.URL.Path)
-	launch := demandPreview(ws) || (h.FeatureFlags != nil && h.FeatureFlags.IsEnabled(ctx, featureflags.DemandWorkspace, false))
-	if op == "start" && !launch {
-		writeError(w, 409, "demand_workspace_disabled")
-		return
-	}
 	if r.Method == http.MethodGet {
-		if op == "archive" {
-			run, ok := parseUUIDOrBadRequest(w, r.URL.Query().Get("run_id"), "run_id")
-			if !ok {
-				return
-			}
-			rows, err := h.Queries.ListDemandArchive(ctx, db.ListDemandArchiveParams{WorkspaceID: ws, IssueID: issue.ID, RunID: run, ManifestDigest: r.URL.Query().Get("manifest_digest")})
-			if err != nil {
-				demandFailure(w, err)
-				return
-			}
-			writeJSON(w, 200, rows)
-			return
-		}
 		data, err := h.TaskService.GetDemand(ctx, ws, issue.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			if !launch {
-				writeError(w, 404, "demand workspace disabled")
-				return
-			}
 			writeJSON(w, 200, nil)
 			return
 		}
@@ -106,7 +84,11 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	if !decodeDemand(w, r, &req) {
 		return
 	}
-	data, err := h.TaskService.ChangeDemand(ctx, issue, member.UserID, op, req, demandPreview(ws))
+	if req.Entry != "" && req.Entry != "direct" {
+		demandFailure(w, service.ErrDemandInvalid)
+		return
+	}
+	data, err := h.TaskService.ChangeDemand(ctx, issue, member.UserID, op, req)
 	if err != nil {
 		demandFailure(w, err)
 		return

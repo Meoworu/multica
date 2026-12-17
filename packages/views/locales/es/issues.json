@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "Preparar rama y ejecutar",
+    "previous": "Tarea y ejecución anteriores",
+    "reuse": "Reutilizar archivos",
+    "fresh": "Obtener de nuevo",
+    "cancel": "Cancelar",
+    "empty": "Aprobado sin cambios",
+    "accept": "Aprobar y crear commit local",
+    "acceptEmpty": "Aprobar sin commit",
     "title": "Espacio de solicitud",
     "branch": "Rama (PMO por defecto)",
     "remote": "Remoto",

@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "Préparer la branche et lancer",
+    "previous": "Tâche et exécution précédentes",
+    "reuse": "Réutiliser les fichiers",
+    "fresh": "Récupérer à nouveau",
+    "cancel": "Annuler",
+    "empty": "Validé sans modification",
+    "accept": "Valider et créer un commit local",
+    "acceptEmpty": "Valider sans commit",
     "title": "Espace de demande",
     "branch": "Branche (PMO par défaut)",
     "remote": "Dépôt distant",

@@ -1878,8 +1878,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/supplements/{commentId}/ack", h.AckTaskSupplement)
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
 		r.Post("/tasks/{taskId}/demand", h.ReportDemand)
-		r.Post("/tasks/{taskId}/demand/archive", h.DaemonDemandArchive)
-		r.Get("/tasks/{taskId}/demand/archive", h.DaemonDemandArchive)
 		r.Post("/tasks/{taskId}/progress", h.ReportTaskProgress)
 		r.Post("/tasks/{taskId}/complete", h.CompleteTask)
 		r.Post("/tasks/{taskId}/fail", h.FailTask)
@@ -2486,9 +2484,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetIssue)
 					r.Get("/demand", h.IssueDemand)
-					r.Get("/demand/archive", h.IssueDemand)
 					r.Post("/demand/start", h.IssueDemand)
-					r.Post("/demand/takeover", h.IssueDemand)
 					r.Post("/demand/resume", h.IssueDemand)
 					r.Post("/demand/cancel", h.IssueDemand)
 					r.Post("/demand/decision", h.IssueDemand)
@@ -3276,9 +3272,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", h.GetIssue)
 				r.Get("/demand", h.IssueDemand)
-				r.Get("/demand/archive", h.IssueDemand)
 				r.Post("/demand/start", h.IssueDemand)
-				r.Post("/demand/takeover", h.IssueDemand)
 				r.Post("/demand/resume", h.IssueDemand)
 				r.Post("/demand/cancel", h.IssueDemand)
 				r.Post("/demand/decision", h.IssueDemand)

@@ -3,57 +3,58 @@ package protocol
 import "encoding/json"
 
 const (
-	DemandVersion           = 1
-	DemandCapability        = "demand_workspace_v1"
-	DemandPreviewCapability = "demand_workspace_preview_v1"
-	DemandPrepare           = "prepare"
-	DemandExecute           = "execute"
-	DemandDeliver           = "deliver"
-	DemandArchive           = "archive"
-	DemandRelease           = "release"
-	DemandRecover           = "recover"
+	DemandVersion = 1
+
+	DemandExecute = "execute"
+	DemandDeliver = "deliver"
 )
 
 // DemandContext is server issued. The daemon resolves paths from the original grant.
+type Development struct {
+	PMO    string `json:"pmo"`
+	Branch string `json:"branch"`
+}
 type DemandContext struct {
-	Version         int             `json:"version,omitempty"`
-	Command         string          `json:"command,omitempty"`
-	DemandID        string          `json:"demand_id,omitempty"`
-	WorkspaceID     string          `json:"workspace_id,omitempty"`
-	IssueID         string          `json:"issue_id,omitempty"`
-	ProjectID       string          `json:"project_id,omitempty"`
-	ResourceID      string          `json:"resource_id,omitempty"`
-	DaemonID        string          `json:"daemon_id,omitempty"`
-	TaskID          string          `json:"task_id,omitempty"`
-	SnapshotID      string          `json:"snapshot_id,omitempty"`
-	WorkflowVersion string          `json:"workflow_version,omitempty"`
-	PMO             string          `json:"pmo,omitempty"`
-	Branch          string          `json:"branch,omitempty"`
-	Remote          string          `json:"remote,omitempty"`
-	BaseSHA         string          `json:"base_sha,omitempty"`
-	Epoch           int64           `json:"epoch,omitempty"`
-	Revision        int64           `json:"revision,omitempty"`
-	Phase           string          `json:"phase,omitempty"`
-	RoleKey         string          `json:"role_key,omitempty"`
-	Round           int             `json:"round,omitempty"`
-	Attempt         int             `json:"attempt,omitempty"`
-	RunID           string          `json:"run_id,omitempty"`
-	FeatureRel      string          `json:"feature_rel,omitempty"`
-	Preview         bool            `json:"preview,omitempty"`
-	Approval        *DemandApproval `json:"approval,omitempty"`
+	RecoverWrites bool   `json:"recover_writes,omitempty"`
+	OldIssue      string `json:"old_issue,omitempty"`
+	PreviousTree  string `json:"previous_tree,omitempty"`
+	Direct        bool   `json:"direct,omitempty"`
+	Choice        string `json:"choice,omitempty"`
+	OldRun        string `json:"old_run,omitempty"`
+
+	Version     int    `json:"version,omitempty"`
+	Command     string `json:"command,omitempty"`
+	DemandID    string `json:"demand_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	IssueID     string `json:"issue_id,omitempty"`
+	ProjectID   string `json:"project_id,omitempty"`
+	ResourceID  string `json:"resource_id,omitempty"`
+	DaemonID    string `json:"daemon_id,omitempty"`
+	TaskID      string `json:"task_id,omitempty"`
+
+	PMO    string `json:"pmo,omitempty"`
+	Branch string `json:"branch,omitempty"`
+
+	BaseSHA    string `json:"base_sha,omitempty"`
+	Epoch      int64  `json:"epoch,omitempty"`
+	Revision   int64  `json:"revision,omitempty"`
+	Phase      string `json:"phase,omitempty"`
+	RoleKey    string `json:"role_key,omitempty"`
+	Round      int    `json:"round,omitempty"`
+	Attempt    int    `json:"attempt,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
+	FeatureRel string `json:"feature_rel,omitempty"`
+
+	Approval *DemandApproval `json:"approval,omitempty"`
 }
 
 type DemandApproval struct {
-	ActorID           string `json:"actor_id,omitempty"`
-	Choice            string `json:"choice,omitempty"`
-	CandidateTree     string `json:"candidate_tree,omitempty"`
-	Head              string `json:"head,omitempty"`
-	ReportDigest      string `json:"report_digest,omitempty"`
-	FinalDigest       string `json:"final_digest,omitempty"`
-	PublishScope      string `json:"publish_scope,omitempty"`
-	IncludeHistory    bool   `json:"include_history,omitempty"`
-	ReconfirmedCommit string `json:"reconfirmed_commit,omitempty"`
-	Acceptance        string `json:"acceptance,omitempty"`
+	ActorID       string `json:"actor_id,omitempty"`
+	Choice        string `json:"choice,omitempty"`
+	CandidateTree string `json:"candidate_tree,omitempty"`
+	Head          string `json:"head,omitempty"`
+
+	Acceptance string `json:"acceptance,omitempty"`
 }
 
 type DemandReport struct {
@@ -71,4 +72,12 @@ type DemandReport struct {
 	BaseSHA      string          `json:"base_sha,omitempty"`
 	ResultDigest string          `json:"result_digest,omitempty"`
 	Evidence     json.RawMessage `json:"evidence,omitempty"`
+}
+
+type DirectEvidence struct {
+	Tree     string `json:"tree,omitempty"`
+	Diff     string `json:"diff,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+	OldIssue string `json:"old_issue,omitempty"`
+	OldRun   string `json:"old_run,omitempty"`
 }

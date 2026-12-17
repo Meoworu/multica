@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "準備分支並執行",
+    "previous": "原任務與執行編號",
+    "reuse": "重用物料",
+    "fresh": "重新取得",
+    "cancel": "取消",
+    "empty": "驗收完成，無需提交",
+    "accept": "驗收通過並提交至本機",
+    "acceptEmpty": "驗收通過（無需提交）",
     "title": "需求工作區",
     "branch": "分支（預設 PMO）",
     "remote": "遠端",

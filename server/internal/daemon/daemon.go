@@ -528,7 +528,7 @@ type repoCacheBackend interface {
 type Daemon struct {
 	// Only locally verified adapters may be registered. No claim data can
 	// select a binary, supply a sandbox policy, or enable this capability.
-	demandAdapters   map[string]demandAdapter
+
 	localGrantMu     sync.Mutex
 	localRecordMu    sync.Mutex
 	cfg              Config
@@ -6605,13 +6605,12 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 		return
 	}
-	if task.Demand != nil {
+	if task.Demand != nil && !task.Demand.Direct {
 		if releasePendingEnvMark != nil {
 			releasePendingEnvMark()
 		}
-		if !d.handleDemand(ctx, task, provider, taskLog) {
-			terminalSummaryPhase = "failed"
-		}
+		terminalSummaryPhase = "failed"
+		_ = d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: "unsupported demand mode", failureReason: "local_directory_error"})
 		return
 	}
 	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
@@ -6681,7 +6680,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 		return
 	}
-	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	var result TaskResult
+	var err error
+	if task.Demand != nil && task.Demand.Direct {
+		result, err = d.runDirect(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	} else {
+		result, err = d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	}
 	// The run is over. The pre-completion status check below covers the rest
 	// of this function, and a live watcher would only answer the server's
 	// terminal hint for this daemon's own completion report with a redundant
@@ -10047,6 +10052,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	for k, v := range task.directEnv {
+		agentEnv[k] = v
+		daemonManagedEnvKeys = append(daemonManagedEnvKeys, k)
+	}
 	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings
 	// cannot override the loopback proxy address, ephemeral CA, or token.
 	if larkSidecar != nil {
@@ -10110,6 +10119,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			codexShellEnv[k] = v
 		}
 		codexShellEnv[agent.TaskEnvFileEnv] = "1"
+	}
+	// A parked process could retain another run's QSpec identity.
+	if len(task.directEnv) > 0 {
+		taskWarmPool = nil
 	}
 	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
 		return TaskResult{}, err

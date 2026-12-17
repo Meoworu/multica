@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "准备分支并运行",
+    "previous": "原任务与运行编号",
+    "reuse": "复用物料",
+    "fresh": "重新取料",
+    "cancel": "取消",
+    "empty": "验收完成，无需提交",
+    "accept": "验收通过并提交到本地",
+    "acceptEmpty": "验收通过（无需提交）",
     "title": "需求工作区",
     "branch": "分支（默认 PMO）",
     "remote": "远端",

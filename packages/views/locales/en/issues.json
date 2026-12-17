@@ -1,5 +1,13 @@
 {
   "demand": {
+    "direct": "Prepare branch and run",
+    "previous": "Previous issue and run",
+    "reuse": "Reuse materials",
+    "fresh": "Fetch again",
+    "cancel": "Cancel",
+    "empty": "Accepted without changes",
+    "accept": "Accept and commit locally",
+    "acceptEmpty": "Accept without a commit",
     "title": "Demand workspace",
     "branch": "Branch (defaults to PMO)",
     "remote": "Remote",

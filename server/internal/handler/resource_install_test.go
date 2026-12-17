@@ -199,28 +199,55 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	src := resourceInstallSource()
 	src["runtime_id"] = rt
 	prepared := resourceInstallPost(t, ws, "prepare", src, 200)
-	installed := resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(prepared["operation_id"], fixture), 200)
+	// Install a previous revision in memory, then update to the exact release.
+	const script = "skills/gflight-speckit-fe-pmo/scripts/prepare.cjs"
+	prior := resourcetest.Release{Files: make(map[string][]byte)}
+	for k, b := range fixture.Files {
+		prior.Files[k] = b
+	}
+	if len(prior.Files[script]) == 0 {
+		t.Fatal("missing material entry")
+	}
+	prior.Files[script] = append([]byte("// fixture\n"), prior.Files[script]...)
+	manifest.Files[script] = fmt.Sprintf("%x", sha256.Sum256(prior.Files[script]))
+	var previous map[string]any
+	if err = json.Unmarshal(raw, &previous); err != nil {
+		t.Fatal(err)
+	}
+	previous["files"] = manifest.Files
+	prior.Manifest, err = json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(prepared["operation_id"], prior), 200)
+	if first["state"] != "applied" {
+		t.Fatal(first)
+	}
+	update := resourceInstallPost(t, ws, "prepare", map[string]any{"subscription_id": first["subscription_id"], "revision": 1, "automatic": true}, 200)
+	body := resourceInstallCandidate(update["operation_id"], fixture)
+	body["git_commit"] = strings.Repeat("b", 40)
+	installed := resourceInstallPost(t, ws, "evaluate", body, 200)
 	if installed["state"] != "applied" {
 		t.Fatal(installed)
 	}
-	for kind, count := range map[string]int{"agent": 10, "skill": 22, "squad": 1, "workflow": 1} {
+	for kind, count := range map[string]int{"agent": 9, "skill": 22, "squad": 1, "workflow": 1} {
 		if dbfx.Count(t, `SELECT count(*) FROM resource_binding WHERE workspace_id=$1 AND kind=$2`, ws, kind) != count {
 			t.Fatal(kind)
 		}
 	}
-	if dbfx.Count(t, `SELECT count(*) FROM agent_skill a JOIN skill s ON a.skill_id=s.id WHERE s.workspace_id=$1`, ws) != 36 {
+	if dbfx.Count(t, `SELECT count(*) FROM agent_skill a JOIN skill s ON a.skill_id=s.id WHERE s.workspace_id=$1`, ws) != 37 {
 		t.Fatal("skill bindings")
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM squad s JOIN resource_binding leader ON leader.workspace_id=s.workspace_id AND leader.kind='agent' AND leader.object_id=s.leader_id
  JOIN squad_member m ON m.squad_id=s.id AND m.member_type='agent'
  JOIN resource_binding b ON b.workspace_id=s.workspace_id AND b.kind='agent' AND b.object_id=m.member_id
  JOIN jsonb_array_elements(($2::jsonb)->0->'members') member ON member->>'agent_key'=b.package_key AND member->>'role'=m.role
- WHERE s.workspace_id=$1 AND leader.package_key='coordinator'`, ws, fixture.Files["squads.json"]) != 10 {
+ WHERE s.workspace_id=$1 AND leader.package_key='coordinator'`, ws, fixture.Files["squads.json"]) != 9 {
 		t.Fatal("squad roster")
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM resource_workflow w CROSS JOIN LATERAL jsonb_each_text(w.roles) role
  JOIN agent a ON a.id=role.value::uuid AND a.name=role.key
- WHERE w.workspace_id=$1 AND a.workspace_id=$1 AND w.version='0.6.0' AND w.definition->>'workflow'='pmo-flash'`, ws) != 9 {
+ WHERE w.workspace_id=$1 AND a.workspace_id=$1 AND w.version='0.9.0' AND w.definition->>'workflow'='pmo-flash'`, ws) != 8 {
 		t.Fatal("workflow role bindings")
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM jsonb_array_elements($2::jsonb) def
@@ -228,7 +255,7 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
  JOIN resource_binding b ON b.workspace_id=$1 AND b.kind='agent' AND b.package_key=def->>'key'
  JOIN agent a ON a.id=b.object_id AND a.workspace_id=b.workspace_id AND a.instructions=def->>'instructions'
  JOIN agent_skill link ON link.agent_id=a.id AND link.enabled
- JOIN skill s ON s.id=link.skill_id AND s.workspace_id=b.workspace_id AND s.name=assigned.value`, ws, fixture.Files["agents.json"]) != 36 {
+ JOIN skill s ON s.id=link.skill_id AND s.workspace_id=b.workspace_id AND s.name=assigned.value`, ws, fixture.Files["agents.json"]) != 37 {
 		t.Fatal("agent assignments")
 	}
 
