@@ -1,0 +1,81 @@
+package handler
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+func TestTaskMetricsPageDenied(t *testing.T) {
+	t.Setenv("MULTICA_LOCAL_MODE", "1")
+	t.Setenv("JWT_SECRET", "test")
+	w := httptest.NewRecorder()
+	new(Handler).TaskMetrics(w, httptest.NewRequest("GET", "/status", nil))
+	if w.Code != 403 {
+		t.Fatalf("page access: %d", w.Code)
+	}
+}
+
+func TestTaskMetricsDispatchRechecksProject(t *testing.T) {
+	t.Setenv("MULTICA_LOCAL_MODE", "1")
+	t.Setenv("JWT_SECRET", "test")
+	f := newPrivateProjectFixture(t)
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = tx.Exec(t.Context(), "SET LOCAL multica.metrics=on"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(t.Context(), "UPDATE issue SET status='done' WHERE id=$1", f.secretIssue); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer metricsScopes.Delete(parseUUID(testWorkspaceID))
+	mac := hmac.New(sha256.New, []byte("test"))
+	mac.Write([]byte("local-task-metrics-v1"))
+	r := protocol.TaskMetricsRequest{Target: strings.Repeat("a", 64)}
+	call := func(op string, want int, out any) {
+		t.Helper()
+		req := withURLParam(newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/task-metrics/"+op, r), "id", testWorkspaceID)
+		req.Header.Set("X-Metrics-Local", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		testHandler.TaskMetrics(w, req)
+		if w.Code != want {
+			t.Fatalf("%s got %d: %s", op, w.Code, w.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call("authorization", 200, &r)
+	var claims []service.MetricClaim
+	call("claim", 200, &claims)
+	for _, c := range claims {
+		if c.Issue == f.secretIssue {
+			r.Lease, r.Digest, r.Issue, r.Revision = c.Lease, c.Digest, c.Issue, c.Revision
+		}
+	}
+	if r.Issue == "" {
+		t.Fatal("missing claim")
+	}
+	call("intent", 200, nil)
+	removeProjectMemberRow(t, f.projectID, testUserID)
+	call("dispatch", 404, nil)
+	var reserved bool
+	if err = testPool.QueryRow(t.Context(), "SELECT status='reserved' AND intent IS NULL FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2", testWorkspaceID, f.secretIssue).Scan(&reserved); err != nil || !reserved {
+		t.Fatal("unauthorized dispatch armed", err)
+	}
+}

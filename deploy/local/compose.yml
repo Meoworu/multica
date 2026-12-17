@@ -19,7 +19,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://multica:${LOCAL_DB_PASSWORD}@postgres:5432/multica?sslmode=disable
+      DATABASE_URL: postgres://multica:${LOCAL_DB_PASSWORD}@postgres:5432/multica?sslmode=disable&multica.metrics=on
       JWT_SECRET: ${LOCAL_JWT_SECRET:?An instance secret is required}
       MULTICA_VERIFICATION_CODE_SECRET: ${LOCAL_VERIFICATION_SECRET:?An instance secret is required}
       MULTICA_LOCAL_MODE: "1"

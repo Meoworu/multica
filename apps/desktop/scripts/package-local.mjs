@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { bundleMetrics } from "./task-metrics-preset.mjs";
 import { verifyLocalPreload, verifyPackagedWorkbench } from "./verify-local-preload.mjs";
 import { bundleRuntime, verifyBundle, lock } from "./bundle-local-runtime.mjs";
 import { execFileSync, spawn } from "node:child_process";
@@ -44,6 +45,7 @@ const docker = (args) => run("docker", ["--context", context, ...args]);
 await mkdir(resources, { recursive: true });
 const version = `${JSON.parse(await readFile(resolve(desktop, "package.json"), "utf8")).version}-local.${patches.length}`;
 await bundleRuntime(resources, identity, head, version);
+await bundleMetrics(resources, process.env.MULTICA_TEAM_METRICS_FILE);
 const tags = { backend: `multica-local-backend:${head}`, frontend: `multica-local-web:${head}`, postgres: lock.postgres };
 docker(["build", "--platform", "linux/arm64", "--build-arg", `VERSION=${version}`, "--build-arg", `COMMIT=${head}`, "--tag", tags.backend, "--file", "Dockerfile", "."]);
 docker(["build", "--platform", "linux/arm64", "--build-arg", `NEXT_PUBLIC_APP_VERSION=${version}`, "--build-arg", "NEXT_PUBLIC_LOCAL_WORKBENCH=1", "--tag", tags.frontend, "--file", "Dockerfile.web", "."]);

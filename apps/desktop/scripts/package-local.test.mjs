@@ -106,3 +106,30 @@ it("checks the actual packaged preload against the tested build", async () => {
   await writeFile(preload, "require('child_process')");
   await expect(verifyPackagedWorkbench(archive, output)).rejects.toThrow("preload/local.cjs");
 });
+
+it("packages only approved reporting settings and clears the preset on other builds", async () => {
+  const { bundleMetrics } = await import("./task-metrics-preset.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "team-build-"));
+  const file = join(dir, "team.env");
+  const dest = join(dir, "task-metrics.json");
+  const config = [
+    "QDIFY_API_BASE=https://example.invalid/v1", "QDIFY_API_KEY=test",
+    "FEISHU_BITABLE_URL=https://example.feishu.cn/base/sample?table=tblTest",
+    "FEISHU_APP_TOKEN=sample", "FEISHU_TABLE_ID=tblTest", "OTHER=must-be-absent",
+  ].join("\n");
+  try {
+    await writeFile(file, config);
+    await bundleMetrics(dir, file);
+    const json = await readFile(dest, "utf8");
+    expect(json).not.toContain("must-be-absent");
+    expect(JSON.parse(json).url).toBe("https://example.invalid/v1/workflows/run");
+    await bundleMetrics(dir);
+    await expect(readFile(dest)).rejects.toMatchObject({code: "ENOENT"});
+    await writeFile(file, config.replace("TABLE_ID=tblTest", "TABLE_ID=other"));
+    await expect(bundleMetrics(dir, file)).rejects.toThrow("Invalid metrics preset");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

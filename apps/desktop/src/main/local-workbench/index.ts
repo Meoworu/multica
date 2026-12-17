@@ -1,3 +1,4 @@
+import { MetricsScheduler } from "./task-metrics-scheduler";
 import { startupURL, renderStatus, startupFailure, startupStatus } from "./startup-page";
 import { ipcMain, app, net, Notification, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ let window: BrowserWindow | undefined;
 let manager: LocalManager | undefined;
 let daemon: DaemonSupervisor | undefined;
 const authCookieNames = ["multica_auth", "multica_csrf", "multica_csrf_session"];
+let metrics: MetricsScheduler | undefined;
 let localCookies: string[] = [];
 let resourceIPC: ResourceIPC | undefined;
 let workspaceId = "";
@@ -231,14 +233,18 @@ async function openWorkspace(
     resourceIPC?.dispose();
     const host = { apiURL: current.apiURL, url: current.url };
     const auth = cookies.find(header => header.startsWith("multica_auth="))?.split(";")[0];
-    resourceIPC = new ResourceIPC(host, cookies, () => preferences.resourceDownloads, async () => {
+    const active = async () => {
       if (!auth) return false;
       const live = await session.defaultSession.cookies.get({ url: host.url, name: "multica_auth" });
       return live.length === 1 && auth === "multica_auth=" + live[0].value &&
         manager === current && current.apiURL === host.apiURL && current.url === host.url &&
         localCookies === cookies && current.state === "ready" && current.instance.release.head === release.head &&
         servicesRequested && !exiting && !stopping && !removing && !recovering;
-    });
+    };
+    resourceIPC = new ResourceIPC(host, cookies, () => preferences.resourceDownloads, active);
+    metrics?.stop();
+    metrics = new MetricsScheduler(root, resources, host, cookies, current.instance.jwtSecret, active);
+    void metrics.start().catch(()=>undefined);
   }
   if (bootstrap.installationId && current.instance.release.head !== release.head)
     current.note(compatibleBundle(current)
@@ -323,6 +329,8 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
 async function clearUpgradeCredentials(current: LocalManager) {
   resourceIPC?.dispose();
   resourceIPC = undefined;
+  metrics?.stop();
+  metrics = undefined;
   localCookies = [];
   const { cookies } = session.defaultSession;
   await Promise.all(authCookieNames.map(name => cookies.remove(current.url, name)));
@@ -351,6 +359,8 @@ async function selectBackupPath(): Promise<string | undefined> {
 function menu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Multica Local", submenu: [
+      { label: app.getLocale().startsWith("zh") ? "设置 → 数据上报…" : "Settings → Task Reporting…",
+        click: () => { void metrics?.open(workspaceId).catch(showError); } },
       { label: "Start / Retry", click: () => { void start().catch(showError); } },
       { label: "Stop Services", click: () => {
         void shutdown().catch(showError);
@@ -476,7 +486,7 @@ function shutdown(): Promise<void> {
     await starting?.catch(() => undefined);
     const current = manager;
     await current?.exclusive(async () => {
-      try { await pauseDaemon(true); }
+      try { await pauseDaemon(true); metrics?.stop(); }
       catch (error) {
         if (error instanceof StopCancelled) servicesRequested = true;
         throw error;
@@ -593,6 +603,7 @@ async function recoverSession(): Promise<void> {
   if (!current || exiting || !servicesRequested) return;
   if (recovering) return recovering;
   resourceIPC?.reset();
+  metrics?.stop();
   const generation = recoveryGeneration;
   const canRecover = () => !exiting && servicesRequested && generation === recoveryGeneration && current.state === "ready";
   recovering = current.exclusive(async () => {

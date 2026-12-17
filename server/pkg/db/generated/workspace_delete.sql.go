@@ -380,6 +380,8 @@ func (q *Queries) DeleteWorkspaceIssueRoots(ctx context.Context, workspaceID pgt
 
 const deleteWorkspaceLeafData = `-- name: DeleteWorkspaceLeafData :exec
 WITH
+del_task_metric_event AS (DELETE FROM task_metric_event WHERE workspace_id = $1),
+del_task_metric_outbox AS (DELETE FROM task_metric_outbox WHERE workspace_id = $1),
 del_demand_request AS (DELETE FROM demand_request WHERE workspace_id = $1),
 del_demand_archive AS (DELETE FROM demand_archive WHERE workspace_id = $1),
 del_demand_action AS (DELETE FROM demand_action WHERE workspace_id = $1),

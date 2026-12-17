@@ -2432,6 +2432,38 @@ type TaskMessage struct {
 	CallID          pgtype.Text        `json:"call_id"`
 }
 
+type TaskMetricEvent struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	SourceKind     string             `json:"source_kind"`
+	SourceEventID  string             `json:"source_event_id"`
+	OccurredAt     pgtype.Timestamptz `json:"occurred_at"`
+	SourceRevision pgtype.Int8        `json:"source_revision"`
+	Kind           string             `json:"kind"`
+	Data           []byte             `json:"data"`
+}
+
+type TaskMetricOutbox struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Revision    int64              `json:"revision"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	EndedAt     pgtype.Timestamptz `json:"ended_at"`
+	Result      string             `json:"result"`
+	Title       string             `json:"title"`
+	Status      string             `json:"status"`
+	Target      pgtype.Text        `json:"target"`
+	RecordID    pgtype.Text        `json:"record_id"`
+	Snapshot    []byte             `json:"snapshot"`
+	Digest      pgtype.Text        `json:"digest"`
+	LeaseID     pgtype.UUID        `json:"lease_id"`
+	LeaseUntil  pgtype.Timestamptz `json:"lease_until"`
+	Intent      pgtype.UUID        `json:"intent"`
+	LastError   pgtype.Text        `json:"last_error"`
+	SentAt      pgtype.Timestamptz `json:"sent_at"`
+	Preview     bool               `json:"preview"`
+}
+
 type TaskSupplement struct {
 	TaskID          pgtype.UUID        `json:"task_id"`
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`

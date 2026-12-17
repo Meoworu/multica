@@ -142,6 +142,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 var concurrentIndexCleanups = map[string]string{
 	"838_resource_check_active_idx":                             "idx_resource_check_active",
 	"842_demand_issue":                                          "idx_demand_active_issue",
+	"845_task_metric_pending":                                   "idx_task_metric_pending",
+	"846_task_metric_due":                                       "idx_task_metric_due",
 	"843_demand_branch":                                         "idx_demand_active_branch",
 	"837_resource_cycle_generation_idx":                         "idx_resource_cycle_generation",
 	"836_resource_binding_owner_idx":                            "idx_resource_binding_owner",

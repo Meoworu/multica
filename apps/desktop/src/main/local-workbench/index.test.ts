@@ -20,6 +20,7 @@ const shell = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
+  powerMonitor: { on: vi.fn(), off: vi.fn() },
   shell: { openPath: vi.fn(async () => "") },
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   app: {

@@ -701,8 +701,11 @@ func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, s
 	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration, repository ...string) error {
 	body := map[string]any{"output": output}
+	if len(repository) == 1 && repositoryName.MatchString(repository[0]) {
+		body["metrics_repository"] = repository[0]
+	}
 	if branchName != "" {
 		body["branch_name"] = branchName
 	}
