@@ -217,6 +217,26 @@ func TestDirectCommit(t *testing.T) {
 				t.Fatal("no approval")
 			}
 			c.Approval = &protocol.DemandApproval{ActorID: "member", Choice: "approve", Acceptance: "manual", Head: head, CandidateTree: ev["tree"].(string)}
+			if _, e = w.commitDirect(ctx, c, ev); e == nil {
+				t.Fatal("missing report digest")
+			}
+			fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "reviewed")
+			c.Approval.ReportDigest = demandDigest([]byte("report"))
+			c.Approval.SpecDigest = demandDigest([]byte("reviewed"))
+			fakeDirectMember(t, root, w.FeatureRel+"/acceptance-items.json", "baseline")
+			c.Approval.BaselineDigest = demandDigest([]byte("baseline"))
+			if kind == "approved" {
+				c.Approval.VerifyOnly = true
+				if _, e = w.commitDirect(ctx, c, ev); e == nil || e.Error() != "commit_failed" {
+					t.Fatal(e)
+				}
+				fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "changed")
+				if _, e = w.commitDirect(ctx, c, ev); e != errCandidate {
+					t.Fatal(e)
+				}
+				fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "reviewed")
+				c.Approval.VerifyOnly = false
+			}
 			if kind == "staged" {
 				if _, e = w.git(ctx, "add", "-f", "specs"); e != nil {
 					t.Fatal(e)
@@ -262,6 +282,11 @@ func TestDirectCommit(t *testing.T) {
 			}
 			if kind == "drift" {
 				fakeDirectMember(t, root, "other", "user")
+				c.Approval.VerifyOnly = true
+				if _, e = w.commitDirect(ctx, c, ev); e != errCandidate {
+					t.Fatal(e)
+				}
+				c.Approval.VerifyOnly = false
 			}
 			for range 2 {
 				ev = map[string]any{}
@@ -332,5 +357,40 @@ func TestUIReadOnlyCandidate(t *testing.T) {
 	fakeDirectMember(t, root, "button", "changed\n")
 	if w.memberCandidate(ctx, c, map[string]any{}) == nil {
 		t.Fatal("candidate drift")
+	}
+}
+
+func TestManualReviewEvidence(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := demandWorkspace{demandIdentity: demandIdentity{Tree: root}, FeatureRel: "specs/FD-7", RunID: fixtureRun}
+	c := &protocol.DemandContext{TaskID: "current", RoleKey: "review", PreviousTree: "tree", BaseSHA: "head"}
+	fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "acceptance")
+	fakeDirectMember(t, root, w.FeatureRel+"/acceptance-items.json", `{"items":[{"id":"AC-1","text":"acceptance"}]}`)
+	ev := map[string]any{}
+	for _, task := range []string{"old", "current"} {
+		fakeDirectMember(t, root, w.FeatureRel+"/runs/"+fixtureRun+"/review-gate-report.md", "Review Task: "+task+"\nReviewed HEAD: head\nReviewed Candidate Tree: tree\nGATE: PASS\n")
+		err := w.manualEvidence(c, ev)
+		if (task == "current") != (err == nil) {
+			t.Fatal(task, err)
+		}
+	}
+	r := ev["review"].(protocol.ReviewReceipt)
+	if !r.Criteria["AC-1"] {
+		t.Fatal("missing default required criterion")
+	}
+	c.RoleKey = "manual-test"
+	c.ReviewedSpec = r.SpecDigest
+	c.ReviewedBaseline = r.BaselineDigest
+	fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "acceptance updated")
+	if err := w.manualEvidence(c, ev); err != errCandidate {
+		t.Fatal(err)
+	}
+	fakeDirectMember(t, root, w.FeatureRel+"/spec.md", "acceptance")
+	fakeDirectMember(t, root, w.FeatureRel+"/acceptance-items.json", "{}")
+	if err := w.manualEvidence(c, ev); err != errCandidate {
+		t.Fatal(err)
 	}
 }

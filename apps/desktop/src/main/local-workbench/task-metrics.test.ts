@@ -21,11 +21,11 @@ const c: Claim = {
   verify: false,
   revision: 1,
   digest: "a".repeat(64),
-  snapshot: { traceId: issue, 阻塞次数: 0 },
+  snapshot: { traceId: issue, 阻塞次数: 0, 执行结果: "待自测" },
 };
 const row = {
   record_id: "r",
-  fields: { traceId: [{ text: issue }], 阻塞次数: "0" },
+  fields: { traceId: [{ text: issue }], 阻塞次数: "0", 执行结果: "待自测" },
 };
 function setup(...pages: unknown[]) {
   const actions: string[] = [];
@@ -71,6 +71,14 @@ describe("task metrics", () => {
     expect(() =>
       claimSchema.parse({ ...c, snapshot: { ...c.snapshot, logs: "private" } }),
     ).toThrow();
+  });
+  it("adds a deferred snapshot once after a failed lookup", async () => {
+    const x = setup(new Error("offline"), [], {}, [row]);
+    await x.send();
+    await x.send();
+    expect(x.actions.filter((a) => a === "add_records")).toHaveLength(1);
+    expect(x.actions).not.toContain("update_records");
+    expect(x.actions.at(-1)).toBe("sent");
   });
   it("persists intent before adding and reads back", async () => {
     const x = setup([], {}, [row]);

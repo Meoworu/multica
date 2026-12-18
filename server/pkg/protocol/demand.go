@@ -15,12 +15,17 @@ type Development struct {
 	Branch string `json:"branch"`
 }
 type DemandContext struct {
-	RecoverWrites bool   `json:"recover_writes,omitempty"`
-	OldIssue      string `json:"old_issue,omitempty"`
-	PreviousTree  string `json:"previous_tree,omitempty"`
-	Direct        bool   `json:"direct,omitempty"`
-	Choice        string `json:"choice,omitempty"`
-	OldRun        string `json:"old_run,omitempty"`
+	ReviewedSpec     string `json:"reviewed_spec,omitempty"`
+	ReviewedBaseline string `json:"reviewed_baseline,omitempty"`
+	Answer           string `json:"answer,omitempty"`
+	Feedback         string `json:"feedback,omitempty"`
+	BlockedCount     int    `json:"blocked_count,omitempty"`
+	RecoverWrites    bool   `json:"recover_writes,omitempty"`
+	OldIssue         string `json:"old_issue,omitempty"`
+	PreviousTree     string `json:"previous_tree,omitempty"`
+	Direct           bool   `json:"direct,omitempty"`
+	Choice           string `json:"choice,omitempty"`
+	OldRun           string `json:"old_run,omitempty"`
 
 	Version     int    `json:"version,omitempty"`
 	Command     string `json:"command,omitempty"`
@@ -49,10 +54,14 @@ type DemandContext struct {
 }
 
 type DemandApproval struct {
-	ActorID       string `json:"actor_id,omitempty"`
-	Choice        string `json:"choice,omitempty"`
-	CandidateTree string `json:"candidate_tree,omitempty"`
-	Head          string `json:"head,omitempty"`
+	BaselineDigest string `json:"baseline_digest,omitempty"`
+	ReportDigest   string `json:"report_digest,omitempty"`
+	SpecDigest     string `json:"spec_digest,omitempty"`
+	VerifyOnly     bool   `json:"verify_only,omitempty"`
+	ActorID        string `json:"actor_id,omitempty"`
+	Choice         string `json:"choice,omitempty"`
+	CandidateTree  string `json:"candidate_tree,omitempty"`
+	Head           string `json:"head,omitempty"`
 
 	Acceptance string `json:"acceptance,omitempty"`
 }
@@ -75,9 +84,12 @@ type DemandReport struct {
 }
 
 type DirectEvidence struct {
-	Tree     string `json:"tree,omitempty"`
-	Diff     string `json:"diff,omitempty"`
-	Commit   string `json:"commit,omitempty"`
-	OldIssue string `json:"old_issue,omitempty"`
-	OldRun   string `json:"old_run,omitempty"`
+	Question string         `json:"question,omitempty"`
+	Review   *ReviewReceipt `json:"review,omitempty"`
+	Plan     *ManualPlan    `json:"plan,omitempty"`
+	Tree     string         `json:"tree,omitempty"`
+	Diff     string         `json:"diff,omitempty"`
+	Commit   string         `json:"commit,omitempty"`
+	OldIssue string         `json:"old_issue,omitempty"`
+	OldRun   string         `json:"old_run,omitempty"`
 }

@@ -24,13 +24,20 @@ var (
 )
 
 type DemandRequest struct {
-	Development *protocol.Development `json:"development,omitempty"`
-	RequestID   string                `json:"request_id"`
-	Revision    int64                 `json:"revision"`
-	DemandID    string                `json:"demand_id"`
-	ResourceID  string                `json:"resource_id"`
-	RunID       string                `json:"run_id"`
-	PMO         string                `json:"pmo"`
+	Attachment   string                `json:"attachment"`
+	ReplyID      string                `json:"reply_id"`
+	PathID       string                `json:"path_id"`
+	Selected     []string              `json:"selected"`
+	Note         string                `json:"note"`
+	Digest       string                `json:"digest"`
+	ReportDigest string                `json:"report_digest"`
+	Development  *protocol.Development `json:"development,omitempty"`
+	RequestID    string                `json:"request_id"`
+	Revision     int64                 `json:"revision"`
+	DemandID     string                `json:"demand_id"`
+	ResourceID   string                `json:"resource_id"`
+	RunID        string                `json:"run_id"`
+	PMO          string                `json:"pmo"`
 
 	Entry         string `json:"entry"`
 	Remote        string `json:"remote"`
@@ -76,13 +83,19 @@ type demandRecord struct {
 }
 
 type demandState struct {
-	RecoverWrites bool        `json:"recover_writes,omitempty"`
-	Agent         pgtype.UUID `json:"agent"`
-	Diff          string      `json:"diff,omitempty"`
-	OldRun        string      `json:"old_run,omitempty"`
-	Choice        string      `json:"choice,omitempty"`
-	OldIssue      string      `json:"old_issue,omitempty"`
-	Commit        string      `json:"commit,omitempty"`
+	Question      string                   `json:"question,omitempty"`
+	Answer        string                   `json:"answer,omitempty"`
+	Manual        *manualSession           `json:"manual,omitempty"`
+	Review        *protocol.ReviewReceipt  `json:"review,omitempty"`
+	Blocks        int                      `json:"blocks,omitempty"`
+	ReviewHistory []protocol.ReviewReceipt `json:"reviews,omitempty"`
+	RecoverWrites bool                     `json:"recover_writes,omitempty"`
+	Agent         pgtype.UUID              `json:"agent"`
+	Diff          string                   `json:"diff,omitempty"`
+	OldRun        string                   `json:"old_run,omitempty"`
+	Choice        string                   `json:"choice,omitempty"`
+	OldIssue      string                   `json:"old_issue,omitempty"`
+	Commit        string                   `json:"commit,omitempty"`
 
 	AcceptanceResult string `json:"acceptance_result"`
 
@@ -123,9 +136,15 @@ func demandRead(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, byIssue, loc
 }
 
 func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
+	if err := d.seal(ctx, tx); err != nil {
+		return err
+	}
 	err := tx.QueryRow(ctx, `UPDATE demand_workspace SET revision=revision+1,updated_at=now(),base_sha=$4,run_id=$5,feature_rel=$6,phase=$7,owner=$8,status=$9,active_task_id=$10,lease_epoch=$11,heartbeat=now(),blocked_reason=$12,resume_status=$13,round=$14,attempt=$15,state=$16,remote=$17 WHERE workspace_id=$1 AND id=$2 AND revision=$3 RETURNING revision`, d.WorkspaceID, d.ID, d.Revision, d.BaseSHA, d.RunID, d.FeatureRel, d.Phase, d.Owner, d.Status, d.TaskID, d.Epoch, d.BlockedReason, d.ResumeStatus, d.Round, d.Attempt, d.State, d.Remote).Scan(&d.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrDemandConflict
+	}
+	if err == nil && d.WorkflowVersion == "direct" {
+		return d.projectStatus(ctx, tx)
 	}
 	return err
 }

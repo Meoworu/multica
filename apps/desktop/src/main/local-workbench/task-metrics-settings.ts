@@ -50,7 +50,7 @@ export async function settingsWindow(
  <div id="state"></div>
  <details><summary>${t("任务汇总 · 23 个字段", "Task summary · 23 columns")}</summary>${columns.join(" · ")}</details>
  <form autocomplete=off>
- <label><input type=checkbox name=enabled>${t("自动上报完成或取消的任务", "Report completed and cancelled tasks")}</label>
+ <label><input type=checkbox name=enabled>${t("首次待自测、完成或取消时上报，成功后不再更新", "Report once on pending self-test, completion or cancellation")}</label>
  <label><input type=checkbox name=history>${t("包含启用前未上报的本地任务", "Include earlier unsent tasks")}</label>
  <label>Qdify API <input name=url></label>
  <label>API Key <input name=key type=password autocomplete=new-password></label>

@@ -113,6 +113,8 @@
       "backlog": "Em espera. Atribuir uma tarefa aqui nunca inicia uma execução de agente.",
       "todo": "Na fila. Mover uma tarefa para cá inicia o agente atribuído.",
       "in_progress": "Em andamento ativo.",
+      "awaiting_confirmation": "Waiting for confirmation",
+      "pending_self_test": "Waiting for manual testing",
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",

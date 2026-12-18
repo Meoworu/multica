@@ -20,7 +20,7 @@ func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any
 
 // Only a UI observer may compare against a pinned tree without claiming ownership.
 func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.DemandContext, ev map[string]any) error {
-	if c.RoleKey == "ui-test" {
+	if c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review" {
 		if !demandHex.MatchString(c.PreviousTree) {
 			return errCandidate
 		}
@@ -155,7 +155,7 @@ func (w *demandWorkspace) checkDirectTargets(paths []string, current bool) error
 func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (TaskResult, error) {
 	failed := TaskResult{Status: "failed"}
 	a := c.Approval
-	if a == nil || a.ActorID == "" || a.Choice != "approve" || a.Acceptance != "manual" || a.Head != c.BaseSHA || !demandHex.MatchString(a.Head) || !demandHex.MatchString(a.CandidateTree) || c.RunID == "" || c.DemandID == "" {
+	if a == nil || len(a.ReportDigest) != 64 || len(a.SpecDigest) != 64 || a.ActorID == "" || a.Choice != "approve" || a.Acceptance != "manual" || a.Head != c.BaseSHA || !demandHex.MatchString(a.Head) || !demandHex.MatchString(a.CandidateTree) || c.RunID == "" || c.DemandID == "" {
 		return failed, errCandidate
 	}
 	w.BaseSHA = c.BaseSHA
@@ -192,9 +192,15 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 		ev["commit"] = head
 		return done, nil
 	}
+	if !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) {
+		return failed, errCandidate
+	}
 	current := map[string]any{}
 	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree {
 		return failed, errCandidate
+	}
+	if a.VerifyOnly {
+		return failed, errors.New("commit_failed")
 	}
 	if current["diff"] == "" {
 		return done, nil
@@ -220,7 +226,7 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 	if e != nil || !demandHex.MatchString(sha) {
 		return failed, errors.New("commit_failed")
 	}
-	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree {
+	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree || !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) {
 		return failed, errCandidate
 	}
 	if _, e = w.git(ctx, "update-ref", "refs/heads/"+w.Branch, sha, a.Head); e != nil {

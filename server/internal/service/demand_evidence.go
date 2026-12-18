@@ -38,7 +38,7 @@ func (s *TaskService) ReportDemand(ctx context.Context, ws pgtype.UUID, daemonID
 		return ErrDemandForbidden
 	}
 	if d.WorkflowVersion == "direct" {
-		return d.reportDirect(ctx, tx, r, taskID)
+		return d.reportDirect(ctx, s, tx, r, taskID)
 	}
 	return ErrDemandForbidden
 }

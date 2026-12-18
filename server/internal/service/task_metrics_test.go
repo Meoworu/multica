@@ -48,6 +48,20 @@ func TestTaskMetricsLifecycle(t *testing.T) {
 		}
 		return rows
 	}
+	exec("SAVEPOINT self_test")
+	status("awaiting_confirmation")
+	claim(0)
+	status("pending_self_test")
+	status("in_progress")
+	exec("UPDATE issue SET title='later' WHERE id=$1", issueID)
+	status("done")
+	frozen := claim(1)[0]
+	if !strings.Contains(string(frozen.Snapshot), "待自测") || strings.Contains(string(frozen.Snapshot), "later") {
+		t.Fatal(string(frozen.Snapshot))
+	}
+	status("cancelled")
+	claim(0)
+	exec("ROLLBACK TO SAVEPOINT self_test")
 	claim(0)
 	exec("INSERT INTO issue_status(workspace_id,key,name,category,color,position) VALUES($1,'abandoned','Abandoned','closed','#123456',1)", ws)
 	status("done")

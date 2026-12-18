@@ -154,6 +154,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"demand_action":                      workspaceDelete,
 	"demand_decision":                    workspaceDelete,
 	"demand_step":                        workspaceDelete,
+	"manual_acceptance_event":            workspaceDelete,
+	"manual_acceptance_round":            workspaceDelete,
 	"demand_workspace":                   workspaceDelete,
 	"resource_binding":                   workspaceDelete,
 	"resource_blob":                      workspaceDelete,

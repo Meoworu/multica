@@ -1,8 +1,8 @@
--- Issue status catalog (MUL-6243). Each workspace holds the 7 built-in
+-- Issue status catalog (MUL-6243). Each workspace holds the 9 built-in
 -- statuses plus custom ones, all stored in four lifecycle categories.
 
 -- name: SeedIssueStatusEntries :exec
--- Idempotent seed of the 7 built-ins. Safe to call concurrently from multiple
+-- Idempotent seed of the 9 built-ins. Safe to call concurrently from multiple
 -- pods during a rolling deploy: the unique (workspace_id, key) index makes a
 -- losing racer a no-op rather than an error. Initial positions are 0; the list's
 -- built-in tiebreak preserves the seed order until an admin reorders the group.
@@ -13,6 +13,8 @@ VALUES
     (sqlc.arg('workspace_id')::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0),
     (sqlc.arg('workspace_id')::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0),
     (sqlc.arg('workspace_id')::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0),
+    (sqlc.arg('workspace_id')::uuid, 'awaiting_confirmation', 'Awaiting confirmation', 'Waiting for a decision.', 'started', '#f59e0b', TRUE, 0),
+    (sqlc.arg('workspace_id')::uuid, 'pending_self_test', 'Pending self-test', 'Waiting for manual testing.', 'started', '#6366f1', TRUE, 0),
     (sqlc.arg('workspace_id')::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0),
     (sqlc.arg('workspace_id')::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0)
 ON CONFLICT DO NOTHING;
@@ -32,10 +34,12 @@ ORDER BY
 		WHEN 'todo' THEN 1
 		WHEN 'in_progress' THEN 2
 		WHEN 'in_review' THEN 3
-		WHEN 'blocked' THEN 4
-		WHEN 'done' THEN 5
-		WHEN 'cancelled' THEN 6
-		ELSE 7
+		WHEN 'awaiting_confirmation' THEN 4
+        WHEN 'pending_self_test' THEN 5
+        WHEN 'blocked' THEN 6
+		WHEN 'done' THEN 7
+		WHEN 'cancelled' THEN 8
+		ELSE 9
 	END,
     key;
 

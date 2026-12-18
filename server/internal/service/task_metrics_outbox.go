@@ -50,7 +50,21 @@ func ClaimMetrics(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtyp
 			return nil, err
 		}
 		if !o.Intent.Valid {
-			facts, err := q.ListMetricFacts(ctx, db.ListMetricFactsParams{WorkspaceID: ws, IssueID: id})
+			var facts []db.ListMetricFactsRow
+			if o.FrozenFacts != nil {
+				var frozen []struct {
+					Kind string
+					Data json.RawMessage
+				}
+				if err = json.Unmarshal(o.FrozenFacts, &frozen); err != nil {
+					return nil, err
+				}
+				for _, f := range frozen {
+					facts = append(facts, db.ListMetricFactsRow{Kind: f.Kind, Data: f.Data})
+				}
+			} else {
+				facts, err = q.ListMetricFacts(ctx, db.ListMetricFactsParams{WorkspaceID: ws, IssueID: id})
+			}
 			if err != nil {
 				return nil, err
 			}

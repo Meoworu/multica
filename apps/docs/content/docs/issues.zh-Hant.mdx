@@ -60,7 +60,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 
 ## 狀態
 
-每個工作區都自帶 7 個內建狀態，歸入 4 個生命週期分類。
+每個工作區都自帶 9 個內建狀態，歸入 4 個生命週期分類。
 
 <Tabs items={["按分類", "按狀態"]}>
 <Tab value="按分類" id="status-categories">
@@ -68,7 +68,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | 分類 | 內建狀態 | 含義 |
 |---|---|---|
 | `unstarted` | `backlog`、`todo` | 還沒開始的工作，不論是已規劃還是暫時擱置。 |
-| `started` | `in_progress`、`in_review`、`blocked` | 已經開始、等待檢查，或暫時無法繼續。 |
+| `started` | `in_progress`、`in_review`、`awaiting_confirmation`、`pending_self_test`、`blocked` | 已經開始、等待檢查，或暫時無法繼續。 |
 | `done` | `done` | 順利完成，終態。 |
 | `closed` | `cancelled` | 不再繼續，終態，但不算順利完成。 |
 
@@ -83,6 +83,8 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | `todo` | 已明確，等待開始。 |
 | `in_progress` | 正在處理。 |
 | `in_review` | 已有結果，等待檢查。 |
+| `awaiting_confirmation` | 待確認 |
+| `pending_self_test` | 待自測 |
 | `done` | 已完成。 |
 | `blocked` | 暫時無法繼續。 |
 | `cancelled` | 不再繼續，保留記錄。 |

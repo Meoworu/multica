@@ -12,8 +12,10 @@ import (
 // meaning: the one for delivered work, and done. The others read on their
 // own key. Custom statuses carry their catalog description instead.
 var builtInMeanings = map[string]string{
-	issuestatus.InReview: "Delivered; awaiting review.",
-	issuestatus.Done:     "Finished and accepted.",
+	issuestatus.AwaitingConfirmation: "Wait for user confirmation.",
+	issuestatus.PendingSelfTest:      "Wait for manual testing.",
+	issuestatus.InReview:             "Delivered; awaiting review.",
+	issuestatus.Done:                 "Finished and accepted.",
 }
 
 // mappedCategories are the lifecycle categories the runtime rules refer to;

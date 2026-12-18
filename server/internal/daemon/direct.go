@@ -3,7 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -62,7 +66,10 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if e = d.demandReport(ctx, t, w, "prepared", "", map[string]any{}); e != nil {
 		return res, e
 	}
-	if c.RoleKey == "ui-test" && !demandHex.MatchString(c.PreviousTree) {
+	if (c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review") && !demandHex.MatchString(c.PreviousTree) {
+		return res, errCandidate
+	}
+	if c.RoleKey == "manual-test" && !w.reviewedInputs(c.ReviewedSpec, c.ReviewedBaseline) {
 		return res, errCandidate
 	}
 	if c.PreviousTree != "" {
@@ -70,12 +77,28 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		if w.memberCandidate(ctx, c, prior) != nil || (prior["tree"] != c.PreviousTree && (!c.RecoverWrites || prior["diff"] == "")) {
 			return res, errCandidate
 		}
+		if c.RoleKey == "review" {
+			if e = w.prepareReview(ctx, c.PreviousTree, prior["diff"].(string)); e != nil {
+				return res, e
+			}
+		}
 	}
-	if c.RoleKey == "ui-test" {
+	if c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review" {
 		env["QSPEC_AGENT_ROLE"] = c.RoleKey
+		env["QSPEC_ACCEPTANCE_TASK"] = c.TaskID
 		env["REVIEWED_HEAD"] = head
 		env["REVIEWED_CANDIDATE_TREE"] = c.PreviousTree
 	}
+	if c.RoleKey == "product" || c.RoleKey == "planning" {
+		env["QSPEC_QUESTION_FILE"] = filepath.Join(w.runDir(), "question-"+c.TaskID+".txt")
+		if c.Answer != "" {
+			env["QSPEC_USER_ANSWER"] = c.Answer
+		}
+	}
+	if c.Feedback != "" {
+		env["QSPEC_REPAIR_FEEDBACK"] = c.Feedback
+	}
+	env["QSPEC_REVIEW_BLOCKS"] = fmt.Sprint(c.BlockedCount)
 	t.directEnv = env
 	res, err = d.runner.run(ctx, t, provider, slot, log)
 	if err != nil || res.Status != "completed" {
@@ -94,7 +117,22 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if w.materials() != nil {
 		return res, errRun
 	}
-	return res, w.memberCandidate(ctx, c, evidence)
+	if e = w.memberCandidate(ctx, c, evidence); e != nil {
+		return res, e
+	}
+	if path := env["QSPEC_QUESTION_FILE"]; path != "" {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			if err != nil || !demandClean(path) {
+				return res, errRun
+			}
+			b, err := os.ReadFile(path)
+			if err != nil || len(b) > 8192 || strings.TrimSpace(string(b)) == "" {
+				return res, errRun
+			}
+			evidence["question"] = string(b)
+		}
+	}
+	return res, w.manualEvidence(c, evidence)
 }
 func (w *demandWorkspace) directEnv(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (map[string]string, error) {
 	return w.prepareMaterials(ctx, c, ev)

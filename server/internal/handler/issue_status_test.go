@@ -99,8 +99,8 @@ func TestEnsureIsIdempotent(t *testing.T) {
 			systemByKey[e.Key] = e
 		}
 	}
-	if len(systemByKey) != 7 {
-		t.Fatalf("expected exactly 7 built-in rows after double seeding, got %d", len(systemByKey))
+	if len(systemByKey) != 9 {
+		t.Fatalf("expected exactly 9 built-in rows after double seeding, got %d", len(systemByKey))
 	}
 	// Every built-in must be its own category's canonical — the invariant that
 	// makes Effective an identity function on built-in keys.
@@ -129,7 +129,7 @@ func TestCatalogOrderMatchesLifecycleGroups(t *testing.T) {
 			gotSystem = append(gotSystem, e.Key)
 		}
 	}
-	want := []string{"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"}
+	want := []string{"backlog", "todo", "in_progress", "in_review", "awaiting_confirmation", "pending_self_test", "blocked", "done", "cancelled"}
 	for i := range want {
 		if i >= len(gotSystem) || gotSystem[i] != want[i] {
 			t.Fatalf("built-in order = %v, want %v (frontend STATUS_ORDER)", gotSystem, want)
@@ -211,8 +211,8 @@ func TestUnseededWorkspaceStillAcceptsBuiltInStatuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ActiveKeys: %v", err)
 	}
-	if len(keys) != 7 {
-		t.Errorf("ActiveKeys on an unseeded workspace = %v, want the 7 built-ins", keys)
+	if len(keys) != 9 {
+		t.Errorf("ActiveKeys on an unseeded workspace = %v, want the 9 built-ins", keys)
 	}
 }
 

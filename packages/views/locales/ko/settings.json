@@ -113,6 +113,8 @@
       "backlog": "보류. 여기로 옮겨도 에이전트가 시작되지 않습니다.",
       "todo": "대기 중. 여기로 옮기면 담당 에이전트가 시작됩니다.",
       "in_progress": "진행 중.",
+      "awaiting_confirmation": "Waiting for confirmation",
+      "pending_self_test": "Waiting for manual testing",
       "in_review": "전달 완료, 리뷰 대기. 오토파일럿 실행을 마무리합니다.",
       "blocked": "외부 의존성으로 중단됨.",
       "done": "완료.",

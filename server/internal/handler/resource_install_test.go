@@ -200,15 +200,20 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	src["runtime_id"] = rt
 	prepared := resourceInstallPost(t, ws, "prepare", src, 200)
 	// Install a previous revision in memory, then update to the exact release.
-	const script = "skills/gflight-speckit-fe-pmo/scripts/prepare.cjs"
+	const script = "squads.json"
 	prior := resourcetest.Release{Files: make(map[string][]byte)}
 	for k, b := range fixture.Files {
 		prior.Files[k] = b
 	}
-	if len(prior.Files[script]) == 0 {
-		t.Fatal("missing material entry")
+	var squads []map[string]any
+	if err = json.Unmarshal(prior.Files[script], &squads); err != nil || len(squads) != 1 {
+		t.Fatal(err)
 	}
-	prior.Files[script] = append([]byte("// fixture\n"), prior.Files[script]...)
+	squads[0]["instructions"] = "previous squad instructions"
+	prior.Files[script], err = json.Marshal(squads)
+	if err != nil {
+		t.Fatal(err)
+	}
 	manifest.Files[script] = fmt.Sprintf("%x", sha256.Sum256(prior.Files[script]))
 	var previous map[string]any
 	if err = json.Unmarshal(raw, &previous); err != nil {
@@ -230,7 +235,7 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	if installed["state"] != "applied" {
 		t.Fatal(installed)
 	}
-	for kind, count := range map[string]int{"agent": 9, "skill": 22, "squad": 1, "workflow": 1} {
+	for kind, count := range map[string]int{"agent": 9, "skill": 22, "squad": 1, "workflow": 0} {
 		if dbfx.Count(t, `SELECT count(*) FROM resource_binding WHERE workspace_id=$1 AND kind=$2`, ws, kind) != count {
 			t.Fatal(kind)
 		}
@@ -242,12 +247,10 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
  JOIN squad_member m ON m.squad_id=s.id AND m.member_type='agent'
  JOIN resource_binding b ON b.workspace_id=s.workspace_id AND b.kind='agent' AND b.object_id=m.member_id
  JOIN jsonb_array_elements(($2::jsonb)->0->'members') member ON member->>'agent_key'=b.package_key AND member->>'role'=m.role
- WHERE s.workspace_id=$1 AND leader.package_key='coordinator'`, ws, fixture.Files["squads.json"]) != 9 {
+ WHERE s.workspace_id=$1 AND leader.package_key='coordinator' AND s.handoff_mode='direct' AND s.instructions=($2::jsonb)->0->>'instructions'`, ws, fixture.Files["squads.json"]) != 9 {
 		t.Fatal("squad roster")
 	}
-	if dbfx.Count(t, `SELECT count(*) FROM resource_workflow w CROSS JOIN LATERAL jsonb_each_text(w.roles) role
- JOIN agent a ON a.id=role.value::uuid AND a.name=role.key
- WHERE w.workspace_id=$1 AND a.workspace_id=$1 AND w.version='0.9.0' AND w.definition->>'workflow'='pmo-flash'`, ws) != 8 {
+	if dbfx.Count(t, `SELECT count(*) FROM resource_workflow WHERE workspace_id=$1`, ws) != 0 {
 		t.Fatal("workflow role bindings")
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM jsonb_array_elements($2::jsonb) def

@@ -60,7 +60,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 
 ## 상태
 
-모든 워크스페이스에는 기본 상태 7개가 준비되어 있고, 이들은 4개의 수명 주기 카테고리로 묶입니다.
+모든 워크스페이스에는 기본 상태 9개가 준비되어 있고, 이들은 4개의 수명 주기 카테고리로 묶입니다.
 
 <Tabs items={["카테고리별", "상태별"]}>
 <Tab value="카테고리별" id="status-categories">
@@ -68,7 +68,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | 카테고리 | 기본 상태 | 의미 |
 |---|---|---|
 | `unstarted` | `backlog`, `todo` | 아직 시작하지 않은 작업. 계획된 것이든 미뤄둔 것이든 같습니다. |
-| `started` | `in_progress`, `in_review`, `blocked` | 이미 시작했거나, 검토를 기다리거나, 지금은 진행할 수 없는 상태. |
+| `started` | `in_progress`, `in_review`, `awaiting_confirmation`, `pending_self_test`, `blocked` | 이미 시작했거나, 검토를 기다리거나, 지금은 진행할 수 없는 상태. |
 | `done` | `done` | 성공적으로 끝난 종료 상태. |
 | `closed` | `cancelled` | 더 이상 진행하지 않는 종료 상태이며, 성공적인 완료는 아닙니다. |
 
@@ -83,6 +83,8 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | `todo` | 작업이 명확하며 시작을 기다립니다. |
 | `in_progress` | 처리 중입니다. |
 | `in_review` | 결과가 있으며 검토를 기다립니다. |
+| `awaiting_confirmation` | 확인 대기 |
+| `pending_self_test` | 수동 테스트 대기 |
 | `done` | 완료되었습니다. |
 | `blocked` | 지금은 계속 진행할 수 없습니다. |
 | `cancelled` | 더 이상 진행하지 않으며 기록은 유지합니다. |

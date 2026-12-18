@@ -43,7 +43,43 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 			source = task.RerunOfTaskID
 		}
 		// Automatic retries copy context, so an inherited handoff is not a new step.
-		if task.ID == d.TaskID || (source.Valid && source == d.State.LastDirectTask) ||
+		var memberHandoff bool
+		// Only a leader carrying the platform recovery signal for the failed step
+		// may re-dispatch that step. Keep unrelated user discussions ordinary.
+		if !source.Valid && !task.IsLeaderTask && !task.ChatSessionID.Valid && d.Status == "blocked" && task.TriggerCommentID.Valid && task.UsageSquadID.Valid {
+			var leader, linked bool
+			err = tx.QueryRow(ctx, `SELECT src.is_leader_task AND src.agent_id=sq.leader_id AND src.squad_id=sq.id,
+ EXISTS (SELECT FROM comment signal WHERE signal.issue_id=i.id AND signal.workspace_id=i.workspace_id
+ AND signal.source_task_id=$5 AND signal.author_type='system' AND signal.type=$6 AND signal.deleted_at IS NULL
+ AND (signal.id=src.trigger_comment_id OR signal.id=ANY(src.coalesced_comment_ids)))
+ FROM issue i JOIN squad sq ON sq.id=i.assignee_id AND i.assignee_type='squad' AND sq.workspace_id=i.workspace_id
+ JOIN comment c ON c.issue_id=i.id AND c.id=$3 AND c.author_type='agent' AND c.deleted_at IS NULL
+ JOIN agent_task_queue src ON src.id=c.source_task_id AND src.agent_id=c.author_id AND src.issue_id=i.id
+ WHERE i.workspace_id=$1 AND i.id=$2 AND sq.id=$4`, ws, d.IssueID, task.TriggerCommentID, task.UsageSquadID, d.State.LastDirectTask, delegatedFailureRecoveryCommentType).Scan(&leader, &linked)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+			if leader {
+				if !linked || d.State.Squad != task.UsageSquadID || d.Phase == "deliver" || d.Phase != d.State.RoleKey || task.AgentID != d.State.Agent || d.TaskID.Valid {
+					return nil, ErrDemandConflict
+				}
+				memberHandoff = true
+			}
+		}
+		if !source.Valid && !task.IsLeaderTask && !task.ChatSessionID.Valid && (d.Status == "deferred" || d.Status == "ready" && task.UsageSquadID.Valid) {
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM issue i JOIN resource_binding b ON i.workspace_id=b.workspace_id AND b.subscription_id=$3 AND b.kind='agent' AND b.object_id=$4 AND NOT b.withdrawn
+ WHERE i.workspace_id=$1 AND i.id=$2 AND ((i.assignee_type='agent' AND i.assignee_id=$4 AND b.package_key='manual-test' AND $5='deferred')
+ OR (i.assignee_type='squad' AND i.assignee_id=$6 AND $5='ready' AND EXISTS (
+ SELECT FROM comment c JOIN squad sq ON sq.id=i.assignee_id AND sq.workspace_id=i.workspace_id
+ JOIN resource_binding sb ON sb.workspace_id=sq.workspace_id AND sb.subscription_id=b.subscription_id AND sb.kind='squad' AND sb.object_id=sq.id AND NOT sb.withdrawn
+ JOIN agent_task_queue src ON src.id=c.source_task_id AND src.agent_id=c.author_id AND src.issue_id=i.id
+ WHERE c.id=$7 AND c.issue_id=i.id AND c.author_type='agent' AND c.deleted_at IS NULL
+ AND ((src.id=$8 AND NOT $9::boolean) OR (sq.leader_id=c.author_id AND src.is_leader_task AND COALESCE(src.usage_squad_id,src.squad_id)=sq.id))))))`, ws, d.IssueID, d.SubscriptionID, task.AgentID, d.Status, task.UsageSquadID, task.TriggerCommentID, d.State.LastDirectTask, d.State.Blocks == 2 && d.State.Previous == "review").Scan(&memberHandoff)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if memberHandoff || task.ID == d.TaskID || (source.Valid && source == d.State.LastDirectTask) ||
 			(!source.Valid && handoff && d.Status != "released") {
 			return d.claimDirect(ctx, tx, task, daemonID)
 		}

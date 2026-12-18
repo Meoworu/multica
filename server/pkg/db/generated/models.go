@@ -1806,6 +1806,26 @@ type MaintenanceJob struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type ManualAcceptanceEvent struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	RunID       pgtype.UUID        `json:"run_id"`
+	ReplyID     string             `json:"reply_id"`
+	ActorID     pgtype.UUID        `json:"actor_id"`
+	Digest      string             `json:"digest"`
+	Payload     []byte             `json:"payload"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ManualAcceptanceRound struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	Round       int32       `json:"round"`
+	Report      []byte      `json:"report"`
+	Digest      string      `json:"digest"`
+}
+
 type McpCallLog struct {
 	ID              pgtype.UUID        `json:"id"`
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
@@ -2462,6 +2482,7 @@ type TaskMetricOutbox struct {
 	LastError   pgtype.Text        `json:"last_error"`
 	SentAt      pgtype.Timestamptz `json:"sent_at"`
 	Preview     bool               `json:"preview"`
+	FrozenFacts []byte             `json:"frozen_facts"`
 }
 
 type TaskSupplement struct {

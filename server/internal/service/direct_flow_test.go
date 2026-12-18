@@ -21,8 +21,8 @@ func TestDirectFlow(t *testing.T) {
 			name = "squad"
 		}
 		t.Run(name, func(t *testing.T) {
-			flow := "{}"
-			names := []string{"materials", "developer"}
+
+			names := []string{"materials", "developer", "review", "manual-test", "senior"}
 			ctx := t.Context()
 			tx, err := sharedTestPool(t).Begin(ctx)
 			if err != nil {
@@ -47,13 +47,17 @@ func TestDirectFlow(t *testing.T) {
 			exec(`INSERT INTO project_resource(workspace_id,project_id,resource_type,resource_ref) VALUES($1,$2,'local_directory','{"daemon_id":"local-fixture","local_path":"/tmp/fixture","execution_mode":"in_place"}')`, ws, project)
 			exec(`INSERT INTO issue(id,workspace_id,project_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,$3,'preview','in_progress','none',$4,'member',3,1)`, issueID, ws, project, actor)
 			exec(`INSERT INTO agent_runtime(id,workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES($1,$2,'local-fixture','fixture','local','codex','online','test','{}',now(),'private',$3)`, runtime, ws, actor)
-			objects := []ResourceObject{{ID: squad, Key: "gflight-international-frontend", Kind: "squad", Value: json.RawMessage(`{"workflow":"pmo-flash"}`)}, {ID: dbid.NewV7(), Key: "pmo-flash", Kind: "workflow", Value: json.RawMessage(flow)}}
+			objects := []ResourceObject{{ID: squad, Key: "gflight-international-frontend", Kind: "squad", Value: json.RawMessage(`{"handoff_mode":"direct"}`)}, {ID: dbid.NewV7(), Key: "coordinator", Kind: "agent"}}
 			for _, name := range names {
 				id := dbid.NewV7()
 				objects = append(objects, ResourceObject{ID: id, Key: name, Kind: "agent", Name: name})
 				exec(`INSERT INTO agent(id,workspace_id,name,description,runtime_mode,runtime_config,runtime_id,visibility,owner_id)VALUES($1,$2,$3,'','local','{}',$4,'private',$5)`, id, ws, name, runtime, actor)
 			}
+			exec("INSERT INTO squad(id,workspace_id,name,leader_id,creator_id,handoff_mode) VALUES($1,$2,'test',$3,$4,'direct')", squad, ws, objects[2].ID, actor)
 			for _, o := range objects {
+				if o.Kind == "agent" && o.ID != objects[1].ID {
+					exec("INSERT INTO squad_member(squad_id,member_type,member_id,role) VALUES($1,'agent',$2,$3)", squad, o.ID, o.Key)
+				}
 				exec(`INSERT INTO resource_binding(workspace_id,subscription_id,kind,package_key,object_id,upstream)VALUES($1,$2,$3,$4,$5,'{}')`, ws, sub, o.Kind, o.Key, o.ID)
 			}
 			raw, _ := json.Marshal(objects)
@@ -205,7 +209,7 @@ func TestDirectFlow(t *testing.T) {
 				diff = "patch"
 				commit = strings.Repeat("c", 40)
 			}
-			for _, choice := range []string{"reject", "approve"} {
+			{
 				exec("UPDATE issue SET assignee_id=$2,assignee_type='agent',revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
 				issue, err = q.GetIssue(ctx, issueID)
 				if err != nil {
@@ -228,7 +232,7 @@ func TestDirectFlow(t *testing.T) {
 				if writer.RecoverWrites {
 					t.Fatal("ordinary task granted recovery")
 				}
-				if choice == "reject" {
+				if !squadMode {
 					failure(writer, "member_failed")
 					writer = resume("")
 					if !writer.RecoverWrites || writer.PreviousTree != tree || writer.Approval != nil {
@@ -237,42 +241,206 @@ func TestDirectFlow(t *testing.T) {
 				}
 				report(writer, protocol.DirectEvidence{Tree: tree, Diff: diff})
 				d := read()
-				r := DemandRequest{RequestID: choice, Revision: d.Revision, DemandID: util.UUIDToString(d.ID), RunID: run, Choice: choice, Head: head, CandidateTree: tree}
-				if _, err = svc.ChangeDemand(ctx, issue, dbid.NewV7(), "decision", r); err == nil {
-					t.Fatal("nonmember")
+				old := DemandRequest{Revision: d.Revision, RequestID: "legacy", ReplyID: "legacy", DemandID: util.UUIDToString(d.ID), RunID: run, Choice: "approve", Head: head, CandidateTree: tree}
+				if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", old); err == nil {
+					t.Fatal("unreviewed approval")
 				}
-				if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil {
-					t.Fatal(err)
-				}
-				if choice == "reject" {
-					if read().TaskID.Valid {
-						t.Fatal("rejected")
+				handoff := func(target int, leader bool) *protocol.DemandContext {
+					t.Helper()
+					if !squadMode {
+						issue.AssigneeID = objects[target].ID
+						exec("UPDATE issue SET assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
+						issue, err = q.GetIssue(ctx, issueID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						task, err = svc.EnqueueTaskForWorkflowHandoff(ctx, issue, "", actor)
+					} else {
+						exec("UPDATE issue SET assignee_id=$2,assignee_type='squad',revision=revision+1 WHERE id=$1", issueID, squad)
+						issue, err = q.GetIssue(ctx, issueID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						source := read().State.LastDirectTask
+						if leader {
+							var signal pgtype.UUID
+							if read().Status == "blocked" {
+								signal = dbid.NewV7()
+								exec("INSERT INTO comment(id,workspace_id,issue_id,author_type,author_id,content,type,source_task_id) VALUES($1,$2,$3,'system',$4,'failure',$5,$6)", signal, ws, issueID, actor, delegatedFailureRecoveryCommentType, source)
+							}
+							lead, e := svc.enqueueMentionTask(ctx, issue, objects[2].ID, signal, true, squad, true, "", actor, pgtype.UUID{}, OriginDerived)
+							if e != nil {
+								t.Fatal(e)
+							}
+							source = lead.ID
+							exec("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", source)
+						}
+						comment := dbid.NewV7()
+						exec("INSERT INTO comment(id,workspace_id,issue_id,author_type,author_id,content,source_task_id) SELECT $1,$2,$3,'agent',agent_id,'handoff',id FROM agent_task_queue WHERE id=$4", comment, ws, issueID, source)
+						task, err = svc.enqueueMentionTask(ctx, issue, objects[target].ID, comment, false, squad, true, "", actor, pgtype.UUID{}, OriginDerived)
 					}
-					continue
-				}
-				c := claim()
-				if c.Approval == nil || c.Command != protocol.DemandDeliver {
-					t.Fatal("no approval")
-				}
-				if squadMode {
-					failure(c, "candidate_changed")
-					d = read()
-					if d.State.CandidateTree != tree || d.State.Approval != nil || d.Status != "blocked" {
-						t.Fatal("lost prior candidate or retained stale approval")
-					}
-					retry := resume("")
-					if retry.PreviousTree != tree || retry.Command != protocol.DemandExecute || retry.Approval != nil {
-						t.Fatal(retry)
-					}
-					report(retry, protocol.DirectEvidence{Tree: tree, Diff: diff})
-					r.Revision = read().Revision
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil {
+					if err != nil {
 						t.Fatal(err)
 					}
-					c = claim()
-					if c.Command != protocol.DemandDeliver || c.Approval == nil {
-						t.Fatal(c)
+					if leader && read().Status == "blocked" {
+						wrong := task
+						wrong.AgentID = objects[3].ID
+						if _, e := svc.ClaimDemand(ctx, ws, wrong, "local-fixture"); e != ErrDemandConflict {
+							t.Fatal("unexpected recovery agent", e)
+						}
 					}
+					return claim()
+				}
+				criteria := map[string]bool{}
+				for _, id := range []string{"a", "b", "c", "d"} {
+					for _, n := range []string{"1", "2", "3"} {
+						criteria[id+n] = true
+					}
+				}
+				review := handoff(4, false)
+				if squadMode {
+					for n := 1; n <= 10; n++ {
+						report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "BLOCKED", Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
+						if read().State.Manual != nil || read().State.Blocks != n {
+							t.Fatal(n)
+						}
+						target := 3
+						if n >= 2 {
+							target = 6
+						}
+						fix := handoff(target, n == 2)
+						if n == 3 {
+							failure(fix, "member_failed")
+							fix = handoff(target, true)
+							if fix.BlockedCount != n || fix.RunID != run || fix.PreviousTree != tree {
+								t.Fatal("lost recovery context", fix)
+							}
+						}
+						if fix.RoleKey != objects[target].Key {
+							t.Fatal(n, fix.RoleKey)
+						}
+						report(fix, protocol.DirectEvidence{Tree: tree, Diff: diff})
+						review = handoff(4, false)
+					}
+				}
+				report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
+				act := func(choice, note string) DemandRequest {
+					t.Helper()
+					d := read()
+					m := d.State.Manual
+					r := DemandRequest{RequestID: choice, ReplyID: util.UUIDToString(dbid.NewV7()), Revision: d.Revision, DemandID: util.UUIDToString(d.ID), RunID: run, Choice: choice, Note: note, Head: head, CandidateTree: tree, ReportDigest: m.ReportDigest, Digest: m.Digest, Round: m.Round}
+					if choice == "retest" {
+						r.Selected = []string{"d"}
+					}
+					if len(m.Pending) > 0 {
+						r.PathID = m.Pending[0]
+					}
+					if _, e := svc.ChangeDemand(ctx, issue, dbid.NewV7(), "decision", r); e == nil {
+						t.Fatal("nonmember")
+					}
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+						t.Fatal(choice, e)
+					}
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+						t.Fatal("replay", choice, e)
+					}
+					return r
+				}
+				if squadMode {
+					act("defer_self_test", "")
+					if read().TaskID.Valid || read().Status != "deferred" {
+						t.Fatal("unexpected work")
+					}
+					issue.AssigneeID = objects[5].ID
+					exec("UPDATE issue SET assignee_type='agent',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
+					issue, err = q.GetIssue(ctx, issueID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					task, err = svc.enqueueMentionTask(ctx, issue, issue.AssigneeID, pgtype.UUID{}, false, pgtype.UUID{}, true, "", actor, pgtype.UUID{}, OriginDerived)
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					act("start_manual", "")
+				}
+				manual := claim()
+				if manual.RoleKey != "manual-test" {
+					t.Fatal(manual)
+				}
+				if squadMode {
+					if manual.ReviewedSpec == "" || manual.ReviewedBaseline == "" {
+						t.Fatal("missing reviewed inputs")
+					}
+					failure(manual, "candidate_changed")
+					if read().State.Review != nil || read().Phase != "developer" {
+						t.Fatal("stale review")
+					}
+					writer = resume("")
+					if writer.RoleKey != "developer" || task.UsageSquadID != squad {
+						t.Fatal("lost squad")
+					}
+					report(writer, protocol.DirectEvidence{Tree: tree, Diff: diff})
+					review = handoff(4, false)
+					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
+					manual = claim()
+				}
+				plan := &protocol.ManualPlan{TaskID: manual.TaskID, RunID: run, Tree: tree, SpecDigest: strings.Repeat("b", 64)}
+				for _, id := range []string{"a", "b", "c", "d"} {
+					path := protocol.ManualPath{ID: id, Name: id, Steps: []string{id}}
+					for _, n := range []string{"1", "2", "3"} {
+						path.Assertions = append(path.Assertions, protocol.ManualAssertion{ID: id + n, Expected: n, Sources: []string{id + n}})
+					}
+					plan.Paths = append(plan.Paths, path)
+				}
+				report(manual, protocol.DirectEvidence{Tree: tree, Diff: diff, Plan: plan})
+				act("environment", "connected")
+				if squadMode {
+					act("exceptions", "1 missing label")
+					act("pass_all", "")
+					act("pass_all", "")
+					act("skip_path", "")
+					if got := read().State.Manual.Summary.Totals; got != [4]int{8, 1, 3, 0} {
+						t.Fatal(got)
+					}
+					act("repair", "")
+					fix := claim()
+					if fix.RoleKey != "developer" || !strings.Contains(fix.Feedback, "missing label") || task.UsageSquadID != squad {
+						t.Fatal(fix, task.UsageSquadID)
+					}
+					tree = strings.Repeat("e", 40)
+					report(fix, protocol.DirectEvidence{Tree: tree, Diff: diff})
+					review = handoff(4, false)
+					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: plan.SpecDigest, Impact: []string{"c"}, Basis: "shared component"}})
+					manual = claim()
+					plan.TaskID = manual.TaskID
+					plan.Tree = tree
+					report(manual, protocol.DirectEvidence{Tree: tree, Diff: diff, Plan: plan})
+					if strings.Join(read().State.Manual.Pending, ",") != "a,c" {
+						t.Fatal("unexpected repair scope")
+					}
+					act("environment", "connected")
+					act("pass_all", "")
+					act("pass_all", "")
+					if got := read().State.Manual.Summary.Totals; got != [4]int{9, 0, 3, 0} {
+						t.Fatal(got)
+					}
+					act("retest", "")
+					act("pass_all", "")
+				} else {
+					for range plan.Paths {
+						act("pass_all", "")
+					}
+				}
+				r := act("accept_commit", "")
+				c := claim()
+				if c.Approval == nil || c.Command != protocol.DemandDeliver {
+					t.Fatal("missing approval")
+				}
+				if squadMode {
+					failure(c, "commit_failed")
+					act("retry_commit", "")
+					c = claim()
 				}
 				report(c, protocol.DirectEvidence{Commit: commit})
 				if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil || read().State.AcceptanceResult != "passed" || read().State.Commit != commit {

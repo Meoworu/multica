@@ -113,6 +113,8 @@
       "backlog": "Aparcado. Asignar una tarea aquí nunca inicia una ejecución de agente.",
       "todo": "En cola. Mover una tarea aquí inicia el agente asignado.",
       "in_progress": "En desarrollo activo.",
+      "awaiting_confirmation": "Waiting for confirmation",
+      "pending_self_test": "Waiting for manual testing",
       "in_review": "Entregada, a la espera de revisión humana. Finaliza la ejecución de la automatización.",
       "blocked": "Detenido por una dependencia externa.",
       "done": "Completado.",

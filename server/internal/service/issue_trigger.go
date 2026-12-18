@@ -137,6 +137,24 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	currentStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
 	prevStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, in.PrevStatus)
 
+	if currentStatus == issuestatus.AwaitingConfirmation {
+		return declineRun(dispatch.ReasonDeferred)
+	}
+	if currentStatus == issuestatus.PendingSelfTest {
+		if !in.AssigneeChanged || issue.AssigneeType.String != "agent" || s.TxStarter == nil {
+			return declineRun(dispatch.ReasonDeferred)
+		}
+		tx, err := s.TxStarter.Begin(ctx)
+		if err != nil {
+			return declineRun(dispatch.ReasonDeferred)
+		}
+		defer tx.Rollback(ctx)
+		var ok bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM demand_workspace d JOIN resource_binding b ON b.workspace_id=d.workspace_id AND b.subscription_id=d.subscription_id WHERE d.workspace_id=$1 AND d.issue_id=$2 AND d.status='deferred' AND b.kind='agent' AND b.package_key='manual-test' AND NOT b.withdrawn AND b.object_id=$3)`, issue.WorkspaceID, issue.ID, issue.AssigneeID).Scan(&ok)
+		if err != nil || !ok {
+			return declineRun(dispatch.ReasonDeferred)
+		}
+	}
 	var source RunEnqueueSource
 	switch {
 	case in.IsCreate || in.AssigneeChanged:

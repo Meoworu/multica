@@ -8,21 +8,23 @@ export type IssueStatusCategory =
   | "done"
   | "closed";
 
-/** The seven built-in status keys kept for issue/API compatibility. */
+/** The nine built-in status keys kept for issue/API compatibility. */
 export type BuiltInIssueStatus =
   | "backlog"
   | "todo"
   | "in_progress"
   | "in_review"
+  | "awaiting_confirmation"
+  | "pending_self_test"
   | "done"
   | "blocked"
   | "cancelled";
 
 /**
- * A status KEY as stored on the issue: one of the 7 built-ins, or a custom key
+ * A status KEY as stored on the issue: one of the 9 built-ins, or a custom key
  * an admin defined for this workspace.
  *
- * OPEN by design. `(string & {})` keeps editor autocomplete for the 7 built-ins
+ * OPEN by design. `(string & {})` keeps editor autocomplete for the 9 built-ins
  * while accepting any catalog key, which is what the server has always been
  * able to send. Anything that needs presentation (label, colour, board column)
  * must resolve the key to its CATEGORY first — `useIssueStatuses(wsId)` in a

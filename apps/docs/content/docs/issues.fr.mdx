@@ -60,7 +60,7 @@ L'assignation ne contourne pas l'**Accès** d'un agent ; lors d'une assignation 
 
 ## Statut
 
-Chaque espace de travail démarre avec sept statuts intégrés, regroupés en quatre catégories de cycle de vie.
+Chaque espace de travail démarre avec neuf statuts intégrés, regroupés en quatre catégories de cycle de vie.
 
 <Tabs items={["Par catégorie", "Par statut"]}>
 <Tab value="Par catégorie" id="status-categories">
@@ -68,7 +68,7 @@ Chaque espace de travail démarre avec sept statuts intégrés, regroupés en qu
 | Catégorie | Statuts intégrés | Signification |
 |---|---|---|
 | `unstarted` (Non démarré) | `backlog`, `todo` | Travail non démarré, qu'il soit planifié ou reporté. |
-| `started` (Démarrage) | `in_progress`, `in_review`, `blocked` | Le travail a commencé, attend une relecture ou ne peut pas continuer pour l'instant. |
+| `started` (Démarrage) | `in_progress`, `in_review`, `awaiting_confirmation`, `pending_self_test`, `blocked` | Le travail a commencé, attend une relecture ou ne peut pas continuer pour l'instant. |
 | `done` (Terminé) | `done` | Terminé avec succès ; état final. |
 | `closed` (Fermée) | `cancelled` | Abandonné ; état final, sans aboutissement réussi. |
 
@@ -83,6 +83,8 @@ La catégorie sert seulement à situer la tâche dans son cycle de vie. Les tabl
 | `todo` (À faire) | Cadrée et en attente de démarrage. |
 | `in_progress` (En cours) | En cours de traitement. |
 | `in_review` (En relecture) | Un résultat attend une relecture. |
+| `awaiting_confirmation` | Attend une confirmation |
+| `pending_self_test` | En attente de test manuel |
 | `done` (Terminé) | Terminée. |
 | `blocked` (Bloqué) | Ne peut pas continuer pour l'instant. |
 | `cancelled` (Annulé) | Abandonnée ; l'historique est conservé. |

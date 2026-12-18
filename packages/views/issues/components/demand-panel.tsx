@@ -39,6 +39,7 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
   daemon: string;
 }) {
   const { t } = useT("issues");
+  const [answer, setAnswer] = useState("");
   const [pmo, setPmo] = useState("");
   const [branch, setBranch] = useState("");
 
@@ -77,8 +78,12 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
               <Button size="sm" onClick={() => send("resume", {choice:"fresh"})}>{t($ => $.demand.fresh)}</Button>
               <Button size="sm" onClick={() => send("cancel")}>{t($ => $.demand.cancel)}</Button>
             </>}
-            {allowed && d.status === "blocked" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
-            {allowed && d.status === "awaiting_user" && <DemandApproval item={d} submit={input => send("decision", input)} />}
+            {allowed && d.status === "blocked" && d.phase !== "deliver" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
+            {allowed && d.status === "awaiting_user" && d.state.question && <>
+              <label>{d.state.question}<Input value={answer} onChange={e => setAnswer(e.target.value)} /></label>
+              <Button size="sm" disabled={!answer.trim()} onClick={() => send("decision", { choice: "answer", note: answer, reply_id: crypto.randomUUID() })}>{t($ => $.demand.resume)}</Button>
+            </>}
+            {allowed && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
             {d.state.acceptance_result === "passed" && <p>{d.state.commit || t($ => $.demand.empty)}</p>}
           </>
         )}

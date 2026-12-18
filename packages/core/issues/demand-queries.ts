@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { issueKeys } from "./queries";
 import { api } from "../api";
 import type { DemandInput, DemandOperation } from "../api/demand";
 
@@ -21,6 +22,11 @@ export function useChangeDemand(workspaceId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (change: { op: DemandOperation; input: DemandInput }) => api.issueDemand(workspaceId, issueId, change),
-    onSettled: () => client.invalidateQueries({ queryKey: demandOptions(workspaceId, issueId).queryKey }),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["workspace", workspaceId, "issue", issueId] }),
+        client.invalidateQueries({ queryKey: issueKeys.all(workspaceId) }),
+      ]);
+    },
   });
 }

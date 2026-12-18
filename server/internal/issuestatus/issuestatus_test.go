@@ -231,12 +231,12 @@ func TestResolveRejectsUnknownAndArchived(t *testing.T) {
 }
 
 func TestCategoriesCollapseBuiltInsIntoFourLifecycleGroups(t *testing.T) {
-	if len(Canonical()) != 7 {
-		t.Fatalf("expected 7 canonical statuses, got %d", len(Canonical()))
+	if len(Canonical()) != 9 {
+		t.Fatalf("expected 9 canonical statuses, got %d", len(Canonical()))
 	}
 	want := map[string]string{
 		Backlog: CategoryUnstarted, Todo: CategoryUnstarted,
-		InProgress: CategoryStarted, InReview: CategoryStarted, Blocked: CategoryStarted,
+		InProgress: CategoryStarted, InReview: CategoryStarted, AwaitingConfirmation: CategoryStarted, PendingSelfTest: CategoryStarted, Blocked: CategoryStarted,
 		Done: CategoryDone, Cancelled: CategoryClosed,
 	}
 	for status, category := range want {

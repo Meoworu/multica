@@ -60,7 +60,7 @@ A atribuição não contorna o controle de Acesso de um agente; ao atribuir a um
 
 ## Status
 
-Todo espaço de trabalho começa com sete status integrados, agrupados em quatro categorias de ciclo de vida.
+Todo espaço de trabalho começa com nove status integrados, agrupados em quatro categorias de ciclo de vida.
 
 <Tabs items={["Por categoria", "Por status"]}>
 <Tab value="Por categoria" id="status-categories">
@@ -68,7 +68,7 @@ Todo espaço de trabalho começa com sete status integrados, agrupados em quatro
 | Categoria | Status integrados | Significado |
 |---|---|---|
 | `unstarted` (Não iniciado) | `backlog`, `todo` | Trabalho que ainda não começou, planejado ou adiado. |
-| `started` (Iniciado) | `in_progress`, `in_review`, `blocked` | Trabalho iniciado, aguardando revisão ou impedido de continuar por enquanto. |
+| `started` (Iniciado) | `in_progress`, `in_review`, `awaiting_confirmation`, `pending_self_test`, `blocked` | Trabalho iniciado, aguardando revisão ou impedido de continuar por enquanto. |
 | `done` (Concluído) | `done` | Finalizado com sucesso; estado terminal. |
 | `closed` (Fechado) | `cancelled` | Não será mais perseguido; estado terminal, sem conclusão bem-sucedida. |
 
@@ -83,6 +83,8 @@ As categorias indicam apenas em qual etapa do ciclo de vida a tarefa está. Quad
 | `todo` (A fazer) | Definida e aguardando início. |
 | `in_progress` (Em andamento) | Em execução no momento. |
 | `in_review` (Em revisão) | Tem um resultado aguardando revisão. |
+| `awaiting_confirmation` | Aguardando confirmação |
+| `pending_self_test` | Aguardando teste manual |
 | `done` (Concluído) | Finalizada. |
 | `blocked` (Bloqueado) | Não pode continuar por enquanto. |
 | `cancelled` (Cancelado) | Não será mais perseguida; o registro permanece. |

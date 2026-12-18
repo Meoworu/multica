@@ -93,7 +93,7 @@ func (q *Queries) ListMetricFacts(ctx context.Context, arg ListMetricFactsParams
 }
 
 const lockMetric = `-- name: LockMetric :one
-SELECT workspace_id, issue_id, revision, created_at, ended_at, result, title, status, target, record_id, snapshot, digest, lease_id, lease_until, intent, last_error, sent_at, preview FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2 FOR UPDATE
+SELECT workspace_id, issue_id, revision, created_at, ended_at, result, title, status, target, record_id, snapshot, digest, lease_id, lease_until, intent, last_error, sent_at, preview, frozen_facts FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2 FOR UPDATE
 `
 
 type LockMetricParams struct {
@@ -123,6 +123,7 @@ func (q *Queries) LockMetric(ctx context.Context, arg LockMetricParams) (TaskMet
 		&i.LastError,
 		&i.SentAt,
 		&i.Preview,
+		&i.FrozenFacts,
 	)
 	return i, err
 }
