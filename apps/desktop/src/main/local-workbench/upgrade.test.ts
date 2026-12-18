@@ -9,6 +9,8 @@ import { loadInstance, newInstance, writePrivateJSON, type LocalRelease } from "
 import { LocalDocker } from "./docker";
 import { LocalManager } from "./manager";
 import { backup } from "./backup";
+import { DirectoryGrants } from "./directory-grants";
+import { DaemonSupervisor } from "./daemon-supervisor";
 import { upgrade } from "./upgrade";
 import { restore } from "./restore";
 
@@ -75,6 +77,42 @@ async function fixture(failure?: "snapshot" | "preflight" | "restore") {
   });
   return { manager, previous, starts, write, records, paused, resume, writable, destination: join(root, "snapshot.multicabackup") };
 }
+
+it.each(["in_place", "worktree"])("retains %s grants across upgrades but isolates restored instances", async mode => {
+  const f = await fixture();
+  const root = await filesystem.realpath(f.manager.root);
+  const daemon = new DaemonSupervisor(root, "a".repeat(16), "/missing", async () => "return");
+  const binding = { host: f.manager, cookies: [], workspaceId: "ws" };
+  const scope = () => daemon["scope"](binding, "owner", "grants");
+  const grants = () => new DirectoryGrants(join(root, "grants", scope()), "ws", "device");
+  const original = daemon["scope"](binding, "owner");
+  const resource = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", project_id: "project", workspace_id: "ws",
+    resource_type: "local_directory",
+    resource_ref: { local_path: root, daemon_id: "device", execution_mode: mode },
+  };
+  const target = { path: root, device: "device", workspace: "ws", project: "project", resource: resource.id, mode };
+  const before = grants();
+  await before.select(root);
+  expect(await before.confirm(root, resource)).toBe(true);
+  f.resume();
+  for (const destination of [f.destination, f.destination + ".next"]) {
+    await upgrade(f.manager, destination, release);
+    f.manager.instance = await loadInstance(root, release);
+    expect(daemon["scope"](binding, "owner")).not.toBe(original);
+    expect(scope()).toBe(original);
+    expect(daemon["scope"](binding, "other", "grants")).not.toBe(original);
+    expect(daemon["scope"]({ ...binding, workspaceId: "other" }, "owner", "grants")).not.toBe(original);
+    expect(await grants().authorize(resource, target)).toBe(true);
+  }
+  const upgraded = grants();
+  await restore(f.manager, f.destination + ".next", release);
+  f.manager.instance = await loadInstance(root, release);
+  expect(scope()).not.toBe(original);
+  await expect(grants().authorize(resource, target)).rejects.toMatchObject({ code: "ENOENT" });
+  await upgraded.revoke(resource.id);
+  await expect(before.authorize(resource, target)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("keeps upgrade writers paused from snapshot through durable activation without losing acknowledged records", async () => {
   const f = await fixture();

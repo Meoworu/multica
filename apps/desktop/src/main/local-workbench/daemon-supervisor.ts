@@ -149,7 +149,7 @@ export class DaemonSupervisor {
     this.folders = [];
     try {
       const owner = z.object({id:z.string().uuid(),email:z.literal("owner@local.invalid")}).parse(await get("/me"));
-      const scope = this.scope(binding,owner.id);
+      const scope = this.scope(binding,owner.id,"grants");
       const grants = new DirectoryGrants(join(profile.dir,"grants",scope),workspaceId,profile.daemonId);
       const issues = await inspectFolders(grants,profile.daemonId,workspaceId,get);
       if (check !== this.inspection || binding !== this.binding) return;
@@ -162,8 +162,10 @@ export class DaemonSupervisor {
     }
   }
 
-  private scope({host,workspaceId}:Binding,owner:string) {
-    return createHash("sha256").update(JSON.stringify([this.installationId,host.instance.id,owner,workspaceId])).digest("hex");
+  private scope({host,workspaceId}:Binding,owner:string,kind: "instance" | "grants" = "instance") {
+    const { id, grantInstanceId } = host.instance;
+    const scopeId = kind === "grants" ? (grantInstanceId ?? id) : id;
+    return createHash("sha256").update(JSON.stringify([this.installationId,scopeId,owner,workspaceId])).digest("hex");
   }
 
   private async recordIsolations(dir:string, log:Diagnostics) {
@@ -318,7 +320,7 @@ export class DaemonSupervisor {
     this.revocationFile = pending;
     const scope = this.scope(this.binding,this.session.ownerId);
     this.executions = join(dir,"executions",scope);
-    this.grants = new DirectoryGrants(join(dir,"grants",scope),workspaceId,profile.daemonId);
+    this.grants = new DirectoryGrants(join(dir,"grants",this.scope(this.binding,this.session.ownerId,"grants")),workspaceId,profile.daemonId);
     await writePrivateJSON(join(dir, "config.json"), { server_url: host.apiURL, token: this.session.token });
     await rm(marker, { force: true });
     const boot = await bootSession();

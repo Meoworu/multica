@@ -20,7 +20,7 @@ export async function stopPendingImport(manager: LocalManager) {
   await rm(marker);
 }
 
-export async function restore(manager: LocalManager, source: string, release: LocalRelease, options: { initial?: boolean } = {}): Promise<void> {
+export async function restore(manager: LocalManager, source: string, release: LocalRelease, options: { initial?: true; upgrade?: never } | { upgrade: true; initial?: never } = {}): Promise<void> {
   if (manager.needsRecovery) throw new Error("Confirm instance recovery with Start before restoring another backup");
   const manifest = await inspectBackup(source);
   if (manifest.release.postgresMajor !== release.postgresMajor) throw new Error("Database major version is incompatible");
@@ -28,6 +28,8 @@ export async function restore(manager: LocalManager, source: string, release: Lo
   await manager.prepare(release);
   const previous = manager.instance;
   const staged = newInstance(release);
+  // Only an in-place upgrade inherits grants from the active instance, never from backup metadata.
+  if (options.upgrade) staged.grantInstanceId = previous.grantInstanceId ?? previous.id;
   staged.webPort = previous.webPort; staged.apiPort = previous.apiPort;
   if (options.initial) {
     await writePrivateJSON(join(manager.root, "import.json"), staged);

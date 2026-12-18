@@ -83,6 +83,26 @@ describe("metrics delivery", () => {
       { action_type: "search_records", field_names: "", filter: "" },
     ]);
   });
+  it("reports Feishu access denial without exposing plugin diagnostics", async () => {
+    const x = setup({
+      data: {
+        status: "failed",
+        error:
+          "feishu_base error details: {'code': 1254302, 'msg': 'Permission denied. private-data'}",
+        outputs: {},
+      },
+    });
+    await expect(x.remote.test()).rejects.toThrow(/^feishu_1254302$/);
+    expect(x.actions).toEqual(["search_records"]);
+    await expect(
+      setup({ data: { outputs: { code: 1254302 } } }).remote.test(),
+    ).rejects.toThrow(/^feishu_1254302$/);
+    await expect(
+      setup({
+        data: { status: "failed", error: "request id 1254302" },
+      }).remote.test(),
+    ).rejects.toThrow(/^gateway$/);
+  });
   it("distinguishes malformed responses and access failures without leaking data", async () => {
     await expect(
       setup(new Response("untrusted")).remote.test(),

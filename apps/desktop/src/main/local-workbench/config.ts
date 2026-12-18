@@ -25,6 +25,7 @@ export interface LocalInstance {
   jwtSecret: string;
   verificationSecret: string;
   release: LocalRelease;
+  grantInstanceId?: string;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -88,6 +89,7 @@ export function parseInstance(value: unknown): LocalInstance {
     verificationSecret: text(raw.verificationSecret, /^[a-f0-9]{64}$/),
     release: parseRelease(raw.release),
   };
+  if (raw.grantInstanceId !== undefined) instance.grantInstanceId = text(raw.grantInstanceId, /^[a-f0-9]{32}$/);
   if (instance.webPort === instance.apiPort) throw new Error("Local ports must differ");
   return instance;
 }

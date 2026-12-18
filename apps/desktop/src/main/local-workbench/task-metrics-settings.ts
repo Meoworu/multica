@@ -303,6 +303,10 @@ export async function settingsWindow(
             "网关请求失败，请检查网络和接口地址",
             "Check the network and gateway address.",
           ),
+          feishu_1254302: t(
+            "飞书拒绝访问（1254302）。请确认 Qdify 使用的飞书应用或账号有该数据表的读取权限，并检查高级权限设置。",
+            "Feishu denied access (1254302). Check the Qdify app or account’s read access to this table, including advanced permissions.",
+          ),
           gateway: t(
             "读取表格时网关返回错误（gateway）",
             "The gateway could not read the table (gateway).",

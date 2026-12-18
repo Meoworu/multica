@@ -10,7 +10,7 @@ export async function upgrade(manager: LocalManager, destination: string, releas
   const previous = manager.instance;
   try {
     await backup(manager, destination, false);
-    await restore(manager, destination, release);
+    await restore(manager, destination, release, { upgrade: true });
   } catch (error) {
     // restore handles staging failures; its preflight can also fail before it
     // enters that recovery block, while the snapshot's write pause is still held.

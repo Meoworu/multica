@@ -204,6 +204,17 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
       throw Error("response");
     });
     const out = body?.data?.outputs;
+    // Qdify can embed a Feishu plugin failure in a successful HTTP response.
+    // Only expose the recognized code, never the raw plugin message.
+    const failure = body?.data?.error;
+    if (
+      inputs.action_type === "search_records" &&
+      (String(out?.code) === "1254302" ||
+        String(failure?.code) === "1254302" ||
+        (typeof failure === "string" &&
+          /["']code["']\s*:\s*["']?1254302["']?\s*[,}]/.test(failure)))
+    )
+      throw Error("feishu_1254302");
     if (
       [body?.success, body?.data?.success].some(
         (s) => s === false || s === "false",
