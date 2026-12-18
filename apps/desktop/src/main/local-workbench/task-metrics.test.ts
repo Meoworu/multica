@@ -289,3 +289,27 @@ it("stops a cancelled batch after dispatch authorization", async () => {
   );
   expect(x.actions).not.toContain("add_records");
 });
+
+it("skips storage scans on progress polls and page changes only", async () => {
+  const { readQueue } = await import("./task-metrics-queue");
+  const rows = {
+    total: 0,
+    pending: 0,
+    sending: 0,
+    failed: 0,
+    sendable: 0,
+    rows: [],
+    historyCount: 0,
+  };
+  const maintenance = { bytes: 42, result: "ok", warning: false };
+  const api = vi.fn(async (path: string) =>
+    path.includes("skipUsage=1") ? rows : { ...rows, maintenance },
+  );
+  for (const op of ["list", "poll", "page", "list"]) {
+    const result = await readQueue(api, op, "2", 123, "a".repeat(64));
+    expect(result).toMatchObject(rows);
+    expect("maintenance" in result ? result.maintenance : undefined).toEqual(
+      op === "list" ? maintenance : undefined,
+    );
+  }
+});

@@ -64,8 +64,8 @@ function render(q){
   text("page",page+" / "+Math.max(1,Math.ceil(q.total/20))+t(" · 共 "," · Total ")+q.total);
   get("prev").disabled=page===1;get("next").disabled=page*20>=q.total;
   const m=q.maintenance;
-  get("cleanup").hidden=!m;
   if(m){
+    get("cleanup").hidden=false;
     text("storage",t("可见范围内的上报数据约 ","Visible report data ~ ")+size(m.bytes)+t(" · 最早积压 "," · Oldest ")+date(m.oldest)+
       t(" · 最近维护 "," · Maintenance ")+date(m.last)+" "+({ok:t("完成","Done"),failed:t("失败","Failed"),running:t("进行中","Running")}[m.result]||""));
     text("warning",m.warning?t("容量或积压时间已达预警线，请检查配置并处理积压。","Storage or backlog warning. Check settings and pending tasks."):"");
@@ -81,9 +81,10 @@ function showCandidates(){
   if(!get("confirmBox").open)get("confirmBox").showModal();
 }
 window.queueResult=(op,data,error)=>{
+  if(op==="page")op="list";
   if(op!=="poll")waiting=false;
   if(error){
-    if(op==="list"||op==="poll"){available=0;get("detail").close();get("confirmBox").close();confirmation=null;get("items").replaceChildren();get("grid").hidden=true;}
+    if(op==="list"||op==="poll"){available=0;get("cleanup").hidden=true;text("storage","");text("warning","");get("detail").close();get("confirmBox").close();confirmation=null;get("items").replaceChildren();get("grid").hidden=true;}
     if(op==="batch")running=false;
     text("notice",op==="preview"?t("预览失败，请检查汇总数据冲突或访问权限","Preview unavailable. Check for conflicting data or access changes."):op==="list"?t("无法读取列表，请检查权限或升级本地服务","Queue unavailable. Check access or update local services."):t("操作未完成，请刷新重试","Operation failed. Refresh and retry."));
   }else if(op==="list"||op==="poll"){render(data)}
@@ -101,8 +102,8 @@ window.queueResult=(op,data,error)=>{
 };
 form.addEventListener("input",()=>{dirty=true;controls()});
 window.saved=()=>{dirty=false;page=1;controls();if(!waiting)ask("list",page)};
-get("prev").onclick=()=>{if(!waiting)ask("list",--page)};
-get("next").onclick=()=>{if(!waiting)ask("list",++page)};
+get("prev").onclick=()=>{if(!waiting)ask("page",--page)};
+get("next").onclick=()=>{if(!waiting)ask("page",++page)};
 get("refresh").onclick=()=>ask("list",page);
 get("batch").onclick=()=>{if(!dirty&&!running){running=true;ask("batch")}};
 get("cleanup").onclick=()=>ask("cleanup-preview");

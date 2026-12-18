@@ -197,13 +197,19 @@ export async function settingsWindow(
   })()`);
   let busy = false;
   let polling = false;
+  // Keep the last sample in this window only. Explicit refreshes and batch
+  // completion always reload usage, even before the next periodic sample.
+  let nextUsageAt = 0;
   async function handleQueue(op: string, value: string) {
     if (win.isDestroyed()) return;
     let data: unknown = null;
     try {
-      data = await queue(op, value);
+      const sample =
+        op === "list" || (op === "poll" && Date.now() >= nextUsageAt);
+      data = await queue(sample ? "list" : op, value);
+      if (sample) nextUsageAt = Date.now() + 5 * 60_000;
     } catch {
-      /* Keep internal errors out of the document. */
+      if (op === "list" || op === "poll" || op === "page") nextUsageAt = 0;
     }
     if (!win.isDestroyed())
       await wc.executeJavaScript(
@@ -234,6 +240,7 @@ export async function settingsWindow(
       if (
         [
           "list",
+          "page",
           "preview",
           "cleanup-preview",
           "cleanup-confirm",

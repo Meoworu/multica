@@ -48,6 +48,7 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 	localOnly := op == "cleanup-preview" || op == "cleanup-confirm" || op == "preview" || op == "status" || op == "queue" || op == "outcome"
 	if r.Method == "GET" {
 		q := r.URL.Query()
+		req.SkipUsage = q.Get("skipUsage") == "1"
 		req.Page, _ = strconv.Atoi(q.Get("page"))
 		if req.Page < 1 || req.Page > 10000000 {
 			req.Page = 1

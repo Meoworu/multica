@@ -460,3 +460,43 @@ func TestMetricMaintenanceResumesAfterContention(t *testing.T) {
 		t.Fatal(cleared, untouched, err)
 	}
 }
+
+// Compare the same visible page with and without the event storage scan.
+// Keep the fixture in one transaction so benchmarks leave no workspace behind.
+func BenchmarkMetricQueue(b *testing.B) {
+	pool, err := openSharedTestPool()
+	if err != nil {
+		b.Skip(err)
+	}
+	ctx := b.Context()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	ws := dbid.NewV7()
+	exec := func(sql string, args ...any) {
+		b.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			b.Fatal(err)
+		}
+	}
+	exec("SET LOCAL multica.metrics=on")
+	exec("INSERT INTO workspace(id,name,slug,issue_prefix) VALUES($1,'benchmark',$2,'MET')", ws, util.UUIDToString(ws))
+	exec(`INSERT INTO issue(id,workspace_id,title,status,priority,creator_id,creator_type,number,position)
+ SELECT gen_random_uuid(),$1,'sample','done','none',gen_random_uuid(),'member',n,n FROM generate_series(1,5000) n`, ws)
+	exec(`INSERT INTO task_metric_event(workspace_id,issue_id,source_kind,source_event_id,kind,data)
+ SELECT o.workspace_id,o.issue_id,'benchmark',n::text,'state','{"status":"in_progress"}'
+ FROM task_metric_outbox o CROSS JOIN generate_series(1,10) n WHERE o.workspace_id=$1`, ws)
+	for _, name := range []string{"full", "poll"} {
+		b.Run(name, func(b *testing.B) {
+			req := protocol.TaskMetricsRequest{Page: 1, SkipUsage: name == "poll"}
+			for b.Loop() {
+				q, err := MetricQueue(ctx, tx, ws, nil, req)
+				if err != nil || q["total"] != float64(5000) {
+					b.Fatalf("queue total=%v err=%v", q["total"], err)
+				}
+			}
+		})
+	}
+}

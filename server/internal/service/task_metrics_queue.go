@@ -63,7 +63,7 @@ func MetricQueue(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtype
 	}
 	var out map[string]any
 	err = json.Unmarshal(raw, &out)
-	if err == nil {
+	if err == nil && !r.SkipUsage {
 		out["maintenance"], err = metricUsage(ctx, tx, ws, hidden)
 	}
 	return out, err

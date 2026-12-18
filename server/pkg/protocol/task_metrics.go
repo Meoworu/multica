@@ -6,6 +6,7 @@ type TaskMetricsRequest struct {
 	Members   []MetricMember `json:"members"`
 	Reason    string         `json:"reason"`
 	Token     string         `json:"token"`
+	SkipUsage bool           `json:"-"`
 	Page      int            `json:"page"`
 	Version   string         `json:"version"`
 	Target    string         `json:"target"`

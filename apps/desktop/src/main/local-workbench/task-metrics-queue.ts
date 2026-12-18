@@ -78,8 +78,15 @@ export async function readQueue(
       .parse(await api(op, { token: z.string().uuid().parse(value) }));
   }
   const page = z.coerce.number().int().positive().parse(value);
+  const skipUsage = op === "poll" || op === "page";
+  const query = new URLSearchParams({
+    since: String(since),
+    page: String(page),
+    target,
+  });
+  if (skipUsage) query.set("skipUsage", "1");
   const q = parseWithFallback<z.infer<typeof queueSchema> | null>(
-    await api("queue?since=" + since + "&page=" + page + "&target=" + target),
+    await api("queue?" + query.toString()),
     queueSchema,
     null,
     { endpoint: "local.metrics.queue" },

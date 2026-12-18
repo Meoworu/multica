@@ -63,12 +63,21 @@ func TestTaskMetricsDispatchRechecksProject(t *testing.T) {
 	call("authorization", 200, &r)
 	r.Issue = f.secretIssue
 	call("preview", 200, &map[string]any{})
-	req := withURLParam(newRequest("GET", "/api/workspaces/"+testWorkspaceID+"/task-metrics/queue?target="+r.Target, nil), "id", testWorkspaceID)
-	req.Header.Set("X-Metrics-Local", hex.EncodeToString(mac.Sum(nil)))
-	w := httptest.NewRecorder()
-	testHandler.TaskMetrics(w, req)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), f.secretIssue) {
-		t.Fatalf("queue: %d %s", w.Code, w.Body.String())
+	for _, suffix := range []string{"", "&skipUsage=1"} {
+		req := withURLParam(newRequest("GET", "/api/workspaces/"+testWorkspaceID+"/task-metrics/queue?target="+r.Target+suffix, nil), "id", testWorkspaceID)
+		req.Header.Set("X-Metrics-Local", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		testHandler.TaskMetrics(w, req)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), f.secretIssue) {
+			t.Fatalf("queue: %d %s", w.Code, w.Body.String())
+		}
+		var queue map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &queue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := queue["maintenance"]; ok != (suffix == "") {
+			t.Fatalf("unexpected maintenance response for %q", suffix)
+		}
 	}
 	r.Issue = ""
 	var claims []service.MetricClaim
