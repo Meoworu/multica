@@ -173,6 +173,9 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		return nil, ErrDemandForbidden
 	}
 	if !control {
+		if role == "ui-test" && !demandSHA.MatchString(d.State.CandidateTree) {
+			return nil, ErrDemandConflict
+		}
 		if d.Status == "materials_conflict" && d.State.Choice == "" {
 			return nil, ErrDemandConflict
 		}
@@ -186,7 +189,9 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		}
 		d.State.AcceptanceResult = ""
 		d.State.Commit = ""
-		d.State.Diff = ""
+		if role != "ui-test" {
+			d.State.Diff = ""
+		}
 		d.State.Approval = nil
 	}
 	d.Epoch++
@@ -288,6 +293,9 @@ func (d *demandRecord) reportDirect(ctx context.Context, tx pgx.Tx, r protocol.D
 		} else {
 			if !d.RunID.Valid || !demandSHA.MatchString(ev.Tree) || d.BaseSHA == "" {
 				return ErrDemandInvalid
+			}
+			if d.State.RoleKey == "ui-test" && (ev.Tree != d.State.CandidateTree || ev.Diff != d.State.Diff) {
+				return ErrDemandConflict
 			}
 			d.State.Head = d.BaseSHA
 			d.State.CandidateTree = ev.Tree

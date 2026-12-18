@@ -13,7 +13,19 @@ import (
 
 var errCandidate = errors.New("candidate_changed")
 
+// Snapshot the business files without staging anything in the user's index.
+func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any) error {
+	return w.snapshotCandidate(ctx, ev, "")
+}
+
+// Only a UI observer may compare against a pinned tree without claiming ownership.
 func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.DemandContext, ev map[string]any) error {
+	if c.RoleKey == "ui-test" {
+		if !demandHex.MatchString(c.PreviousTree) {
+			return errCandidate
+		}
+		return w.snapshotCandidate(ctx, ev, c.PreviousTree)
+	}
 	if err := w.directCandidate(ctx, ev); err != nil {
 		return err
 	}
@@ -38,8 +50,7 @@ func splitGitPaths(paths string) []string {
 	return strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00")
 }
 
-// Snapshot the business files without staging anything in the user's index.
-func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any) error {
+func (w *demandWorkspace) snapshotCandidate(ctx context.Context, ev map[string]any, expected string) error {
 	if w.BaseSHA == "" {
 		return errBranch
 	}
@@ -75,9 +86,15 @@ func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any
 	if e != nil || be != nil || (diff == "") != (base == tree) || len(diff) > 512*1024 || !utf8.ValidString(diff) {
 		return errors.New("diff_unavailable")
 	}
-	paths, e := git("diff", "--cached", "--name-only", "--no-renames", "-z", w.BaseSHA, "--")
-	if e != nil || (paths == "") != (diff == "") || w.checkDirectTargets(splitGitPaths(paths), true) != nil {
-		return errors.New("unverified_business_changes")
+	if expected != "" {
+		if tree != expected {
+			return errCandidate
+		}
+	} else {
+		paths, e := git("diff", "--cached", "--name-only", "--no-renames", "-z", w.BaseSHA, "--")
+		if e != nil || (paths == "") != (diff == "") || w.checkDirectTargets(splitGitPaths(paths), true) != nil {
+			return errors.New("unverified_business_changes")
+		}
 	}
 	ev["tree"] = tree
 	ev["diff"] = diff

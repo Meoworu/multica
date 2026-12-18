@@ -287,3 +287,50 @@ func TestDirectCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestUIReadOnlyCandidate(t *testing.T) {
+	ctx := t.Context()
+	root := directRepo(t)
+	head, err := prepareDirect(ctx, root, "FD-7", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: "FD-7", PMO: "FD-7", Issue: fixtureIssue}, BaseSHA: head, RunID: fixtureRun}
+	if err = w.checkSpecs(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	fakeDirectMember(t, root, "button", "approved\n")
+	if _, err = w.git(ctx, "add", "button"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := w.git(ctx, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.git(ctx, "restore", "--staged", "button"); err != nil {
+		t.Fatal(err)
+	}
+	c := &protocol.DemandContext{RoleKey: "ui-test"}
+	for _, invalid := range []string{"", "bad-tree"} {
+		c.PreviousTree = invalid
+		if w.memberCandidate(ctx, c, map[string]any{}) == nil {
+			t.Fatal("invalid reviewed candidate accepted")
+		}
+	}
+	c.PreviousTree = tree
+	if err = w.memberCandidate(ctx, c, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if w.directCandidate(ctx, map[string]any{}) == nil {
+		t.Fatal("delivery allowed without baseline")
+	}
+	c.RoleKey = "developer"
+	if w.memberCandidate(ctx, c, map[string]any{}) == nil {
+		t.Fatal("role bypass")
+	}
+	c.RoleKey = "ui-test"
+	fakeDirectMember(t, root, "button", "changed\n")
+	if w.memberCandidate(ctx, c, map[string]any{}) == nil {
+		t.Fatal("candidate drift")
+	}
+}

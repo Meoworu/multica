@@ -62,11 +62,19 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if e = d.demandReport(ctx, t, w, "prepared", "", map[string]any{}); e != nil {
 		return res, e
 	}
+	if c.RoleKey == "ui-test" && !demandHex.MatchString(c.PreviousTree) {
+		return res, errCandidate
+	}
 	if c.PreviousTree != "" {
 		prior := map[string]any{}
 		if w.memberCandidate(ctx, c, prior) != nil || (prior["tree"] != c.PreviousTree && (!c.RecoverWrites || prior["diff"] == "")) {
 			return res, errCandidate
 		}
+	}
+	if c.RoleKey == "ui-test" {
+		env["QSPEC_AGENT_ROLE"] = c.RoleKey
+		env["REVIEWED_HEAD"] = head
+		env["REVIEWED_CANDIDATE_TREE"] = c.PreviousTree
 	}
 	t.directEnv = env
 	res, err = d.runner.run(ctx, t, provider, slot, log)
