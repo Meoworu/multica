@@ -72,12 +72,23 @@ func TestDirectFlow(t *testing.T) {
 			issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 			branch := "FD-123"
 			var task db.AgentTaskQueue
+			// Free text and a subscribed agent never start a development run.
+			issue.Title = "Discuss FD-123"
+			ordinary, err := svc.enqueueMentionTask(ctx, issue, objects[3].ID, pgtype.UUID{}, false, squad, true, `{"development":{"pmo":"FD-123"}}`, actor, pgtype.UUID{}, OriginDerived)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c, e := svc.ClaimDemand(ctx, ws, ordinary, "local-fixture"); e != nil || c != nil {
+				t.Fatal("discussion acquired a branch", e)
+			}
+			exec("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", ordinary.ID)
 			if squadMode {
 				branch = "feature/booking"
-				task, err = svc.enqueueMentionTask(ctx, issue, objects[2].ID, pgtype.UUID{}, false, squad, true, `{"development":{"pmo":"FD-123","branch":"feature/booking"}}`, actor, pgtype.UUID{}, OriginDerived)
-			} else {
-				_, err = svc.ChangeDemand(ctx, issue, actor, "start", DemandRequest{Entry: "direct", RequestID: "start", Development: &protocol.Development{PMO: branch}})
+				issue.AssigneeID = squad
+				issue.AssigneeType = pgtype.Text{String: "squad", Valid: true}
 			}
+			_, err = svc.ChangeDemand(ctx, issue, actor, "start", DemandRequest{Entry: "direct", RequestID: "start", Development: &protocol.Development{PMO: "FD-123", Branch: branch}})
+			issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,6 +143,14 @@ func TestDirectFlow(t *testing.T) {
 				return claim()
 			}
 			materials := claim()
+			if c, e := svc.ClaimDemand(ctx, ws, ordinary, "local-fixture"); e != nil || c != nil {
+				t.Fatal("discussion inherited active binding", e)
+			}
+			retry := db.AgentTaskQueue{ID: dbid.NewV7(), IssueID: issueID, RerunOfTaskID: ordinary.ID}
+			if c, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != nil || c != nil {
+				t.Fatal("discussion retry acquired a branch", e)
+			}
+			first := task.ID
 			if !squadMode {
 				oldRun, oldIssue := dbid.NewV7(), dbid.NewV7()
 				d := read()
@@ -165,7 +184,18 @@ func TestDirectFlow(t *testing.T) {
 					t.Fatal(materials)
 				}
 			}
+			last := task
 			report(materials, protocol.DirectEvidence{Tree: tree})
+			exec("SAVEPOINT verified_retry")
+			retry = db.AgentTaskQueue{ID: dbid.NewV7(), AgentID: last.AgentID, IssueID: issueID, RerunOfTaskID: last.ID}
+			if c, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != nil || c == nil || c.Branch != branch || c.RunID != run {
+				t.Fatalf("bound retry lost its run: %+v %v", c, e)
+			}
+			exec("ROLLBACK TO SAVEPOINT verified_retry")
+			exec("UPDATE demand_workspace SET state=state-'last_direct_task' WHERE id=$1", read().ID)
+			if _, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != ErrDemandConflict {
+				t.Fatal("unverified legacy retry accepted", e)
+			}
 			if read().State.OldRun != "" {
 				t.Fatal("stale archive")
 			}
@@ -176,11 +206,25 @@ func TestDirectFlow(t *testing.T) {
 				commit = strings.Repeat("c", 40)
 			}
 			for _, choice := range []string{"reject", "approve"} {
-				task, err = svc.enqueueIssueTask(ctx, issue, pgtype.UUID{}, true, "", actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+				exec("UPDATE issue SET assignee_id=$2,assignee_type='agent',revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
+				issue, err = q.GetIssue(ctx, issueID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				task, err = svc.EnqueueTaskForWorkflowHandoff(ctx, issue, "", actor)
 				if err != nil {
 					t.Fatal(err)
 				}
 				writer := claim()
+				stale := task
+				stale.ID, stale.RetryOfTaskID = dbid.NewV7(), first
+				if _, e := svc.ClaimDemand(ctx, ws, stale, "local-fixture"); e != ErrDemandConflict {
+					t.Fatal("stale retry inherited handoff", e)
+				}
+				retry.RerunOfTaskID = first
+				if _, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != ErrDemandConflict {
+					t.Fatal("old step escaped binding", e)
+				}
 				if writer.RecoverWrites {
 					t.Fatal("ordinary task granted recovery")
 				}

@@ -86,9 +86,10 @@ type demandState struct {
 
 	AcceptanceResult string `json:"acceptance_result"`
 
-	Squad    pgtype.UUID `json:"squad"`
-	RoleKey  string      `json:"role_key"`
-	Previous string      `json:"previous_phase"`
+	Squad          pgtype.UUID `json:"squad"`
+	RoleKey        string      `json:"role_key"`
+	LastDirectTask pgtype.UUID `json:"last_direct_task"`
+	Previous       string      `json:"previous_phase"`
 
 	CandidateTree string `json:"candidate_tree"`
 	Head          string `json:"head"`

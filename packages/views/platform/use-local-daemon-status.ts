@@ -4,7 +4,16 @@ import { useEffect, useState } from "react";
 
 /** Subset of the daemonAPI status shape that the local_directory UI consumes.
  *  Redeclared here so this hook doesn't depend on the desktop preload types. */
-export interface LocalDaemonStatus {
+interface RecoveryStatus {
+  workspaceId?: string;
+  reason?: string;
+  attempts?: number;
+  nextAttemptAt?: number;
+  logFailed?: boolean;
+  folders?: { project: string; projectId?: string; resource?: string; reason: "missing" | "denied" | "query" | "unauthorized" }[];
+}
+
+export interface LocalDaemonStatus extends RecoveryStatus {
   daemonId: string | null;
   deviceName: string | null;
   running: boolean;
@@ -12,9 +21,10 @@ export interface LocalDaemonStatus {
   upgradeTarget?: "app" | "services";
   tools?: string[];
   rescan?: () => Promise<void>;
+  recheck?: () => Promise<void>;
 }
 
-interface DaemonStatusLike {
+interface DaemonStatusLike extends RecoveryStatus {
   state:
     | "running"
     | "stopped"
@@ -22,7 +32,7 @@ interface DaemonStatusLike {
     | "stopping"
     | "installing_cli"
     | "cli_not_found"
-    | "auth_expired" | "no-tools" | "disconnected" | "upgrade_required" | "app_update_required";
+    | "waiting" | "recovery_paused" | "auth_expired" | "no-tools" | "disconnected" | "upgrade_required" | "app_update_required";
   tools?: string[];
   daemonId?: string;
   deviceName?: string;
@@ -35,6 +45,7 @@ export function notifyLocalWorkspace(id: string) {
 interface DaemonAPILike {
   workspace?: (id: string) => Promise<void>;
   rescan?: () => Promise<void>;
+  recheck?: () => Promise<void>;
   getStatus?: () => Promise<DaemonStatusLike>;
   onStatusChange?: (cb: (s: DaemonStatusLike) => void) => () => void;
 }
@@ -47,6 +58,8 @@ function readDaemonAPI(): DaemonAPILike | undefined {
 function toStatus(s: DaemonStatusLike | undefined): LocalDaemonStatus {
   if (!s) return { daemonId: null, deviceName: null, running: false, state: "disconnected", rescan:readDaemonAPI()?.rescan };
   return {
+    workspaceId:s.workspaceId, reason:s.reason, attempts:s.attempts, nextAttemptAt:s.nextAttemptAt,
+    logFailed:s.logFailed, folders:s.folders, recheck:readDaemonAPI()?.recheck,
     upgradeTarget: s.state === "app_update_required" ? "app" : s.state === "upgrade_required" ? "services" : undefined,
     daemonId: s.daemonId ?? null,
     deviceName: s.deviceName ?? null,

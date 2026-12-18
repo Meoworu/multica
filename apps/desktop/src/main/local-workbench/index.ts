@@ -11,7 +11,7 @@ import { validateLocalDirectory } from "../local-directory";
 import { basename, dirname, join, sep } from "node:path";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
-import { serviceSnapshot, newInstance, parseRelease, loadInstance, type LocalRelease } from "./config";
+import { serviceSnapshot, supports, newInstance, parseRelease, loadInstance, type LocalRelease } from "./config";
 import { Bootstrap } from "./bootstrap";
 import { ChallengeUnavailable, LocalManager } from "./manager";
 import { backup } from "./backup";
@@ -52,14 +52,24 @@ async function decideTasks(tasks: Record<string, string>) {
   });
   return response === 0 ? "wait" as const : response === 1 ? "cancel" as const : "return" as const;
 }
-async function localAction(name: string, value: unknown) {
+let manualRecovery: Promise<unknown> | undefined;
+function localAction(name: string, value: unknown) {
+  if (name !== "rescan") return runLocalAction(name, value);
+  return manualRecovery ??= runLocalAction(name, value).finally(() => { manualRecovery = undefined; });
+}
+
+async function runLocalAction(name: string, value: unknown) {
   const current = manager;
-  if (name === "status" && current && current.instance.release.head !== release.head)
+  if (name === "status" && current && !supports(current.instance.release,release,"daemonProtocol"))
     return { state: compatibleBundle(current) ? "upgrade_required" : "app_update_required", tools: [] };
   if (!current || !daemon || !servicesRequested || exiting || stopping || removing || current.state !== "ready") return;
-  if (current.instance.release.head !== release.head) return;
-  if (name === "resourceSubscription") return resourceIPC?.invoke(value);
+  if (name === "resourceSubscription") {
+    if (supports(current.instance.release,release,"resourceProtocol")) return resourceIPC?.invoke(value);
+    return;
+  }
+  if (!supports(current.instance.release,release,"daemonProtocol")) return;
   if (name === "status") return daemon.status;
+  if (name === "recheck") return daemon.recheck();
   const grants = daemon.grants;
   if (name === "pick" && grants && window) {
     const pick = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
@@ -75,7 +85,7 @@ async function localAction(name: string, value: unknown) {
   if (name === "validate" && typeof value === "string" && await grants?.selected(value)) return validateLocalDirectory(value);
   if (name === "confirm") return daemon.confirm(value);
   if (name === "cancel") return grants?.cancel();
-  if (name === "revoke" && typeof value === "string") return grants?.revoke(value);
+  if (name === "revoke" && typeof value === "string") { await grants?.revoke(value); void daemon.recheck(); return; }
   const rescan = name === "rescan";
   if (rescan || (name === "workspace" && typeof value === "string" && /^[a-f0-9-]{36}$/.test(value))) {
     const url = window?.webContents.getURL();
@@ -238,21 +248,23 @@ async function openWorkspace(
       const live = await session.defaultSession.cookies.get({ url: host.url, name: "multica_auth" });
       return live.length === 1 && auth === "multica_auth=" + live[0].value &&
         manager === current && current.apiURL === host.apiURL && current.url === host.url &&
-        localCookies === cookies && current.state === "ready" && current.instance.release.head === release.head &&
+        localCookies === cookies && current.state === "ready" &&
         servicesRequested && !exiting && !stopping && !removing && !recovering;
     };
-    resourceIPC = new ResourceIPC(host, cookies, () => preferences.resourceDownloads, active);
+    resourceIPC = new ResourceIPC(host, cookies, () => preferences.resourceDownloads,
+      async () => supports(current.instance.release, release, "resourceProtocol") && await active());
     metrics?.stop();
-    metrics = new MetricsScheduler(root, resources, host, cookies, current.instance.jwtSecret, active);
+    metrics = new MetricsScheduler(root, resources, host, cookies, current.instance.jwtSecret,
+      async () => current.instance.release.head === release.head && await active());
     void metrics.start().catch(()=>undefined);
   }
-  if (bootstrap.installationId && current.instance.release.head !== release.head)
+  if (bootstrap.installationId && !supports(current.instance.release,release,"daemonProtocol"))
     current.note(compatibleBundle(current)
       ? "Use Upgrade to Bundled Version to enable local tools."
       : "Install a newer compatible Multica Local to enable local tools.");
   await window?.loadURL(`${current.url}${initialized.path}`);
-  if (canOpen() && daemon && bootstrap.installationId && current.instance.release.head === release.head) {
-    startResourceChecks();
+  if (canOpen() && bootstrap.installationId && supports(current.instance.release,release,"resourceProtocol")) startResourceChecks();
+  if (canOpen() && daemon && bootstrap.installationId && supports(current.instance.release,release,"daemonProtocol")) {
     void daemon.connect(current, cookies, initialized.workspaceId).catch(() => current.note("Local daemon unavailable"));
   }
 }
@@ -294,13 +306,17 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
   if (!compatibleBundle(current)) return explainIncompatibleBundle();
 
   const zh = app.getLocale().startsWith("zh");
+  const disabled = [
+    !supports(active,release,"daemonProtocol") && (zh ? "本地文件夹和智能体" : "Local folders and agents"),
+    !supports(active,release,"resourceProtocol") && (zh ? "资源订阅" : "Resource subscriptions"),
+  ].filter(Boolean).join(" · ");
   const versions = [active, release].map(r => r.version + " (" + r.head.slice(0, 8) + ")").join(" → ");
   const { response } = await dialog.showMessageBox({
     type: "question",
-    message: zh ? "升级本地服务以使用本地文件夹和智能体？" : "Upgrade local services to use local folders and agents?",
-    detail: versions + "\n\n" + (zh
-      ? "本地服务与应用版本不一致。选择稍后可继续使用原工作区，但本地工具不可用。升级前会自动备份到 "
-      : "Local services differ from this app. Choose Later to keep using your workspace without local tools. Before upgrading, a backup will be saved in ") + backupFolder,
+    message: zh ? "升级本地服务？" : "Upgrade local services?",
+    detail: versions + "\n" + (disabled ? (zh ? "选择稍后将停用 " : "Unavailable if postponed · ") + disabled
+      : (zh ? "选择稍后仍可使用本地工具。" : "Local tools remain available if postponed.")) +
+      (zh ? "\n升级前自动备份到 " : "\nBackup before upgrade · ") + backupFolder,
     buttons: zh ? ["备份并升级", "稍后"] : ["Back Up and Upgrade", "Later"],
     defaultId: 0, cancelId: 1,
   });
@@ -344,7 +360,7 @@ async function replaceInstance(current: LocalManager, operation: () => Promise<v
     await operation();
   } catch (error) {
     if (!exiting && servicesRequested && !current.needsRecovery && current.state === "ready" &&
-        current.instance.id === previous && current.instance.release.head === release.head) {
+        current.instance.id === previous && supports(current.instance.release,release,"daemonProtocol")) {
       await daemon?.connect(current, localCookies, workspaceId).catch(() => current.note("Local daemon unavailable"));
     }
     throw error;
@@ -367,21 +383,23 @@ function menu(): void {
       } },
       { label: "Status", click: () => {
         const active = manager && serviceSnapshot(bootstrap.installationId ?? "", manager.instance, release);
-        void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nService: ${active?.serviceVersion}\nBundle: ${active?.bundledVersion}` : phase });
+        void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nDaemon: ${daemon?.status.state ?? "unavailable"} · ${daemon?.status.reason ?? ""}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nService: ${active?.serviceVersion}\nBundle: ${active?.bundledVersion}` : phase });
       } },
       { label: "Review Local Tasks…", click: () => action(async () => {
         const count = await daemon?.reviewTasks(async (id, phase, eligible) => {
           const result = await dialog.showMessageBox({
             type:"warning",message:"Local task · "+phase,
-            detail:id+"\nCheck existing file changes before starting another run.",
+            detail:eligible ? id+"\nCheck existing file changes before starting another run." : id,
             buttons:eligible ? ["Close","Retry as a new run"] : ["Close"],cancelId:0,defaultId:0,
           });
           return result.response === 1;
         });
         if (!count) await dialog.showMessageBox({message:"No local tasks awaiting review in this workspace."});
       }) },
-      { label: "Diagnostics", click: () => {
-        void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: manager?.diagnostics.join("\n") || "No lifecycle events recorded." });
+      { label: "Diagnostics", click: async () => {
+        const events = await daemon?.diagnostics?.read().catch(() => []);
+        const recent = events?.slice(-20).map(e => [e.time,e.event,e.reason,e.id,e.attempts,e.code].filter(v => v != null).join(" "));
+        void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: recent?.join("\n") || "No lifecycle events recorded.", detail:manager?.diagnostics.join("\n") });
       } },
       { type: "separator" },
       { label: "Allow Update Checks", type: "checkbox", checked: preferences.updateChecks, click: (item) => {
@@ -404,7 +422,7 @@ function menu(): void {
         await pauseDaemon();
         try { await backup(current, path, true, active); }
         finally {
-          if (active() && current.state === "ready" && current.instance.release.head === release.head)
+          if (active() && current.state === "ready" && supports(current.instance.release,release,"daemonProtocol"))
             await daemon?.connect(current, localCookies, workspaceId);
         }
         if (active()) await dialog.showMessageBox({ message: "Backup completed", detail: "The backup bundle contains private data and keys. Store it securely." });
@@ -579,7 +597,7 @@ async function start(): Promise<void> {
   try {
     await starting;
     if (!controller.signal.aborted && manager?.state === "ready") {
-      const current = manager.instance.release.head === release.head;
+      const current = supports(manager.instance.release,release,"daemonProtocol");
       progress(current ? "Ready" : compatibleBundle(manager)
         ? "Local tools require Upgrade to Bundled Version…"
         : "Local tools require a newer compatible app");
@@ -666,7 +684,7 @@ void app.whenReady().then(async () => {
   });
   // Retained frontend images may predate the upgrade_required status.
   window.on("page-title-updated", event => {
-    if (manager?.state === "ready" && manager.instance.release.head !== release.head) event.preventDefault();
+    if (manager?.state === "ready" && !supports(manager.instance.release,release,"daemonProtocol")) event.preventDefault();
   });
   window.on("close", event => {
     if (daemon && !exiting) { event.preventDefault(); app.quit(); }

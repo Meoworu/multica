@@ -659,12 +659,15 @@ func (d *Daemon) verifyWorkbenchTask(task Task, provider string) error {
 		if err := c.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 			return err
 		}
-		var verified bool
+		var verified *bool
 		if json.NewEncoder(c).Encode(g) != nil || json.NewDecoder(c).Decode(&verified) != nil {
 			c.Close()
 			return errors.New("desktop authorization disconnected")
 		}
-		if !verified {
+		if verified == nil {
+			return errors.New("cannot verify local folder access; check the service and folder permissions")
+		}
+		if !*verified {
 			return errors.New("local folder authorization expired; select the folder again")
 		}
 		return nil

@@ -27,7 +27,8 @@ export async function issueSession(
   const headers = sessionHeaders(host, cookies);
   const api = async (path: string, options: NonNullable<Parameters<typeof localRequest>[1]> = {}) => {
     const response = await request(host.apiURL + "/api/" + path, { headers, ...options });
-    if (!response.ok) throw new Error("Local session rejected");
+    if (!response.ok) throw new Error(response.status === 401 || response.status === 403
+      ? "Local session rejected" : "Local service unavailable");
     return response.json();
   };
   const user = owner.parse(await api("me"));
@@ -41,11 +42,13 @@ export async function issueSession(
     const expires = Date.parse(pat.expires_at);
     if (pat.workspace_id !== workspaceId || !(expires > Date.now())) throw new Error("Invalid token binding");
     const auth = { headers: { Authorization: "Bearer " + pat.token } };
-    const verify = async () => {
+    const check = async () => {
       const verified = owner.parse(await api("me", auth));
       const visible = member.array().parse(await api("daemon/workspaces", auth));
       if (verified.id !== user.id || visible.length !== 1 || visible[0].id !== workspaceId) throw new Error("Invalid daemon access");
     };
+    let pending: Promise<void> | undefined;
+    const verify = () => pending ??= check().finally(() => { pending = undefined; });
     await verify();
     return { verify, id: pat.id, token: pat.token, ownerId: user.id, workspaceId, expires, revoke };
   } catch (error) { await revoke(); throw error; }

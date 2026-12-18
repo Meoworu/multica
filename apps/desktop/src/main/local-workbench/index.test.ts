@@ -534,7 +534,7 @@ it("revalidates the visible workspace on rescan after a failed switch", async ()
   connect.mockRejectedValueOnce(new Error("Cannot issue session"));
   await action("workspace", b);
   expect(shell.currentURL).toBe(original);
-  await action("rescan", undefined);
+  await Promise.all([action("rescan", undefined), action("rescan", undefined)]);
   expect(connect.mock.calls.map(call => call[2])).toEqual([a,b,a]);
 });
 
@@ -659,4 +659,14 @@ describe("bundled service revision at startup", () => {
     click("Open Automatic Backups…");
     await vi.waitFor(() => expect(electron.shell.openPath).toHaveBeenCalledWith("/synthetic-local-app/Backups"));
   });
+});
+
+it("checks local protocols independently of database migration eligibility", async () => {
+  const {supports,parseRelease} = await import("./config");
+  const bundled = parseRelease({...release,daemonProtocol:1,resourceProtocol:1});
+  const old = {...release,head:"b".repeat(40)};
+  expect(supports(release,bundled,"daemonProtocol")).toBe(true);
+  expect(supports(old,bundled,"daemonProtocol")).toBe(false);
+  expect(supports({...old,daemonProtocol:1},bundled,"daemonProtocol")).toBe(true);
+  expect(supports({...old,daemonProtocol:1,resourceProtocol:2},bundled,"resourceProtocol")).toBe(false);
 });

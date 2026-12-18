@@ -3,6 +3,7 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -50,6 +51,9 @@ func (h *Handler) buildDaemonWebSocketIdentity(w http.ResponseWriter, r *http.Re
 			TokenPrefix: pat.TokenPrefix,
 			Scopes:      pat.Scopes,
 			WorkspaceID: pat.WorkspaceID,
+		}
+		if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+			identity.PersonalAccessToken.TokenHash = auth.HashToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		}
 	}
 	if len(runtimeIDs) == 0 {

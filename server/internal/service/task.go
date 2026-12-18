@@ -1501,9 +1501,6 @@ func (s *TaskService) enqueueIssueTaskWithAdmission(ctx context.Context, issue d
 	if admit != nil {
 		return admit(createParams)
 	}
-	if err := s.bindDirect(ctx, issue, createParams, nil, ""); err != nil {
-		return db.AgentTaskQueue{}, err
-	}
 	if workflowHandoff {
 		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
 		if err != nil {
@@ -1714,9 +1711,6 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
-	}
-	if err := s.bindDirect(ctx, issue, params, nil, ""); err != nil {
-		return db.AgentTaskQueue{}, err
 	}
 	var task db.AgentTaskQueue
 	if workflowHandoff {

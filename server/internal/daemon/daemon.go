@@ -696,8 +696,9 @@ type Daemon struct {
 	// login-shell probe + version detection instead of one per task (MUL-4486).
 	healGroup singleflight.Group
 
-	wsHBMu      sync.RWMutex         // guards wsHBLastAck
-	wsHBLastAck map[string]time.Time // runtime_id -> last successful WS heartbeat ack timestamp
+	wsHBMu          sync.RWMutex // guards wsHBLastAck
+	localHeartbeats map[string]time.Time
+	wsHBLastAck     map[string]time.Time // runtime_id -> last successful WS heartbeat ack timestamp
 
 	// reconcile fans out a "re-check server state now" signal to subscribers
 	// (watchTaskCancellation, workspaceSyncLoop) so the WS connect/reconnect
@@ -5132,6 +5133,7 @@ func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
 		go d.handleRuntimeGone(rid)
 		return false
 	}
+	d.localHeartbeat(rid)
 	d.handleHeartbeatActions(ctx, rid, resp)
 	return false
 }
@@ -6072,6 +6074,10 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
 		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots), forceRecheck...)
 		if err != nil {
+			var rejected *requestError
+			if d.cfg.LocalControl && errors.As(err, &rejected) && (rejected.StatusCode == 401 || rejected.StatusCode == 403) {
+				d.localFreeze()
+			}
 			d.exitClaim()
 			releaseSlots(slots)
 			// Preserve the force signal across a transient claim failure so the

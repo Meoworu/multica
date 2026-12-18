@@ -57,6 +57,7 @@ type ClientIdentity struct {
 
 // PersonalAccessToken is the PAT metadata a connection keeps for its RPCs.
 type PersonalAccessToken struct {
+	TokenHash   string `json:"-"`
 	TokenPrefix string
 	Scopes      []string
 	// WorkspaceID is the workspace the token is bound to; empty for a token

@@ -49,6 +49,10 @@ export class DaemonRecoveryPolicy {
   private attemptTimestamps: number[] = [];
   private paused = false;
 
+  get progress() {
+    return { attempts: this.attemptTimestamps.length, nextAttemptAt: this.nextAttemptAt };
+  }
+
   get isPaused(): boolean {
     return this.paused;
   }

@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 
 export interface LocalRelease {
   schema: 1;
+  daemonProtocol?: number;
+  resourceProtocol?: number;
   version: string;
   head: string;
   upstream: string;
@@ -50,6 +52,8 @@ export function parseRelease(value: unknown): LocalRelease {
   if (!Array.isArray(raw.patches)) throw new Error("Missing release patch inventory");
   return {
     schema: 1,
+    daemonProtocol: typeof raw.daemonProtocol === "number" ? raw.daemonProtocol : undefined,
+    resourceProtocol: typeof raw.resourceProtocol === "number" ? raw.resourceProtocol : undefined,
     version: text(raw.version, /^[a-zA-Z0-9][a-zA-Z0-9.+-]{0,80}$/),
     head: text(raw.head, /^[a-f0-9]{40}$/),
     upstream: text(raw.upstream, /^[a-f0-9]{40}$/),
@@ -195,4 +199,8 @@ export function serviceSnapshot(installationId: string, instance: LocalInstance,
     installationId, instanceId: instance.id, serviceVersion: instance.release.version,
     bundledVersion: bundled.version, matchesBundle: instance.release.head === bundled.head,
   };
+}
+
+export function supports(active: LocalRelease, bundled: LocalRelease, feature: "daemonProtocol" | "resourceProtocol") {
+  return active.head === bundled.head || (active[feature] === 1 && bundled[feature] === 1);
 }
