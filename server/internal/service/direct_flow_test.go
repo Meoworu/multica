@@ -146,6 +146,11 @@ func TestDirectFlow(t *testing.T) {
 			if c, e := svc.ClaimDemand(ctx, ws, ordinary, "local-fixture"); e != nil || c != nil {
 				t.Fatal("discussion inherited active binding", e)
 			}
+			retry := db.AgentTaskQueue{ID: dbid.NewV7(), IssueID: issueID, RerunOfTaskID: ordinary.ID}
+			if c, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != nil || c != nil {
+				t.Fatal("discussion retry acquired a branch", e)
+			}
+			first := task.ID
 			if !squadMode {
 				oldRun, oldIssue := dbid.NewV7(), dbid.NewV7()
 				d := read()
@@ -179,7 +184,18 @@ func TestDirectFlow(t *testing.T) {
 					t.Fatal(materials)
 				}
 			}
+			last := task
 			report(materials, protocol.DirectEvidence{Tree: tree})
+			exec("SAVEPOINT verified_retry")
+			retry = db.AgentTaskQueue{ID: dbid.NewV7(), AgentID: last.AgentID, IssueID: issueID, RerunOfTaskID: last.ID}
+			if c, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != nil || c == nil || c.Branch != branch || c.RunID != run {
+				t.Fatalf("bound retry lost its run: %+v %v", c, e)
+			}
+			exec("ROLLBACK TO SAVEPOINT verified_retry")
+			exec("UPDATE demand_workspace SET state=state-'last_direct_task' WHERE id=$1", read().ID)
+			if _, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != ErrDemandConflict {
+				t.Fatal("unverified legacy retry accepted", e)
+			}
 			if read().State.OldRun != "" {
 				t.Fatal("stale archive")
 			}
@@ -200,6 +216,15 @@ func TestDirectFlow(t *testing.T) {
 					t.Fatal(err)
 				}
 				writer := claim()
+				stale := task
+				stale.ID, stale.RetryOfTaskID = dbid.NewV7(), first
+				if _, e := svc.ClaimDemand(ctx, ws, stale, "local-fixture"); e != ErrDemandConflict {
+					t.Fatal("stale retry inherited handoff", e)
+				}
+				retry.RerunOfTaskID = first
+				if _, e := svc.ClaimDemand(ctx, ws, retry, "local-fixture"); e != ErrDemandConflict {
+					t.Fatal("old step escaped binding", e)
+				}
 				if writer.RecoverWrites {
 					t.Fatal("ordinary task granted recovery")
 				}

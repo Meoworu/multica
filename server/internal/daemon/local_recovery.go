@@ -178,14 +178,17 @@ func (d *Daemon) reconcileLocalAttempts(ctx context.Context) error {
 }
 
 // Validation failures may have a pending report without an execution record.
-func (d *Daemon) skipLocalReplay(id string) bool {
+func (d *Daemon) localReplayIsolated(id string) (bool, error) {
 	if !d.cfg.LocalControl {
-		return false
+		return false, nil
 	}
 	body, err := os.ReadFile(filepath.Join(d.cfg.LocalStateDir, terminalReportFileName(id)))
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		return false, nil
 	}
 	var a localAttempt
-	return err != nil || json.Unmarshal(body, &a) != nil || a.ID != id || a.Workspace != d.cfg.LocalWorkspace || a.Phase == "quarantined"
+	if err != nil || json.Unmarshal(body, &a) != nil || a.ID != id || a.Workspace != d.cfg.LocalWorkspace {
+		return false, errors.New("unverified local execution record")
+	}
+	return a.Phase == "quarantined", nil
 }

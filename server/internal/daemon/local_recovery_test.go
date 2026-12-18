@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,6 +90,27 @@ func TestWorkbenchRejectedStartLeavesNoIntent(t *testing.T) {
 	}
 }
 
+func TestLocalReplayDefersUnverifiedRecord(t *testing.T) {
+	cfg := Config{LocalControl: true, LocalWorkspace: "ws", LocalStateDir: t.TempDir(), WorkspacesRoot: t.TempDir()}
+	d := &Daemon{cfg: cfg, logger: slog.Default(), terminalReports: newTerminalReportStore(cfg)}
+	if err := d.terminalReports.enqueue(terminalTaskReport{kind: terminalTaskReportComplete, taskID: "pending", output: "result"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfg.LocalStateDir, terminalReportFileName("pending"))
+	for _, record := range []string{"{", `{"ID":"pending","Workspace":"other"}`, `{"ID":"pending","Workspace":"ws","Phase":"quarantined"}`} {
+		if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if strings.Contains(record, "quarantined") {
+			want = 0
+		}
+		if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != want || delivered != 0 {
+			t.Fatalf("pending=%d delivered=%d", pending, delivered)
+		}
+	}
+}
+
 func TestLocalIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
@@ -121,7 +143,7 @@ func TestLocalIsolation(t *testing.T) {
 		if err := d.reconcileLocalAttempts(t.Context()); (err == nil) != tc.isolate {
 			t.Fatalf("%v: %v", tc, err)
 		}
-		if d.skipLocalReplay(task.ID) != tc.isolate {
+		if isolated, err := d.localReplayIsolated(task.ID); err != nil || isolated != tc.isolate {
 			t.Fatal("wrong replay decision")
 		}
 		if tc.isolate {

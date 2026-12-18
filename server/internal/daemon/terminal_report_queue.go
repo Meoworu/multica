@@ -755,7 +755,12 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 		go func() {
 			defer wg.Done()
 			for item := range jobs {
-				if d.skipLocalReplay(item.report.taskID) {
+				isolated, err := d.localReplayIsolated(item.report.taskID)
+				if err != nil {
+					d.logger.Warn("deferring terminal report", "task", item.report.taskID, "error", err)
+					continue
+				}
+				if isolated {
 					resultMu.Lock()
 					remaining--
 					resultMu.Unlock()
@@ -768,7 +773,7 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				if !ok {
 					continue
 				}
-				err := d.sendTerminalTaskReport(ctx, item.report, nil)
+				err = d.sendTerminalTaskReport(ctx, item.report, nil)
 				quarantined := false
 				if err == nil {
 					err = d.localDisposition(item.report.taskID, "confirmed")

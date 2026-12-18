@@ -204,3 +204,29 @@ it("recovers a failed launch after three misses and stops the observation loop o
     expect(daemon.status.state).toBe("stopped");
   } finally { vi.useRealTimers(); }
 });
+
+it("keeps recovery paused if cleanup becomes uncertain before relaunch", async () => {
+  const base = await scratch();
+  const id = "b".repeat(16);
+  const profile = await localProfile(base, id);
+  const daemon = new DaemonSupervisor(base, id, join(base, "missing-cli"), async () => "return");
+  const marker = join(profile.dir, "daemon.shutdown.json");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    await expect(daemon.connect({ instance: { id: "local" } } as LocalManager, [], "ws")).rejects.toThrow();
+    const close = daemon["closeCurrent"].bind(daemon);
+    daemon["closeCurrent"] = async (...args) => {
+      const stopped = await close(...args);
+      await writeFile(marker, JSON.stringify({ pid: 42, cleanup_confirmed: false }));
+      return stopped;
+    };
+    for (const delay of [1500, 3000, 3000, 600000]) {
+      await vi.advanceTimersByTimeAsync(delay);
+      await daemon["serial"];
+    }
+    expect(daemon.status).toMatchObject({ state: "recovery_paused", reason: "cleanup", attempts: 1 });
+  } finally {
+    vi.useRealTimers();
+    await daemon.diagnostics?.flush();
+  }
+});

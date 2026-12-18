@@ -385,6 +385,7 @@ export class DaemonSupervisor {
             await this.launch(intent);
             return { success: true };
           } catch {
+            if (!this.enabled) return { success: false };
             this.reason = "start_failed";
             void this.diagnostics?.record({event:"failure",reason:"start_failed"});
             this.state = "waiting";
