@@ -61,6 +61,16 @@ func TestTaskMetricsDispatchRechecksProject(t *testing.T) {
 		}
 	}
 	call("authorization", 200, &r)
+	r.Issue = f.secretIssue
+	call("preview", 200, &map[string]any{})
+	req := withURLParam(newRequest("GET", "/api/workspaces/"+testWorkspaceID+"/task-metrics/queue?target="+r.Target, nil), "id", testWorkspaceID)
+	req.Header.Set("X-Metrics-Local", hex.EncodeToString(mac.Sum(nil)))
+	w := httptest.NewRecorder()
+	testHandler.TaskMetrics(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), f.secretIssue) {
+		t.Fatalf("queue: %d %s", w.Code, w.Body.String())
+	}
+	r.Issue = ""
 	var claims []service.MetricClaim
 	call("claim", 200, &claims)
 	for _, c := range claims {
@@ -74,8 +84,57 @@ func TestTaskMetricsDispatchRechecksProject(t *testing.T) {
 	call("intent", 200, nil)
 	removeProjectMemberRow(t, f.projectID, testUserID)
 	call("dispatch", 404, nil)
+	call("preview", 404, nil)
 	var reserved bool
 	if err = testPool.QueryRow(t.Context(), "SELECT status='reserved' AND intent IS NULL FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2", testWorkspaceID, f.secretIssue).Scan(&reserved); err != nil || !reserved {
 		t.Fatal("unauthorized dispatch armed", err)
+	}
+}
+
+func TestMetricCleanupToken(t *testing.T) {
+	t.Setenv("MULTICA_LOCAL_MODE", "1")
+	t.Setenv("JWT_SECRET", "test")
+	f := newPrivateProjectFixture(t)
+	ctx := t.Context()
+	_, err := testPool.Exec(ctx, `INSERT INTO task_metric_outbox(workspace_id,issue_id,title,status,created_at,ended_at,failure_since)
+ VALUES($1,$2,'cleanup','retry',now(),now(),now()-interval '31 days')`, testWorkspaceID, f.secretIssue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, []byte("test"))
+	mac.Write([]byte("local-task-metrics-v1"))
+	call := func(op, token string, want int) string {
+		t.Helper()
+		req := withURLParam(newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/task-metrics/"+op, map[string]string{"token": token}), "id", testWorkspaceID)
+		req.Header.Set("X-Metrics-Local", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		testHandler.TaskMetrics(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %d: %s", op, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	var preview struct {
+		Token string
+		Rows  []service.CleanupItem
+	}
+	if err = json.Unmarshal([]byte(call("cleanup-preview", "", 200)), &preview); err != nil || preview.Token == "" {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range preview.Rows {
+		if row.Issue == f.secretIssue {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing eligible row")
+	}
+	removeProjectMemberRow(t, f.projectID, testUserID)
+	call("cleanup-confirm", preview.Token, 200)
+	call("cleanup-confirm", preview.Token, 409)
+	var status string
+	if err = testPool.QueryRow(ctx, "SELECT status FROM task_metric_outbox WHERE issue_id=$1", f.secretIssue).Scan(&status); err != nil || status != "retry" {
+		t.Fatal(status, err)
 	}
 }

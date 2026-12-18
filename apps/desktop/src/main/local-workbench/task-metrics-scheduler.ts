@@ -13,6 +13,12 @@ import {
   type Preset,
 } from "./task-metrics-gateway";
 import { drain, type LocalAPI } from "./task-metrics-sender";
+import {
+  candidates,
+  manualBatch,
+  readQueue,
+  type Progress,
+} from "./task-metrics-queue";
 import { settingsWindow } from "./task-metrics-settings";
 
 const stored = z.object({
@@ -28,7 +34,39 @@ const decode = (key: string) =>
 const encode = (key: string) =>
   key ? safeStorage.encryptString(key).toString("base64") : "";
 export class MetricsScheduler {
-  private timer?: ReturnType<typeof setInterval>;
+  private selection = new AbortController();
+  workspaceChanged() {
+    this.selection.abort();
+    this.selection = new AbortController();
+    this.close?.();
+    this.close = undefined;
+  }
+  private progress = new Map<string, Progress>();
+  private jobs = new Map<string, Promise<void>>();
+  private enqueue(id: string, run: () => Promise<void>) {
+    const previous = this.jobs.get(id) ?? Promise.resolve();
+    const job = previous
+      .catch(() => undefined)
+      .then(run)
+      .finally(() => {
+        if (this.jobs.get(id) === job) this.jobs.delete(id);
+      });
+    this.jobs.set(id, job);
+    return job;
+  }
+  private timer?: ReturnType<typeof setTimeout>;
+  private scheduleHour = () => {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    const now = new Date(Date.now());
+    const next = new Date(now);
+    next.setMinutes(60, 0, 0);
+    this.timer = setTimeout(
+      this.scheduleHour,
+      Math.max(1000, next.getTime() - now.getTime()),
+    );
+    this.scan();
+  };
   private controller = new AbortController();
   private running = false;
   private again = false;
@@ -51,7 +89,7 @@ export class MetricsScheduler {
           await readFile(join(this.resources, "task-metrics.json"), "utf8"),
         ),
       );
-      destination(p, p.url);
+      destination(p);
       // Establish the installation boundary before discovering workspaces.
       const marker = join(this.root, "task-metrics-activation.json");
       try {
@@ -68,19 +106,18 @@ export class MetricsScheduler {
       }
       this.preset = p;
     } catch {
-      /* Non-team builds have no approved gateway. */
-      return;
+      // Manual configuration remains available without a usable preset.
+      this.activation = 0;
     }
     if (this.stopped) return;
-    this.timer = setInterval(this.scan, 600000);
-    powerMonitor.on("resume", this.scan);
-    this.scan();
+    powerMonitor.on("resume", this.scheduleHour);
+    this.scheduleHour();
   }
   stop() {
     this.stopped = true;
     this.controller.abort();
-    clearInterval(this.timer);
-    if (this.timer) powerMonitor.off("resume", this.scan);
+    clearTimeout(this.timer);
+    if (this.timer) powerMonitor.off("resume", this.scheduleHour);
     this.close?.();
   }
   private file(id: string) {
@@ -95,7 +132,7 @@ export class MetricsScheduler {
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) throw e;
       const settings = {
-        enabled: true,
+        enabled: Boolean(this.preset.url),
         history: false,
         since: this.activation ? Math.max(this.activation, createdAt) : 0,
       };
@@ -134,11 +171,17 @@ export class MetricsScheduler {
   private async authorized(
     id: string,
     scope: { since: number; target: string },
+    mode = "auto",
   ) {
     const { version } = z
       .object({ version: z.string().uuid() })
       .parse(await this.api(id)("authorization", scope));
-    return this.api(id, { ...scope, version, pmoBase: this.preset.pmoBase });
+    return this.api(id, {
+      ...scope,
+      version,
+      mode,
+      pmoBase: this.preset.pmoBase,
+    });
   }
   private scan = () => {
     if (this.running) {
@@ -171,7 +214,7 @@ export class MetricsScheduler {
         const settings = await this.read(id, Date.parse(created_at ?? "") || 0);
         if (!settings.enabled) continue;
         const config = this.config(settings);
-        const remote = gateway(config, this.preset.url, signal);
+        const remote = gateway(config, signal);
         if (!settings.since) {
           settings.since = Date.now();
           await writePrivateJSON(this.file(id), settings);
@@ -184,18 +227,39 @@ export class MetricsScheduler {
         const valid = async () =>
           !signal.aborted && (await this.active()) && !signal.aborted;
         if (!(await valid())) return;
-        const api = await this.authorized(id, scope);
-        await drain(api, remote, async () => {
-          if (!(await valid())) return false;
-          await api("status");
-          return valid();
+        await this.enqueue(id, async () => {
+          if (signal.aborted || this.progress.get(id)?.running) return;
+          // A separate marker prevents concurrent preferences saves from resetting the hour.
+          const marker = this.file(id) + ".hour";
+          const hour = new Date(Date.now()).setMinutes(0, 0, 0);
+          try {
+            if (JSON.parse(await readFile(marker, "utf8")) === hour) return;
+          } catch (e) {
+            if (!(e instanceof Error && "code" in e && e.code === "ENOENT"))
+              throw e;
+          }
+          if (signal.aborted) return;
+          const api = await this.authorized(id, scope);
+          if (signal.aborted || this.progress.get(id)?.running) return;
+          await writePrivateJSON(marker, hour);
+          await drain(
+            api,
+            remote,
+            async () => {
+              if (!(await valid())) return false;
+              await api("status");
+              return valid();
+            },
+            () => !this.progress.get(id)?.running,
+          );
         });
       } catch {
-        /* A missing preset or unavailable workspace cannot authorize a send. */
+        // Isolate workspace configuration or access failures.
       }
     }
   }
   async open(id: string) {
+    const selected = this.selection.signal;
     this.close?.();
     await this.api(id)("status");
     let settings = await this.read(id);
@@ -203,8 +267,8 @@ export class MetricsScheduler {
       "status?since=" + (settings.history ? 0 : settings.since),
     );
     const zh = app.getLocale().startsWith("zh");
-    const config = this.config(settings);
-    if (this.stopped) return;
+    let config = this.config(settings);
+    if (this.stopped || selected.aborted) return;
     this.close = await settingsWindow(
       zh,
       settings,
@@ -218,34 +282,29 @@ export class MetricsScheduler {
           : {
               url: form.url,
               link: form.link,
-              key: form.clear ? "" : form.key || config.key,
+              key: form.clear
+                ? ""
+                : form.key ||
+                  (config.url &&
+                  form.url &&
+                  new URL(form.url).origin === new URL(config.url).origin
+                    ? config.key
+                    : ""),
             };
         const valid =
           candidate.key && candidate.url && candidate.link
-            ? destination(candidate, this.preset.url)
+            ? destination(candidate)
             : undefined;
         if (action === "test") {
-          await gateway(
-            candidate,
-            this.preset.url,
-            this.controller.signal,
-          ).find("00000000-0000-4000-8000-000000000000");
+          await gateway(candidate, this.controller.signal).test();
           return;
         }
-        if (action === "recheck") {
-          if (!valid) throw Error("configuration");
-          const api = await this.authorized(id, {
-            target: valid.target,
-            since: settings.since,
-          });
-          await api("recheck", { issue: form.issue });
-          this.scan();
-          return;
-        }
-        const enabled = restore || form.enabled;
+        if (restore && !this.preset.url) throw Error("configuration");
+        if (form.enabled && !form.clear && !valid) throw Error("configuration");
+        const enabled = restore || (form.enabled && !form.clear);
         const since =
           enabled && valid
-            ? (settings.enabled && settings.since) || Date.now()
+            ? (settings.enabled && config.key && settings.since) || Date.now()
             : 0;
         const next = {
           enabled,
@@ -259,7 +318,61 @@ export class MetricsScheduler {
         this.controller = new AbortController();
         await writePrivateJSON(this.file(id), next);
         settings = next;
+        config = candidate;
         this.scan();
+      },
+      Boolean(this.preset.url),
+      async (op, value) => {
+        const local = this.api(id);
+        const since = settings.history ? 0 : settings.since;
+        let target = "";
+        if (settings.enabled) {
+          try {
+            target = destination(config).target;
+          } catch {
+            /* Local queue remains readable. */
+          }
+        }
+        if (op !== "batch")
+          return readQueue(
+            local,
+            op,
+            value,
+            target ? since : 0,
+            target,
+            this.progress.get(id),
+            this.preset.pmoBase,
+          );
+        if (!target || this.progress.get(id)?.running)
+          throw Error("configuration");
+        const signal = AbortSignal.any([selected, this.controller.signal]);
+        const remote = gateway(config, signal);
+        const progress: Progress = {
+          running: true,
+          total: 0,
+          sent: 0,
+          skipped: 0,
+          retry: 0,
+        };
+        this.progress.set(id, progress);
+        const active = async () => {
+          if (signal.aborted || !(await this.active())) return false;
+          await local("status");
+          return !signal.aborted;
+        };
+        try {
+          const frozen = await candidates(local, { since, target });
+          progress.total = frozen.length;
+          await this.enqueue(id, async () => {
+            if (!(await active())) return;
+            const api = await this.authorized(id, { since, target }, "manual");
+            await manualBatch(api, remote, active, progress, frozen);
+          });
+        } finally {
+          progress.skipped = progress.total - progress.retry - progress.sent;
+          progress.running = false;
+        }
+        return progress;
       },
     );
   }

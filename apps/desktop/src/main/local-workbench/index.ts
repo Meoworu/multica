@@ -110,6 +110,7 @@ async function runLocalAction(name: string, value: unknown) {
         } else {
           await supervisor.connect(current, localCookies, target.id);
         }
+        if (workspaceId !== target.id) metrics?.workspaceChanged();
         workspaceId = target.id;
         workspacePath = path;
       } catch {

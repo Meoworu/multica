@@ -318,6 +318,7 @@ WHERE webhook_delivery.workspace_id = $1
 -- before this step; what is left is keyed by the workspace or by one of the
 -- workspace-scoped id sets below.
 WITH
+del_task_metric_maintenance AS (DELETE FROM task_metric_maintenance WHERE workspace_id = $1),
 del_task_metric_event AS (DELETE FROM task_metric_event WHERE workspace_id = $1),
 del_task_metric_outbox AS (DELETE FROM task_metric_outbox WHERE workspace_id = $1),
 del_demand_request AS (DELETE FROM demand_request WHERE workspace_id = $1),

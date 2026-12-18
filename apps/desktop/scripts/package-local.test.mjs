@@ -125,6 +125,9 @@ it("packages only approved reporting settings and clears the preset on other bui
     const json = await readFile(dest, "utf8");
     expect(json).not.toContain("must-be-absent");
     expect(JSON.parse(json).url).toBe("https://example.invalid/v1/workflows/run");
+    await writeFile(file, config.replace("/v1", "/v1/workflows/run/"));
+    await bundleMetrics(dir, file);
+    expect(JSON.parse(await readFile(dest, "utf8")).url).toBe(JSON.parse(json).url);
     await bundleMetrics(dir);
     await expect(readFile(dest)).rejects.toMatchObject({code: "ENOENT"});
     await writeFile(file, config.replace("TABLE_ID=tblTest", "TABLE_ID=other"));

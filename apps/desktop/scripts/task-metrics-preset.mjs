@@ -28,6 +28,7 @@ export async function bundleMetrics(dir, file) {
       link.searchParams.has("view") &&
       env.FEISHU_VIEW_ID !== link.searchParams.get("view")) ||
     base.search ||
+    !/^\/v1(?:\/workflows\/run)?\/?$/.test(base.pathname) ||
     !env.QDIFY_API_KEY ||
     !app ||
     !table ||
@@ -38,7 +39,7 @@ export async function bundleMetrics(dir, file) {
   if (env.FEISHU_VIEW_ID) link.searchParams.set("view", env.FEISHU_VIEW_ID);
   const preset = {
     pmoBase: process.env.MULTICA_TEAM_PMO_BASE,
-    url: base.href.replace(/\/$/, "") + "/workflows/run",
+    url: base.origin + "/v1/workflows/run",
     link: link.href,
     key: env.QDIFY_API_KEY,
   };

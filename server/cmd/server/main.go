@@ -755,6 +755,9 @@ func main() {
 
 	// Start background workers.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+		go service.RunMetricMaintenance(sweepCtx, pool)
+	}
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())
 	// Reuse the router's services here. In particular, the router wires the

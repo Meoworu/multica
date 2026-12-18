@@ -2463,26 +2463,40 @@ type TaskMetricEvent struct {
 	Data           []byte             `json:"data"`
 }
 
+type TaskMetricMaintenance struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	LastAttempt   pgtype.Timestamptz `json:"last_attempt"`
+	LastCompleted pgtype.Timestamptz `json:"last_completed"`
+	Result        string             `json:"result"`
+	Bytes         int64              `json:"bytes"`
+}
+
 type TaskMetricOutbox struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	Revision    int64              `json:"revision"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	EndedAt     pgtype.Timestamptz `json:"ended_at"`
-	Result      string             `json:"result"`
-	Title       string             `json:"title"`
-	Status      string             `json:"status"`
-	Target      pgtype.Text        `json:"target"`
-	RecordID    pgtype.Text        `json:"record_id"`
-	Snapshot    []byte             `json:"snapshot"`
-	Digest      pgtype.Text        `json:"digest"`
-	LeaseID     pgtype.UUID        `json:"lease_id"`
-	LeaseUntil  pgtype.Timestamptz `json:"lease_until"`
-	Intent      pgtype.UUID        `json:"intent"`
-	LastError   pgtype.Text        `json:"last_error"`
-	SentAt      pgtype.Timestamptz `json:"sent_at"`
-	Preview     bool               `json:"preview"`
-	FrozenFacts []byte             `json:"frozen_facts"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	Revision       int64              `json:"revision"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	EndedAt        pgtype.Timestamptz `json:"ended_at"`
+	Result         string             `json:"result"`
+	Title          string             `json:"title"`
+	Status         string             `json:"status"`
+	Target         pgtype.Text        `json:"target"`
+	RecordID       pgtype.Text        `json:"record_id"`
+	Snapshot       []byte             `json:"snapshot"`
+	Digest         pgtype.Text        `json:"digest"`
+	LeaseID        pgtype.UUID        `json:"lease_id"`
+	LeaseUntil     pgtype.Timestamptz `json:"lease_until"`
+	Intent         pgtype.UUID        `json:"intent"`
+	LastError      pgtype.Text        `json:"last_error"`
+	SentAt         pgtype.Timestamptz `json:"sent_at"`
+	Preview        bool               `json:"preview"`
+	FrozenFacts    []byte             `json:"frozen_facts"`
+	QueuedAt       pgtype.Timestamptz `json:"queued_at"`
+	LastAttemptAt  pgtype.Timestamptz `json:"last_attempt_at"`
+	FailureSince   pgtype.Timestamptz `json:"failure_since"`
+	FailureCount   int64              `json:"failure_count"`
+	WriteMode      string             `json:"write_mode"`
+	WriteUncertain bool               `json:"write_uncertain"`
 }
 
 type TaskSupplement struct {

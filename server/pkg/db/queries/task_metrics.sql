@@ -30,3 +30,7 @@ SELECT count(*) FILTER(WHERE status IN ('pending','leased','reserved')) AS pendi
  count(*) FILTER(WHERE status IN ('writing','verify','held')) AS uncertain,
  max(sent_at)::timestamptz AS last_sent
 FROM task_metric_outbox WHERE workspace_id=$1 AND NOT preview;
+
+-- name: PreviewMetric :one
+SELECT * FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2
+ AND NOT preview AND sent_at IS NULL AND status NOT IN ('active','discarded');

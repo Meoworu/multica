@@ -2115,10 +2115,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
 					// steered by the content it works on.
-					for _, op := range []string{"authorization", "claim", "intent", "dispatch", "receipt", "recheck"} {
+					for _, op := range []string{"authorization", "claim", "intent", "dispatch", "receipt", "recheck", "validate", "preview", "candidates", "cleanup-preview", "cleanup-confirm"} {
 						r.With(handler.RequireHumanActor).Post("/task-metrics/"+op, h.TaskMetrics)
 					}
-					r.With(handler.RequireHumanActor).Get("/task-metrics/status", h.TaskMetrics)
+					for _, op := range []string{"status", "queue", "outcome"} {
+						r.With(handler.RequireHumanActor).Get("/task-metrics/"+op, h.TaskMetrics)
+					}
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					// Who belongs to the workspace, and with what role, is decided by a

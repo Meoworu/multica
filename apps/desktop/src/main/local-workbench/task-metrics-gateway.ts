@@ -39,6 +39,7 @@ export const claimSchema = z
     lease: z.string().uuid(),
     revision: z.number().int(),
     verify: z.boolean(),
+    writeMode: z.enum(["full", "minimal"]).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     snapshot: z.record(z.string(), z.union([z.string(), z.number().finite()])),
   })
@@ -50,17 +51,18 @@ export const claimSchema = z
 export type Claim = z.infer<typeof claimSchema>;
 type Row = { id: string; fields: Record<string, unknown> };
 
-export function destination(config: Preset, approved: string) {
+export function destination(config: Preset) {
+  if (!URL.canParse(config.url)) throw Error("configuration");
+  if (!URL.canParse(config.link)) throw Error("table");
   const url = new URL(config.url);
   const link = new URL(config.link);
   if (
-    url.origin !== new URL(approved).origin ||
     url.protocol !== "https:" ||
     url.username ||
     url.password ||
     url.search ||
     url.hash ||
-    !url.pathname.endsWith("/workflows/run") ||
+    !/^\/v1(?:\/workflows\/run)?\/?$/.test(url.pathname) ||
     !config.key.trim() ||
     link.protocol !== "https:" ||
     link.username ||
@@ -73,6 +75,7 @@ export function destination(config: Preset, approved: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(app) || !/^tbl[a-zA-Z0-9_-]+$/.test(table))
     throw Error("table");
   return {
+    url: url.origin + "/v1/workflows/run",
     app,
     table,
     target: createHash("sha256")
@@ -82,6 +85,36 @@ export function destination(config: Preset, approved: string) {
 }
 
 export class WriteRejected extends Error {}
+function recordId(value: unknown, depth = 0): string {
+  if (depth > 6) return "";
+  if (typeof value === "string") {
+    let nested: unknown;
+    try {
+      nested = JSON.parse(value);
+    } catch {
+      return "";
+    }
+    return recordId(nested, depth + 1);
+  }
+  if (Array.isArray(value))
+    return value.length === 1 ? recordId(value[0], depth + 1) : "";
+  if (!value || typeof value !== "object") return "";
+  const v = Object.fromEntries(Object.entries(value));
+  if (
+    v.error ||
+    v.success === false ||
+    v.success === "false" ||
+    (v.code != null && v.code !== 0)
+  )
+    throw Error("gateway");
+  const nestedID = recordId(
+    v.records ?? v.record ?? v.result ?? v.data ?? v.json,
+    depth + 1,
+  );
+  const id = typeof v.record_id === "string" ? v.record_id.trim() : "";
+  if (id && nestedID && id !== nestedID) throw Error("gateway");
+  return id || nestedID;
+}
 
 type Page = { rows: Row[]; next: string; total?: number };
 function page(input: unknown, level = 0): Page {
@@ -135,15 +168,10 @@ function page(input: unknown, level = 0): Page {
   return result;
 }
 
-export function gateway(
-  config: Preset,
-  approved: string,
-  signal: AbortSignal,
-  request = fetch,
-) {
-  const { app, table, target } = destination(config, approved);
+export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
+  const { app, table, target, url } = destination(config);
   async function send(inputs: Record<string, string>) {
-    const res = await request(config.url, {
+    const res = await request(url, {
       method: "POST",
       redirect: "error",
       credentials: "omit",
@@ -169,26 +197,65 @@ export function gateway(
         user: "multica-local",
       }),
     });
-    // Only explicit request refusals are safe to retry. Timeouts, workflow
-    // errors and invalid responses may follow a committed remote write.
-    if (
-      inputs.action_type === "add_records" &&
-      [401, 403, 429].includes(res.status)
-    )
-      throw new WriteRejected();
+    if ([401, 403, 429].includes(res.status))
+      throw new WriteRejected(res.status === 429 ? "rate_limited" : "auth");
     if (!res.ok) throw Error("network");
-    const body = await res.json();
+    const body = await res.json().catch(() => {
+      throw Error("response");
+    });
+    const out = body?.data?.outputs;
     if (
-      (body.bstatus?.code ?? 0) !== 0 ||
-      ![0, "succeeded"].includes(body.data?.status ?? 0) ||
-      ![true, "true"].includes(body.data?.outputs?.success ?? true)
+      [body?.success, body?.data?.success].some(
+        (s) => s === false || s === "false",
+      ) ||
+      body?.error ||
+      body?.data?.error ||
+      (body?.code && body.code !== 0) ||
+      (body?.bstatus?.code ?? 0) !== 0 ||
+      ![0, "succeeded"].includes(body?.data?.status ?? 0)
     )
       throw Error("gateway");
-    return body.data?.outputs ?? body.data ?? body;
+    if (
+      out?.code === "FieldNameNotFound" &&
+      out.success === false &&
+      !out.record_id &&
+      !out.records &&
+      !out.data &&
+      !out.result &&
+      !out.json
+    )
+      throw new WriteRejected("optional_column");
+    if (
+      out?.error ||
+      (out?.code ?? 0) !== 0 ||
+      (out?.success !== undefined && ![true, "true"].includes(out.success))
+    )
+      throw Error("gateway");
+    if (inputs.action_type === "add_records") {
+      const id = recordId(out);
+      if (!id && out?.success !== true && out?.success !== "true")
+        throw Error("unknown_write");
+      return { record_id: id };
+    }
+    return out ?? body?.data ?? body;
   }
   return {
     target,
-    async find(id: string) {
+    async test() {
+      const payload = await send({ action_type: "search_records" });
+      try {
+        const result = page(payload);
+        if (
+          result.total !== undefined &&
+          !result.next &&
+          result.rows.length !== result.total
+        )
+          throw Error("partial");
+      } catch {
+        throw Error("response");
+      }
+    },
+    async find(id: string, claim?: Claim) {
       const rows: Row[] = [];
       const tokens = new Set<string>();
       let token = "";
@@ -200,7 +267,7 @@ export function gateway(
           await send({
             action_type: "search_records",
             page_token: token,
-            field_names: JSON.stringify(columns),
+            field_names: JSON.stringify(["traceId", "PMO"]),
             filter: JSON.stringify({
               conjunction: "and",
               conditions: [
@@ -214,6 +281,7 @@ export function gateway(
             throw Error("inconsistent total");
           total = p.total;
         }
+        if (claim && p.rows.some((row) => matches(row, claim))) return p.rows;
         rows.push(...p.rows);
         if (
           total !== undefined &&
@@ -224,32 +292,24 @@ export function gateway(
       } while (token);
       return rows;
     },
-    async add(c: Claim) {
+    async add(c: Claim, minimal = c.writeMode === "minimal") {
       const item = claimSchema.parse(c);
       if (item.verify) throw Error("unverified");
-      await send({
+      const { traceId, PMO } = item.snapshot;
+      const result = await send({
         action_type: "add_records",
-        dataList: JSON.stringify([item.snapshot]),
+        dataList: JSON.stringify([minimal ? { traceId, PMO } : item.snapshot]),
       });
+      return String(result.record_id);
     },
   };
 }
 
 export function matches(row: Row, c: Claim) {
-  return columns.every((k) => {
+  return ["traceId", "PMO"].every((k) => {
     let value = row.fields[k];
     if (Array.isArray(value))
       value = value.map((x) => (typeof x === "string" ? x : x?.text)).join("");
-    if (value && typeof value === "object" && "link" in value)
-      value = value.link;
-    const expected = c.snapshot[k];
-    if (expected === undefined) return value == null || value === "";
-    if (typeof expected === "number")
-      return (
-        (typeof value === "number" ||
-          (typeof value === "string" && value.trim() !== "")) &&
-        Number(value) === expected
-      );
-    return value === expected;
+    return typeof value === "string" && value === c.snapshot[k];
   });
 }

@@ -42,37 +42,69 @@ export async function deliver(
   api: LocalAPI,
   active: () => Promise<boolean>,
 ) {
-  const { snapshot, verify, ...meta } = c;
-  let uncertain = verify;
-  try {
-    if (!(await active())) return;
-    let rows = await remote.find(c.issue);
-    if (!rows.length && !verify) {
-      if (!(await active())) return;
-      await api("intent", meta);
-      if (!(await active())) return;
-      // Final per-issue authorization durably arms this lease exactly once.
-      z.object({ ok: z.literal(true) }).parse(await api("dispatch", meta));
-      uncertain = true;
-      await remote.add(c);
-      rows = await remote.find(c.issue);
+  const { issue, lease, revision, digest } = c;
+  const meta = { issue, lease, revision, digest };
+  async function receipt(result: "sent" | "retry", reason = "", record = "") {
+    try {
+      z.object({ ok: z.literal(true) }).parse(
+        await api("receipt", { ...meta, result, reason, record }),
+      );
+      return result;
+    } catch {
+      // Only a persisted success can resolve a lost local receipt response.
+      if (result === "sent") {
+        const current = z
+          .object({ status: z.string(), revision: z.number().int() })
+          .safeParse(await api("outcome?issue=" + issue).catch(() => null));
+        if (
+          current.success &&
+          current.data.status === "sent" &&
+          current.data.revision === revision
+        )
+          return "sent" as const;
+      }
+      return "retry" as const;
     }
-    const ok = rows.length === 1 && matches(rows[0], c);
-    await api("receipt", {
-      ...meta,
-      result: ok ? "sent" : "held",
-      record: ok ? rows[0].id : "",
-    });
+  }
+  if (!(await active())) return "skipped" as const;
+  if (typeof c.snapshot.PMO !== "string" || !c.snapshot.PMO.trim())
+    return receipt("retry", "missing_pmo");
+  const rows = await remote.find(issue, c).catch(() => []);
+  if (!(await active())) return "skipped" as const;
+  const match = rows.find((row) => matches(row, c));
+  if (match) return receipt("sent", "", match.id);
+  if (c.verify) return "skipped" as const;
+  const ok = z.object({ ok: z.literal(true) });
+  try {
+    ok.parse(await api("intent", meta));
+    if (!(await active())) return "skipped" as const;
+    ok.parse(await api("dispatch", meta));
+  } catch {
+    return "skipped" as const;
+  }
+  try {
+    let record: string;
+    try {
+      if (!(await active())) return "skipped" as const;
+      record = await remote.add(c);
+    } catch (error) {
+      if (
+        !(error instanceof WriteRejected) ||
+        error.message !== "optional_column" ||
+        c.writeMode === "minimal"
+      )
+        throw error;
+      if (!(await active())) return receipt("retry", "optional_column");
+      ok.parse(await api("validate", meta));
+      if (!(await active())) return "skipped" as const;
+      record = await remote.add(c, true);
+    }
+    return receipt("sent", "", record);
   } catch (error) {
-    await api("receipt", {
-      ...meta,
-      result:
-        error instanceof WriteRejected
-          ? "rejected"
-          : uncertain
-            ? "verify"
-            : "retry",
-    }).catch(() => undefined);
+    return receipt(
+      "retry",
+      error instanceof WriteRejected ? error.message : "unknown_write",
+    );
   }
 }
 
@@ -80,9 +112,10 @@ export async function drain(
   api: LocalAPI,
   remote: ReturnType<typeof gateway>,
   active: () => Promise<boolean>,
+  canClaim: () => boolean = () => true,
 ) {
   const name = await developer();
-  while (await active()) {
+  while (canClaim() && (await active())) {
     const batch = z
       .array(claimSchema)
       .max(20)

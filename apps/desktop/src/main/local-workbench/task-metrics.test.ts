@@ -10,7 +10,7 @@ import {
 import { deliver, drain } from "./task-metrics-sender";
 
 const preset = {
-  url: "https://example.invalid/v1/workflows/run",
+  url: "https://example.invalid/v1/",
   link: "https://example.feishu.cn/base/sample?table=tblTest",
   key: "test",
 };
@@ -21,30 +21,29 @@ const c: Claim = {
   verify: false,
   revision: 1,
   digest: "a".repeat(64),
-  snapshot: { traceId: issue, 阻塞次数: 0, 执行结果: "待自测" },
+  snapshot: { traceId: issue, PMO: "FD-123", 阻塞次数: 0 },
 };
 const row = {
   record_id: "r",
-  fields: { traceId: [{ text: issue }], 阻塞次数: "0", 执行结果: "待自测" },
+  fields: { traceId: [{ text: issue }], PMO: "FD-123" },
 };
+const success = { data: { outputs: { success: true } } };
 function setup(...pages: unknown[]) {
   const actions: string[] = [];
+  const requests: Record<string, string>[] = [];
   const remote = gateway(
     preset,
-    preset.url,
     new AbortController().signal,
-    async (_, init) => {
+    async (url, init) => {
+      expect(url).toBe("https://example.invalid/v1/workflows/run");
       expect(init?.redirect).toBe("error");
       const { inputs } = JSON.parse(String(init?.body));
       actions.push(inputs.action_type);
-      if (inputs.action_type === "add_records")
-        expect(JSON.parse(inputs.dataList)).toEqual([c.snapshot]);
-      const next = pages.shift();
-      if (next instanceof Error) throw next;
-      if (next instanceof Response) return next;
-      return Response.json({
-        data: { status: "succeeded", outputs: { result: next } },
-      });
+      requests.push(inputs);
+      const p = pages.shift();
+      if (p instanceof Error) throw p;
+      if (p instanceof Response) return p;
+      return Response.json(p);
     },
   );
   const api = vi.fn(async (op: string, data?: Record<string, unknown>) => {
@@ -53,190 +52,240 @@ function setup(...pages: unknown[]) {
   });
   return {
     actions,
+    requests,
     api,
     remote,
-    send: (verify = false, active = true) =>
-      deliver({ ...c, verify }, remote, api, async () => active),
+    send: (claim = c) => deliver(claim, remote, api, async () => true),
   };
 }
-describe("task metrics", () => {
-  it("binds gateway and limits the snapshot", () => {
+describe("metrics delivery", () => {
+  it("normalizes the URL without a preset and rejects invalid destinations", () => {
     expect(columns).toHaveLength(23);
+    for (const path of ["v1", "v1/", "v1/workflows/run/"])
+      expect(
+        destination({ ...preset, url: "https://other.invalid/" + path }).url,
+      ).toBe("https://other.invalid/v1/workflows/run");
+    for (const url of [
+      "http://x/v1",
+      "https://x/y",
+      "https://user@x/v1",
+      "https://x/v1?a=1",
+    ])
+      expect(() => destination({ ...preset, url })).toThrow();
     expect(() =>
-      destination(
-        { ...preset, url: "https://other.invalid/workflows/run" },
-        preset.url,
-      ),
-    ).toThrow();
-    expect(() =>
-      claimSchema.parse({ ...c, snapshot: { ...c.snapshot, logs: "private" } }),
+      claimSchema.parse({ ...c, snapshot: { ...c.snapshot, logs: "secret" } }),
     ).toThrow();
   });
-  it("adds a deferred snapshot once after a failed lookup", async () => {
-    const x = setup(new Error("offline"), [], {}, [row]);
-    await x.send();
-    await x.send();
-    expect(x.actions.filter((a) => a === "add_records")).toHaveLength(1);
-    expect(x.actions).not.toContain("update_records");
-    expect(x.actions.at(-1)).toBe("sent");
-  });
-  it("persists intent before adding and reads back", async () => {
-    const x = setup([], {}, [row]);
-    await x.send();
-    expect(x.actions).toEqual([
-      "search_records",
-      "intent",
-      "dispatch",
-      "add_records",
-      "search_records",
-      "sent",
+  it("probes without business fields or filters", async () => {
+    const x = setup({ data: { outputs: { items: [], total: 0 } } });
+    await x.remote.test();
+    expect(x.requests).toMatchObject([
+      { action_type: "search_records", field_names: "", filter: "" },
     ]);
   });
-  it("never adds again after a lost response", async () => {
-    const x = setup([], new Error(), [], [row]);
-    await x.send();
-    await x.send(true);
-    await x.send(true);
-    expect(x.actions).toEqual([
-      "search_records",
-      "intent",
-      "dispatch",
-      "add_records",
-      "verify",
-      "search_records",
-      "held",
-      "search_records",
-      "sent",
-    ]);
+  it("distinguishes malformed responses and access failures without leaking data", async () => {
+    await expect(
+      setup(new Response("untrusted")).remote.test(),
+    ).rejects.toThrow("response");
+    await expect(
+      setup(new Response("", { status: 403 })).remote.test(),
+    ).rejects.toThrow("auth");
+    await expect(
+      setup({ data: { outputs: { code: 123 } } }).remote.test(),
+    ).rejects.toThrow("gateway");
+    await expect(
+      setup({ data: { outputs: { items: [], total: 7 } } }).remote.test(),
+    ).rejects.toThrow("response");
   });
-  it("checks all pages even after a match", async () => {
-    const x = setup({ items: [row], has_more: true, page_token: "next" }, [
+  it("matches either row by trace and PMO alone", async () => {
+    const x = setup([
+      { ...row, fields: { traceId: issue, PMO: "other" } },
+      row,
       row,
     ]);
     await x.send();
-    expect(x.actions).toEqual(["search_records", "search_records", "held"]);
+    expect(x.actions).toEqual(["search_records", "sent"]);
+    expect(JSON.parse(x.requests[0].field_names)).toEqual(["traceId", "PMO"]);
   });
-  it("rejects malformed, partial and conflicting reads", async () => {
-    for (const page of [
+  it("follows pages until the first match", async () => {
+    const x = setup({ items: [], has_more: true, page_token: "next" }, [row]);
+    await x.send();
+    expect(x.actions).toEqual(["search_records", "search_records", "sent"]);
+  });
+  it("continues after errors, malformed reads and PMO mismatches", async () => {
+    for (const p of [
+      new Error(),
       {},
-      { items: [], has_more: true },
-      { items: [], total: 1, has_more: false },
-      { items: [], total: "0", has_more: false },
-      { items: [], has_more: "false" },
-      { total: 0, result: { items: [], total: 1 } },
-      { code: 1, items: [] },
-      [{ ...row, fields: { traceId: issue } }],
+      [],
+      [{ ...row, fields: { traceId: issue, PMO: "other" } }],
     ]) {
-      const x = setup(page);
+      const x = setup(p, success);
       await x.send();
       expect(x.actions).toEqual([
         "search_records",
-        Array.isArray(page) ? "held" : "retry",
+        "intent",
+        "dispatch",
+        "add_records",
+        "sent",
       ]);
+      expect(JSON.parse(x.requests[1].dataList)).toEqual([c.snapshot]);
     }
   });
-  it("rejects inconsistent totals across pages", async () => {
-    for (const last of [
-      { items: [], total: 2, has_more: false },
-      { items: [row], total: 3, has_more: false },
+  it("requires positive write evidence and deduplicates after retry", async () => {
+    for (const p of [
+      new Error(),
+      {},
+      { data: { status: "succeeded" } },
+      { data: { outputs: { record_id: "r", success: false } } },
+      {
+        data: {
+          outputs: {
+            record_id: "r",
+            success: true,
+            result: { error: "failure" },
+          },
+        },
+      },
+      {
+        data: {
+          outputs: {
+            record_id: "r",
+            code: "FieldNameNotFound",
+            success: false,
+          },
+        },
+      },
+      { success: false, data: { outputs: { success: true } } },
+      { data: { outputs: { success: true, result: '{"success":false}' } } },
+      { data: { outputs: { success: true, error: "failed" } } },
     ]) {
-      const x = setup(
-        { items: [row], total: 2, has_more: true, page_token: "next" },
-        last,
-      );
+      const x = setup([], p, [row]);
       await x.send();
-      expect(x.actions).toEqual(["search_records", "search_records", "retry"]);
+      expect(x.actions.at(-1)).toBe("retry");
+      await x.send();
+      expect(x.actions.slice(-2)).toEqual(["search_records", "sent"]);
     }
   });
-  it("permits retry only after an explicit refusal", async () => {
-    const x = setup([], new Response(null, { status: 403 }), [], {}, [row]);
-    await x.send();
-    expect(x.actions.at(-1)).toBe("rejected");
+  it("handles explicit optional field refusal and minimal mode", async () => {
+    const x = setup(
+      [],
+      { data: { outputs: { success: false, code: "FieldNameNotFound" } } },
+      { data: { outputs: { record_id: "r" } } },
+    );
     await x.send();
     expect(x.actions.at(-1)).toBe("sent");
-    const unknown = setup([], new Response(null, { status: 503 }));
-    await unknown.send();
-    expect(unknown.actions.at(-1)).toBe("verify");
+    const y = setup([], success);
+    await y.send({ ...c, writeMode: "minimal" });
+    for (const z of [x, y])
+      expect(JSON.parse(z.requests.at(-1)!.dataList)).toEqual([
+        { traceId: issue, PMO: "FD-123" },
+      ]);
   });
-  it("does not write on lost access, missing acknowledgement or cancellation after reservation", async () => {
-    for (const mode of ["denied", "invalid", "cancelled"]) {
-      const x = setup([]);
-      const api = async (op: string, data?: Record<string, unknown>) => {
-        if (op === "dispatch") {
-          expect(data?.issue).toBe(issue);
-          if (mode === "denied") throw Error("forbidden");
-          return { ok: false };
-        }
-        return x.api(op, data);
-      };
-      await deliver(
-        c,
-        x.remote,
-        api,
-        async () => mode !== "cancelled" || !x.actions.includes("intent"),
-      );
-      expect(x.actions).not.toContain("add_records");
-      expect(x.actions).not.toContain("verify");
-    }
+  it("blocks missing fields, cancelled or denied dispatches", async () => {
+    const x = setup([], []);
+    await x.send({ ...c, snapshot: { traceId: issue } });
+    await deliver(
+      c,
+      x.remote,
+      async () => ({ ok: false }),
+      async () => true,
+    );
+    await deliver(
+      c,
+      x.remote,
+      x.api,
+      async () => !x.actions.includes("intent"),
+    );
+    expect(x.actions).not.toContain("add_records");
   });
-  it("does not send after shutdown", async () => {
+  it("uses at most four workers", async () => {
+    let n = 0,
+      peak = 0;
     const x = setup();
-    await x.send(false, false);
-    expect(x.actions).toEqual([]);
+    let done = false;
+    await drain(
+      async (op) => {
+        if (op !== "claim") return { ok: true };
+        if (done) return [];
+        done = true;
+        return Array(20).fill(c);
+      },
+      {
+        ...x.remote,
+        find: async () => {
+          peak = Math.max(peak, ++n);
+          await Promise.resolve();
+          n--;
+          return [{ id: "r", fields: row.fields }];
+        },
+      },
+      async () => true,
+    );
+    expect(peak).toBe(4);
   });
 });
 
-it("drains twenty tasks four at a time and retries only the five failed reads", async () => {
-  const batch = Array.from({ length: 20 }, (_, i) => {
-    const id = issue.slice(0, -2) + String(i).padStart(2, "0");
-    return { ...c, issue: id, snapshot: { traceId: id } };
-  });
-  let concurrent = 0,
-    peak = 0;
-  const failed = new Set(batch.slice(0, 5).map((x) => x.issue));
-  const writes = new Set<string>();
-  const retries: string[] = [];
+it("freezes 24 members and counts skipped rows without reclaiming failures", async () => {
+  const { manualBatch } = await import("./task-metrics-queue");
+  const members = Array.from({ length: 24 }, (_, i) => ({
+    issue: issue.slice(0, -2) + String(i).padStart(2, "0"),
+    revision: 1,
+  }));
+  const sizes: number[] = [];
+  const x = setup();
+  const progress = { total: 0, sent: 0, skipped: 0, retry: 0, running: true };
   const remote = {
-    target: "test",
-    async find(id: string) {
-      concurrent++;
-      peak = Math.max(peak, concurrent);
-      await Promise.resolve();
-      concurrent--;
-      if (failed.has(id)) throw Error("offline");
-      return writes.has(id) ? [{ id, fields: { traceId: id } }] : [];
-    },
-    async add(item: Claim) {
-      if (writes.has(item.issue)) throw Error("duplicate");
-      writes.add(item.issue);
-    },
+    ...x.remote,
+    find: async (id: string) => [
+      { id, fields: { traceId: id, PMO: "FD-123" } },
+    ],
   };
-  const received: string[] = [];
-  async function scan(items: typeof batch) {
-    let done = false;
-    await drain(
-      async (op, meta) => {
-        if (op === "claim") {
-          if (done) return [];
-          done = true;
-          return items;
-        }
-        if (op === "receipt") {
-          if (meta?.result === "retry") retries.push(String(meta.issue));
-          if (meta?.result === "sent") received.push(String(meta.issue));
-        }
-        return { ok: true };
-      },
-      remote,
-      async () => true,
-    );
-  }
-  await scan(batch);
-  expect(peak).toBe(4);
-  expect(new Set(retries)).toEqual(failed);
-  expect(received).toHaveLength(15);
-  failed.clear();
-  await scan(batch.filter((item) => retries.includes(item.issue)));
-  expect(new Set(received).size).toBe(20);
-  expect(writes.size).toBe(20);
+  await manualBatch(
+    async (op, args) => {
+      if (op === "candidates") return members;
+      if (op === "claim") {
+        const group = args?.members as typeof members;
+        sizes.push(group.length);
+        return group.slice(1).map((m) => ({
+          ...c,
+          ...m,
+          snapshot: { traceId: m.issue, PMO: "FD-123" },
+        }));
+      }
+      return { ok: true };
+    },
+    remote,
+    async () => true,
+    progress,
+  );
+  expect(sizes).toEqual([20, 4]);
+  expect(progress).toMatchObject({ total: 24, sent: 22, skipped: 2, retry: 0 });
+});
+
+it("recovers a committed local receipt without another remote write", async () => {
+  const x = setup([], success);
+  const result = await deliver(
+    c,
+    x.remote,
+    async (op) => {
+      if (op === "receipt") throw Error("lost response");
+      if (op === "outcome?issue=" + issue)
+        return { status: "sent", revision: c.revision };
+      return { ok: true };
+    },
+    async () => true,
+  );
+  expect(result).toBe("sent");
+  expect(x.actions).toEqual(["search_records", "add_records"]);
+});
+
+it("stops a cancelled batch after dispatch authorization", async () => {
+  const x = setup([], success);
+  await deliver(
+    c,
+    x.remote,
+    x.api,
+    async () => !x.actions.includes("dispatch"),
+  );
+  expect(x.actions).not.toContain("add_records");
 });

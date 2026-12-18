@@ -93,7 +93,7 @@ func (q *Queries) ListMetricFacts(ctx context.Context, arg ListMetricFactsParams
 }
 
 const lockMetric = `-- name: LockMetric :one
-SELECT workspace_id, issue_id, revision, created_at, ended_at, result, title, status, target, record_id, snapshot, digest, lease_id, lease_until, intent, last_error, sent_at, preview, frozen_facts FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2 FOR UPDATE
+SELECT workspace_id, issue_id, revision, created_at, ended_at, result, title, status, target, record_id, snapshot, digest, lease_id, lease_until, intent, last_error, sent_at, preview, frozen_facts, queued_at, last_attempt_at, failure_since, failure_count, write_mode, write_uncertain FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2 FOR UPDATE
 `
 
 type LockMetricParams struct {
@@ -124,6 +124,55 @@ func (q *Queries) LockMetric(ctx context.Context, arg LockMetricParams) (TaskMet
 		&i.SentAt,
 		&i.Preview,
 		&i.FrozenFacts,
+		&i.QueuedAt,
+		&i.LastAttemptAt,
+		&i.FailureSince,
+		&i.FailureCount,
+		&i.WriteMode,
+		&i.WriteUncertain,
+	)
+	return i, err
+}
+
+const previewMetric = `-- name: PreviewMetric :one
+SELECT workspace_id, issue_id, revision, created_at, ended_at, result, title, status, target, record_id, snapshot, digest, lease_id, lease_until, intent, last_error, sent_at, preview, frozen_facts, queued_at, last_attempt_at, failure_since, failure_count, write_mode, write_uncertain FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2
+ AND NOT preview AND sent_at IS NULL AND status NOT IN ('active','discarded')
+`
+
+type PreviewMetricParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) PreviewMetric(ctx context.Context, arg PreviewMetricParams) (TaskMetricOutbox, error) {
+	row := q.db.QueryRow(ctx, previewMetric, arg.WorkspaceID, arg.IssueID)
+	var i TaskMetricOutbox
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.EndedAt,
+		&i.Result,
+		&i.Title,
+		&i.Status,
+		&i.Target,
+		&i.RecordID,
+		&i.Snapshot,
+		&i.Digest,
+		&i.LeaseID,
+		&i.LeaseUntil,
+		&i.Intent,
+		&i.LastError,
+		&i.SentAt,
+		&i.Preview,
+		&i.FrozenFacts,
+		&i.QueuedAt,
+		&i.LastAttemptAt,
+		&i.FailureSince,
+		&i.FailureCount,
+		&i.WriteMode,
+		&i.WriteUncertain,
 	)
 	return i, err
 }

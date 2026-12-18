@@ -45,16 +45,27 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	op := path.Base(r.URL.Path)
 	var req protocol.TaskMetricsRequest
+	localOnly := op == "cleanup-preview" || op == "cleanup-confirm" || op == "preview" || op == "status" || op == "queue" || op == "outcome"
+	if r.Method == "GET" {
+		q := r.URL.Query()
+		req.Page, _ = strconv.Atoi(q.Get("page"))
+		if req.Page < 1 || req.Page > 10000000 {
+			req.Page = 1
+		}
+		req.Since, _ = strconv.ParseInt(q.Get("since"), 10, 64)
+		req.Target = q.Get("target")
+		req.Issue = q.Get("issue")
+	}
 	if r.Method == "POST" {
 		if !decodeDemand(w, r, &req) {
 			return
 		}
-		if _, e := hex.DecodeString(req.Target); e != nil || len(req.Target) != 64 || req.Since < 0 {
+		if _, e := hex.DecodeString(req.Target); !localOnly && (e != nil || len(req.Target) != 64 || req.Since < 0) {
 			writeError(w, 422, "invalid target")
 			return
 		}
 	}
-	if op != "authorization" && op != "status" {
+	if op != "authorization" && op != "candidates" && !localOnly {
 		scope, ok := metricsScopes.Load(ws)
 		if !ok || scope != (metricsScope{req.Target, req.Since, req.Version}) {
 			writeError(w, 409, "metrics authorization changed")
@@ -66,6 +77,10 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "workspace unavailable")
 		return
 	}
+	if op == "cleanup-confirm" {
+		h.confirmMetricCleanup(w, r, ws, req.Token)
+		return
+	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, 500, "metrics unavailable")
@@ -74,6 +89,24 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var response any = map[string]bool{"ok": true}
 	switch op {
+	case "cleanup-preview":
+		var items []service.CleanupItem
+		items, err = service.CleanupCandidates(ctx, tx, ws, hidden.IDs())
+		if err == nil {
+			key := cleanupKey{ws, requestUserID(r)}
+			preview := &cleanupPreview{uuid.NewString(), items, time.Now().Add(5 * time.Minute)}
+			cleanupPreviews.Store(key, preview)
+			time.AfterFunc(5*time.Minute, func() { cleanupPreviews.CompareAndDelete(key, preview) })
+			var bytes int64
+			for _, item := range items {
+				bytes += item.Bytes
+			}
+			response = map[string]any{"rows": items, "token": preview.token, "bytes": bytes}
+		}
+	case "queue":
+		response, err = service.MetricQueue(ctx, tx, ws, hidden.IDs(), req)
+	case "candidates":
+		response, err = service.MetricCandidates(ctx, tx, ws, hidden.IDs(), req)
 	case "status":
 		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 		var pending, failed, uncertain int64
@@ -91,7 +124,7 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 		response = map[string]any{"version": version, "target": req.Target, "since": req.Since}
 	case "claim":
 		response, err = service.ClaimMetrics(ctx, tx, ws, hidden.IDs(), req)
-	case "intent", "dispatch", "receipt", "recheck":
+	case "intent", "dispatch", "receipt", "recheck", "validate", "preview", "outcome":
 		id, valid := parseUUIDOrBadRequest(w, req.Issue, "issue")
 		if !valid {
 			return
@@ -101,7 +134,14 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 404, "issue unavailable")
 			return
 		}
-		if op == "recheck" {
+		if op == "preview" {
+			response, err = service.MetricPreview(ctx, tx, ws, id, req)
+		} else if op == "outcome" {
+			var status string
+			var revision int64
+			err = tx.QueryRow(ctx, `SELECT status,revision FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2 AND NOT preview`, ws, id).Scan(&status, &revision)
+			response = map[string]any{"status": status, "revision": revision}
+		} else if op == "recheck" {
 			tag, e := tx.Exec(ctx, `UPDATE task_metric_outbox SET status='verify',lease_until=NULL WHERE workspace_id=$1 AND issue_id=$2 AND status='held' AND target=$3 AND intent IS NOT NULL`, ws, id, req.Target)
 			if e != nil || tag.RowsAffected() != 1 {
 				err = service.ErrMetricConflict

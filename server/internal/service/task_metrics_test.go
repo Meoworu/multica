@@ -135,6 +135,20 @@ func TestTaskMetricsLifecycle(t *testing.T) {
 	if !c.Verify {
 		t.Fatal("lost intent")
 	}
+	exec("SAVEPOINT legacy")
+	r.Mode = "auto"
+	for _, state := range []string{"held", "verify"} {
+		exec("UPDATE task_metric_outbox SET status=$2,lease_id=NULL,lease_until=NULL WHERE issue_id=$1", issueID, state)
+		target := r.Target
+		r.Target = strings.Repeat("b", 64)
+		claim(0)
+		r.Target = target
+		if next := claim(1)[0]; next.Verify || next.Digest != c.Digest {
+			t.Fatal("legacy recovery", state)
+		}
+		exec("ROLLBACK TO legacy")
+	}
+	r.Mode = ""
 	r.Lease, r.Digest, r.Record, r.Result = c.Lease, c.Digest, util.UUIDToString(issueID), "sent"
 	for range 2 {
 		if err := ApplyMetric(ctx, tx, ws, issueID, "receipt", r); err != nil {
@@ -255,5 +269,194 @@ func TestTaskMetricsWorkspaces(t *testing.T) {
 	}
 	if len(seen) != 10 {
 		t.Fatal(len(seen))
+	}
+}
+
+func TestMetricManualRecovery(t *testing.T) {
+	ctx := t.Context()
+	tx, err := sharedTestPool(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	ws, id, actor := dbid.NewV7(), dbid.NewV7(), dbid.NewV7()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("SET LOCAL multica.metrics=on")
+	exec("INSERT INTO workspace(id,name,slug,issue_prefix)VALUES($1,'report',$2,'MET')", ws, util.UUIDToString(ws))
+	exec("INSERT INTO issue(id,workspace_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,'test','done','none',$3,'member',3,1)", id, ws, actor)
+	r := protocol.TaskMetricsRequest{Mode: "manual", Target: strings.Repeat("b", 64)}
+	candidates, err := MetricCandidates(ctx, tx, ws, nil, r)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("candidates %v %v", candidates, err)
+	}
+	r.Members = candidates
+	for range 100 {
+		claims, e := ClaimMetrics(ctx, tx, ws, nil, r)
+		if e != nil || len(claims) != 1 {
+			t.Fatal(e)
+		}
+		c := claims[0]
+		r.Lease, r.Digest, r.Revision = c.Lease, c.Digest, c.Revision
+		r.Result, r.Reason = "retry", "missing_pmo"
+		if e = ApplyMetric(ctx, tx, ws, id, "receipt", r); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var failures int
+	if err := tx.QueryRow(ctx, "SELECT failure_count FROM task_metric_outbox WHERE workspace_id=$1 AND issue_id=$2", ws, id).Scan(&failures); err != nil || failures != 100 {
+		t.Fatal(failures, err)
+	}
+	for _, hours := range []int{719, 720, 721, 0} {
+		exec("UPDATE task_metric_outbox SET queued_at=now()-make_interval(hours=>$2) WHERE workspace_id=$1", ws, hours)
+		usage, e := metricUsage(ctx, tx, ws, nil)
+		if e != nil || usage["warning"] != (hours >= 720) {
+			t.Fatal(hours, usage, e)
+		}
+	}
+	for i := range 2 {
+		claims, err := ClaimMetrics(ctx, tx, ws, nil, r)
+		if err != nil || len(claims) != 1 {
+			t.Fatalf("claims %v %v", claims, err)
+		}
+		c := claims[0]
+		if i == 1 && c.WriteMode != "minimal" {
+			t.Fatal("missing fallback")
+		}
+		if more, e := ClaimMetrics(ctx, tx, ws, nil, r); e != nil || len(more) != 0 {
+			t.Fatal("double claim", e)
+		}
+		r.Lease, r.Digest, r.Revision = c.Lease, c.Digest, c.Revision
+		for _, op := range []string{"intent", "dispatch"} {
+			if e := ApplyMetric(ctx, tx, ws, id, op, r); e != nil {
+				t.Fatal(op, e)
+			}
+		}
+		r.Result, r.Reason = "retry", "unknown_write"
+		if i == 1 {
+			r.Result, r.Reason = "sent", ""
+		}
+		if err := ApplyMetric(ctx, tx, ws, id, "receipt", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if more, e := MetricCandidates(ctx, tx, ws, nil, r); e != nil || len(more) != 0 {
+		t.Fatal("sent candidate", e)
+	}
+}
+
+func TestMetricRetentionBoundaries(t *testing.T) {
+	ctx := t.Context()
+	tx, err := sharedTestPool(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	ws := dbid.NewV7()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("SET LOCAL multica.metrics=on")
+	exec("INSERT INTO workspace(id,name,slug,issue_prefix)VALUES($1,'report',$2,'MET')", ws, util.UUIDToString(ws))
+	exec(`INSERT INTO issue(id,workspace_id,title,status,priority,creator_id,creator_type,number,position)
+ SELECT gen_random_uuid(),$1,'test','done','none',gen_random_uuid(),'member',g,g FROM generate_series(1,1006) g`, ws)
+	exec(`UPDATE task_metric_outbox o SET status='sent',sent_at=now()-interval '168 hours'+case when i.number=1001 then interval '1 minute' else interval '0' end,snapshot='{}',frozen_facts='[]',digest='ok'
+ FROM issue i WHERE i.id=o.issue_id AND o.workspace_id=$1 AND i.number<=1001`, ws)
+	exec(`UPDATE task_metric_outbox o SET status='retry',failure_since=now()-interval '720 hours'-case when i.number=1002 then interval '0' else interval '1 second' end,write_uncertain=i.number=1003,lease_id=case when i.number=1004 then gen_random_uuid() end,lease_until=now()+interval '10 minutes'
+ FROM issue i WHERE i.id=o.issue_id AND o.workspace_id=$1 AND i.number BETWEEN 1002 AND 1005`, ws)
+	var total int64
+	for range 11 {
+		n, e := pruneSent(ctx, tx, ws)
+		if e != nil {
+			t.Fatal(e)
+		}
+		total += n
+	}
+	if total != 1000 {
+		t.Fatal(total)
+	}
+	candidates, err := CleanupCandidates(ctx, tx, ws, nil)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("cleanup: %v %v", candidates, err)
+	}
+	exec("SAVEPOINT claimed")
+	exec("UPDATE task_metric_outbox SET lease_id=gen_random_uuid(),lease_until=now()+interval '1 minute' WHERE workspace_id=$1 AND issue_id=$2", ws, candidates[0].Issue)
+	if n, err := DiscardMetrics(ctx, tx, ws, nil, candidates); err != nil || n != 0 {
+		t.Fatal("discarded active lease", n, err)
+	}
+	exec("UPDATE task_metric_outbox SET lease_id=NULL,last_attempt_at=now() WHERE workspace_id=$1 AND issue_id=$2", ws, candidates[0].Issue)
+	if n, err := DiscardMetrics(ctx, tx, ws, nil, candidates); err != nil || n != 0 {
+		t.Fatal("discarded changed attempt", n, err)
+	}
+	exec("ROLLBACK TO claimed")
+	n, err := DiscardMetrics(ctx, tx, ws, nil, candidates)
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	n, err = DiscardMetrics(ctx, tx, ws, nil, candidates)
+	if err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	exec(`UPDATE issue SET status='in_progress' WHERE workspace_id=$1`, ws)
+	var receipts, details, discarded int
+	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE sent_at IS NOT NULL AND digest='ok' AND snapshot IS NULL AND frozen_facts IS NULL),
+ count(*) FILTER(WHERE snapshot IS NOT NULL),count(*) FILTER(WHERE status='discarded') FROM task_metric_outbox WHERE workspace_id=$1`, ws).Scan(&receipts, &details, &discarded)
+	if err != nil || receipts != 1000 || details != 1 || discarded != 1 {
+		t.Fatal(receipts, details, discarded, err)
+	}
+	var events int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM task_metric_event e JOIN task_metric_outbox o USING(workspace_id,issue_id)
+ WHERE o.workspace_id=$1 AND (o.status='discarded' OR o.sent_at<=now()-interval '168 hours')`, ws).Scan(&events); err != nil || events != 0 {
+		t.Fatal(events, err)
+	}
+}
+
+func TestMetricMaintenanceResumesAfterContention(t *testing.T) {
+	ctx := t.Context()
+	pool := sharedTestPool(t)
+	ws, other := dbid.NewV7(), dbid.NewV7()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO workspace(id,name,slug,issue_prefix)VALUES($1,'maintenance',$2,'MET')", ws, util.UUIDToString(ws))
+	defer exec("DELETE FROM workspace WHERE id=$1", ws)
+	defer exec("DELETE FROM task_metric_maintenance WHERE workspace_id=$1", ws)
+	defer exec("DELETE FROM task_metric_outbox WHERE workspace_id IN ($1,$2)", ws, other)
+	for _, id := range []pgtype.UUID{ws, other} {
+		exec("INSERT INTO task_metric_outbox(workspace_id,issue_id,title,status,created_at,sent_at) VALUES($1,$2,'test','sent',now(),now()-interval '8 days')", id, dbid.NewV7())
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT issue_id FROM task_metric_outbox WHERE workspace_id=$1 FOR UPDATE", ws); err != nil {
+		t.Fatal(err)
+	}
+	if err = maintainMetrics(ctx, pool, ws); err != ErrMetricConflict {
+		t.Fatal("locked row incorrectly marked complete", err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = maintainMetrics(ctx, pool, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cleared, untouched bool
+	err = pool.QueryRow(ctx, "SELECT bool_and(title='') FILTER(WHERE workspace_id=$1),bool_and(title='test') FILTER(WHERE workspace_id=$2) FROM task_metric_outbox WHERE workspace_id IN ($1,$2)", ws, other).Scan(&cleared, &untouched)
+	if err != nil || !cleared || !untouched {
+		t.Fatal(cleared, untouched, err)
 	}
 }
