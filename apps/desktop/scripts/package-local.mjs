@@ -54,7 +54,7 @@ const images = Object.fromEntries(Object.entries(tags).map(([key, tag]) => [key,
 if (Object.values(images).some((image) => !/^sha256:[a-f0-9]{64}$/.test(image))) throw new Error("Release image IDs are invalid");
 const migration = Math.max(...(await readdir(resolve(root, "server/migrations"))).filter((name) => /^\d+_.*\.up\.sql$/.test(name)).map((name) => Number(name.split("_")[0])));
 verifySource();
-await writeFile(resolve(resources, "release.json"), JSON.stringify({ schema: 1, version, head, upstream, patches, migration, postgresMajor: 17, architecture: "arm64", images }, null, 2));
+await writeFile(resolve(resources, "release.json"), JSON.stringify({ schema: 1, daemonProtocol: 1, resourceProtocol: 1, version, head, upstream, patches, migration, postgresMajor: 17, architecture: "arm64", images }, null, 2));
 const licenses = JSON.parse(run("pnpm", ["licenses", "list", "--json"]));
 const dependencies = [];
 await mkdir(resolve(resources, "licenses"), { recursive: true });

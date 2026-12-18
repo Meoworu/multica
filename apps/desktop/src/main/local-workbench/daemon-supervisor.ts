@@ -1,7 +1,9 @@
+import { DaemonRecoveryPolicy, runDaemonRecoveryAttempt } from "../daemon-recovery";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rm } from "node:fs/promises";
-import { DirectoryGrants, resourceSchema } from "./directory-grants";
+import { Diagnostics } from "./diagnostics";
+import { DirectoryGrants, resourceSchema, inspectFolders, type FolderIssue } from "./directory-grants";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
@@ -16,6 +18,7 @@ import { localProfile, type LocalProfile } from "./daemon-profile";
 import { issueSession, revokeSession, sessionHeaders } from "./daemon-session";
 
 const snapshot = z.object({
+  healthy: z.boolean().optional(), registration: z.string().optional(),
   generation: z.number(), connected: z.boolean(), paused: z.boolean(),
   claims: z.number(), active: z.number(), tasks: z.record(z.string(), z.string()),
 });
@@ -90,10 +93,10 @@ export class DaemonSupervisor {
     const response = await localRequest(binding.host.apiURL + "/api/projects/" + target.project + "/resources", {
       headers: { Authorization: "Bearer " + session.token, "X-Workspace-ID": binding.workspaceId },
     });
-    if (!response.ok) return false;
+    if (!response.ok) throw new Error("Resource query failed");
     const resources = z.object({resources: z.array(z.unknown())}).parse(await response.json()).resources;
     const live = resources.find(r => resourceSchema.safeParse(r).data?.id === target.resource);
-    return await grants.authorize(live,target) && this.grants === grants && this.process?.child === child;
+    return !!live && await grants.authorize(live,target) && this.grants === grants && this.process?.child === child;
   }
   async confirm(value: unknown) {
     const { project, path, mode } = z.object({ project: z.string().uuid(), path: z.string(), mode: z.enum(["in_place", "worktree"]) }).parse(value);
@@ -107,7 +110,9 @@ export class DaemonSupervisor {
     const matches = resources.map(r => resourceSchema.safeParse(r).data).filter(r =>
       r && (r.resource_ref.execution_mode ?? "in_place") === mode && r.project_id === project && r.resource_ref.daemon_id === this.profile?.daemonId && r.resource_ref.local_path === path);
     if (matches.length !== 1 || this.grants !== grants) return false;
-    return grants.confirm(path, matches[0]);
+    const result = await grants.confirm(path, matches[0]);
+    if (result) void this.recheck();
+    return result;
   }
   private profile?: LocalProfile;
   private session?: Session;
@@ -118,17 +123,65 @@ export class DaemonSupervisor {
   private tools: string[] = [];
   private state = "starting";
   private scanning?: Promise<void>;
-  private generation = 0;
+  private reason?: string;
+  private intent = 0;
+  private policy = new DaemonRecoveryPolicy();
+  private registration?: string;
+  diagnostics?: Diagnostics;
+  private folders: FolderIssue[] = [];
+  private inspection = 0;
   private enabled = false;
   private executions?: string;
 
+  async recheck() {
+    const {binding, profile, diagnostics} = this;
+    if (!binding || !profile) return;
+    const check = ++this.inspection;
+    const {host,workspaceId,cookies} = binding;
+    const get = async (path:string) => {
+      if (check !== this.inspection) throw new Error("Workspace changed");
+      const response = await localRequest(host.apiURL+"/api"+path,{headers:{
+        Cookie:cookies.map(v => v.split(";")[0]).join("; "), "X-Workspace-ID":workspaceId,
+      }});
+      if (!response.ok || check !== this.inspection) throw new Error("Resource query failed");
+      return response.json();
+    };
+    this.folders = [];
+    try {
+      const owner = z.object({id:z.string().uuid(),email:z.literal("owner@local.invalid")}).parse(await get("/me"));
+      const scope = this.scope(binding,owner.id);
+      const grants = new DirectoryGrants(join(profile.dir,"grants",scope),workspaceId,profile.daemonId);
+      const issues = await inspectFolders(grants,profile.daemonId,workspaceId,get);
+      if (check !== this.inspection || binding !== this.binding) return;
+      this.folders = issues;
+      for (const issue of issues) void diagnostics?.record({event:"directory",reason:issue.reason,id:issue.resource});
+    } catch {
+      if (check !== this.inspection) return;
+      this.folders = [{project:"",reason:"query",checkedAt:Date.now()}];
+      void diagnostics?.record({event:"directory",reason:"query"});
+    }
+  }
+
+  private scope({host,workspaceId}:Binding,owner:string) {
+    return createHash("sha256").update(JSON.stringify([this.installationId,host.instance.id,owner,workspaceId])).digest("hex");
+  }
+
+  private async recordIsolations(dir:string, log:Diagnostics) {
+    for (const file of await readdir(dir)) {
+      if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
+      const record = JSON.parse(await readFile(join(dir,file),"utf8"));
+      if (this.executions !== dir || this.diagnostics !== log) return;
+      if (record.Phase === "quarantined") await log.record({event:"isolation",reason:"task_not_visible",id:record.ID});
+    }
+  }
+
   async reviewTasks(confirm: (id:string, phase:string, eligible:boolean) => Promise<boolean>) {
-    const {binding,session,executions,generation} = this;
+    const {binding,session,executions,intent} = this;
     if (!binding || !session || !executions || !await exists(executions)) return 0;
     let count = 0;
     for (const file of await readdir(executions)) {
       if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
-      const record = z.object({ID:z.string().uuid(),Workspace:z.literal(binding.workspaceId),Phase:z.enum(["confirmed","interrupted","running","pending"]),Runtime:z.string(),Dispatch:z.string(),Target:z.string()})
+      const record = z.object({ID:z.string().uuid(),Workspace:z.literal(binding.workspaceId),Phase:z.enum(["confirmed","interrupted","running","pending","quarantined"]),IsolatedAt:z.string().optional(),Reason:z.literal("task_not_visible").optional(),Runtime:z.string(),Dispatch:z.string(),Target:z.string()})
         .parse(JSON.parse(await readFile(join(executions,file),"utf8")));
       if (record.Phase === "confirmed" || createHash("sha256").update(record.ID).digest("hex")+".json" !== file) continue;
       const url = binding.host.apiURL + "/api/daemon/tasks/"+record.ID+"/status?workbench=1";
@@ -139,9 +192,9 @@ export class DaemonSupervisor {
       };
       const eligible = record.Phase === "interrupted" && await check();
       count++;
-      if (!await confirm(record.ID,record.Phase,eligible) || !eligible) continue;
+      if (!await confirm(record.ID,record.Phase==="quarantined" ? [record.Phase,record.IsolatedAt,record.Reason].join(" · ") : record.Phase,eligible) || !eligible) continue;
       await session.verify();
-      if (!await check() || generation !== this.generation || !this.enabled || this.state !== "running")
+      if (!await check() || intent !== this.intent || session !== this.session || !this.enabled || this.state !== "running")
         throw new Error("Task state changed. Review before retrying.");
       const result = await localRequest(binding.host.apiURL+"/api/tasks/"+record.ID+"/rerun", {
         method:"POST", headers:{...sessionHeaders(binding.host,binding.cookies),"X-Workspace-ID":binding.workspaceId},
@@ -155,51 +208,95 @@ export class DaemonSupervisor {
 
   constructor(private base: string, private installationId: string, private cli: string, private decide: Decision) {}
   get status() {
-    return { state: this.state, daemonId: this.profile?.daemonId, deviceName: this.profile?.deviceName,
+    return { state: this.state, folders: this.folders, logFailed: this.diagnostics?.failed, reason: this.reason, ...this.policy.progress, daemonId: this.profile?.daemonId, deviceName: this.profile?.deviceName,
       tools: this.tools, workspaceId: this.binding?.workspaceId };
   }
   private queue<T>(fn: () => Promise<T>) {
+    const intent = this.intent;
     const result = this.serial.then(fn);
-    this.serial = result.then(() => {}, () => { this.state = "disconnected"; });
+    this.serial = result.then(() => {}, () => { if (intent === this.intent && this.state !== "recovery_paused") this.state = "disconnected"; });
     return result;
   }
 
   connect(host: LocalManager, cookies: string[], workspaceId: string) {
+    const intent = ++this.intent;
     return this.queue(async () => {
-      if (this.binding?.host === host) this.binding.cookies = cookies;
-      if (this.binding?.workspaceId === workspaceId && this.binding.host === host && this.process && this.state === "running") {
-        await this.session?.verify();
+      if (intent !== this.intent) return;
+      if (this.binding?.host === host && this.binding.cookies === cookies &&
+          this.binding.workspaceId === workspaceId && this.state === "running") {
+        this.schedule(intent);
         return;
       }
-      if (!await this.closeCurrent()) throw new Error("Workspace switch cancelled");
+      if (this.binding && !await this.closeCurrent()) throw new Error("Workspace switch cancelled");
+      if (intent !== this.intent) return;
       this.binding = { host, cookies, workspaceId };
-      try {
-        await this.launch();
-      } catch (error) {
-        this.binding = undefined;
-        throw error;
-      }
+      this.profile ??= await localProfile(this.base,this.installationId);
+      const scope = this.scope(this.binding,"owner@local.invalid");
+      this.diagnostics = new Diagnostics(join(this.profile.dir,"events-"+scope+".json"));
+      void this.recheck();
+      this.policy.reset();
+      await this.start(intent);
     });
   }
 
   rescan(workspaceId: string) {
-    this.scanning ??= this.queue(async () => {
-      if (this.binding?.workspaceId !== workspaceId) throw new Error("Workspace changed");
-      if (await this.closeCurrent()) await this.launch();
+    if (this.binding?.workspaceId !== workspaceId) return Promise.reject(new Error("Workspace changed"));
+    if (this.scanning) return this.scanning;
+    const intent = ++this.intent;
+    this.scanning = this.queue(async () => {
+      if (intent !== this.intent || !await this.closeCurrent()) return;
+      void this.recheck();
+      this.policy.reset();
+      await this.start(intent);
     }).finally(() => { this.scanning = undefined; });
     return this.scanning;
   }
 
-  private async launch() {
-    if (!this.binding) return;
+  private async start(intent: number) {
+    if (intent !== this.intent) return;
+    this.enabled = true;
+    try {
+      await this.launch(intent);
+    } catch (error) {
+      if (!this.enabled) throw error;
+      this.reason = "start_failed";
+      void this.diagnostics?.record({event:"failure",reason:"start_failed"});
+      throw error;
+    } finally {
+      this.schedule(intent, 1500);
+    }
+  }
+
+  private schedule(intent: number, delay = 3000) {
+    if (!this.enabled || intent !== this.intent || this.state === "no-tools" || this.policy.isPaused) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      void this.queue(async () => {
+        if (!this.enabled || this.intent !== intent) return;
+        try { await this.observe(intent); }
+        finally { this.schedule(intent); }
+      }).catch(() => undefined);
+    }, delay);
+  }
+
+  private async launch(intent: number) {
+    if (!this.binding || intent !== this.intent) return;
+    this.reason = undefined;
+    this.registration = undefined;
     this.state = "starting";
+    void this.diagnostics?.record({event:"start"});
     const { host, cookies, workspaceId } = this.binding;
     const profile = this.profile ??= await localProfile(this.base, this.installationId);
     const { name, env, dir, workspaces } = profile;
-    if (await exists(join(dir, "daemon.pid"))) throw new Error("Existing local daemon requires inspection");
+    try { await verifyPreviousShutdown(dir); }
+    catch (error) {
+      this.reason = "cleanup";
+      this.enabled = false;
+      this.state = "recovery_paused";
+      void this.diagnostics?.record({event:"failure", reason:"cleanup"});
+      throw error;
+    }
     const marker = join(dir, "daemon.shutdown.json");
-    if (await exists(marker) && JSON.parse(await readFile(marker, "utf8")).cleanup_confirmed !== true)
-      throw new Error("Previous cleanup not confirmed");
     const args = ["--profile", name, "--server-url", host.apiURL];
     await rm(join(dir, "config.json"), { force: true });
     // A previous shutdown may have lost the API after the child exited.
@@ -219,15 +316,19 @@ export class DaemonSupervisor {
     this.session = await issueSession(host, cookies, workspaceId, localRequest,
       id => writePrivateJSON(pending, { id }));
     this.revocationFile = pending;
-    const scope = createHash("sha256").update(JSON.stringify([this.installationId, host.instance.id, this.session.ownerId, workspaceId])).digest("hex");
+    const scope = this.scope(this.binding,this.session.ownerId);
     this.executions = join(dir,"executions",scope);
     this.grants = new DirectoryGrants(join(dir,"grants",scope),workspaceId,profile.daemonId);
     await writePrivateJSON(join(dir, "config.json"), { server_url: host.apiURL, token: this.session.token });
     await rm(marker, { force: true });
+    const boot = await bootSession();
+    if (intent !== this.intent || !this.enabled) return;
     const child = spawn(this.cli, ["daemon", "start", "--foreground", "--no-auto-update", "--no-auto-reload",
       "--workspaces-root", workspaces, ...args], { cwd: dir, stdio: ["ignore","ignore","ignore","pipe","pipe"],
       env: { ...env,
-        MULTICA_WORKBENCH_BOOT: await bootSession(), MULTICA_WORKBENCH_WORKSPACE: workspaceId, MULTICA_WORKBENCH_SCOPE: scope } });
+        MULTICA_WORKBENCH_BOOT: boot, MULTICA_WORKBENCH_WORKSPACE: workspaceId, MULTICA_WORKBENCH_SCOPE: scope } });
+    const log = this.diagnostics;
+    child.once("exit",code => { void log?.record({event:"exit",code}); });
     const done = new Promise<void>(resolve => {
       child.once("error", () => resolve());
       child.once("exit", () => resolve());
@@ -238,44 +339,112 @@ export class DaemonSupervisor {
     const lines = createInterface({input:grantSocket});
     grantSocket.on("error", () => lines.close());
     lines.on("line", line => {
-      void this.authorize(line,child).catch(() => false).then(ok => {
+      void this.authorize(line,child).catch(error => {
+        if (error?.code === "ENOENT") return false;
+        if (this.process?.child === child) this.reason = "resource_unavailable";
+        return null;
+      }).then(ok => {
         if (grantSocket.writable) grantSocket.write(JSON.stringify(ok)+"\n");
       });
     });
-    this.enabled = true;
-    const generation = ++this.generation;
-    const observe = async () => {
-      if (!this.enabled || !this.process || generation !== this.generation) return;
-      if (child.exitCode !== null || child.signalCode !== null) { this.state = "disconnected"; return; }
-      if (this.session && Date.now() >= this.session.expires - 300000) {
-        if (await this.closeCurrent()) await this.launch();
-        else this.timer = setTimeout(() => { void this.queue(observe).catch(() => undefined); }, 30000);
-        return;
-      }
-      try {
-        const port = z.object({ pid: z.literal(child.pid), port: z.number().int().positive().max(65535) })
-          .parse(JSON.parse(await readFile(join(dir, "daemon.port"), "utf8")));
-        const health = await localRequest("http://127.0.0.1:" + port.port + "/health", { timeout: 2000 });
-        const status = z.object({ pid: z.literal(child.pid), profile: z.literal(name), daemon_id: z.literal(profile.daemonId),
-          status: z.literal("running"), agents: z.array(z.string()) }).parse(await health.json());
-        this.tools = status.agents.filter(name => name === "claude" || name === "codex").sort();
-        const snapshot = await this.process.command("status");
-        if (!snapshot.connected || !this.tools.length) throw new Error("Not registered");
-        if (!this.session || host.state !== "ready") throw new Error("Service unavailable");
-        await this.session.verify();
-        if (snapshot.paused && (await this.process.command("resume", snapshot.generation)).paused) throw new Error("Not ready");
-        this.state = "running";
-      } catch {
-        this.state = "disconnected";
-        await this.process.command("freeze").catch(() => undefined);
-      }
-      this.timer = setTimeout(() => { void this.queue(observe).catch(() => undefined); }, 3000);
-    };
-    this.timer = setTimeout(() => { void this.queue(observe).catch(() => undefined); }, 1500);
   }
 
-  private async closeCurrent(shutdown = false) {
-    this.enabled = false;
+  private async observe(intent: number) {
+    const proc = this.process;
+    const alive = () => !!proc && proc.child.exitCode === null && proc.child.signalCode === null;
+    const current = () => this.enabled && this.intent === intent && !!this.binding;
+    const observe = (state: "running" | "stopped" | "starting") => this.policy.observe({
+      state, desiredRunning: current(), externalDaemonObserved: false, lifecycleBusy: false, now: Date.now(),
+    });
+    if (!proc || !alive()) {
+      this.state = "waiting";
+      if (proc) this.reason = "exited";
+      const decision = observe("stopped");
+      if (decision === "pause") { this.state = "recovery_paused"; return; }
+      if (decision !== "confirm") return;
+      await runDaemonRecoveryAttempt({
+        startAllowed: current, desiredRunning: current, confirmAlive: async () => alive(),
+        pidConfirmedAbsent: async () => !this.profile || !await exists(join(this.profile.dir, "daemon.pid")),
+        recordPidDeferral: () => this.policy.recordPidDeferral(Date.now()),
+        recordPidAbsent: () => this.policy.recordPidAbsent(),
+        onPidFallback: () => { this.reason = "cleanup"; },
+        start: async () => {
+          try {
+            await this.closeCurrent(true, true);
+          } catch {
+            this.reason = "cleanup";
+            void this.diagnostics?.record({event:"failure",reason:"cleanup"});
+            this.state = "recovery_paused";
+            this.enabled = false;
+            return { success: false };
+          }
+          if (!current()) return { success: false };
+          this.policy.recordRecoveryAttempt(Date.now());
+          void this.diagnostics?.record({event:"retry",attempts:this.policy.progress.attempts});
+          try {
+            await this.launch(intent);
+            return { success: true };
+          } catch {
+            this.reason = "start_failed";
+            void this.diagnostics?.record({event:"failure",reason:"start_failed"});
+            this.state = "waiting";
+            return { success: false };
+          }
+        },
+        stop: async () => ({ success: await this.closeCurrent() }),
+      });
+      return;
+    }
+    if (!this.profile || !this.binding) return;
+    const profile = this.profile;
+    const {dir,name} = profile;
+    const {child,command} = proc;
+    const {host} = this.binding;
+    if (this.session && Date.now() >= this.session.expires - 300000) {
+      if (await this.closeCurrent()) await this.start(intent);
+      return;
+    }
+    try {
+      const port = z.object({ pid: z.literal(child.pid), port: z.number().int().positive().max(65535) })
+        .parse(JSON.parse(await readFile(join(dir, "daemon.port"), "utf8")));
+      const health = await localRequest("http://127.0.0.1:" + port.port + "/health", { timeout: 2000 });
+      const status = z.object({ pid: z.literal(child.pid), profile: z.literal(name), daemon_id: z.literal(profile.daemonId),
+        status: z.literal("running"), agents: z.array(z.string()) }).parse(await health.json());
+      this.tools = status.agents.filter(name => name === "claude" || name === "codex").sort();
+      const snapshot = await command("status");
+      if (!current()) return;
+      if (!snapshot.connected || !snapshot.healthy || !this.tools.length) throw new Error("Not registered");
+      if (!this.session || host.state !== "ready") throw new Error("Service unavailable");
+      if (this.registration !== snapshot.registration) observe("starting");
+      this.registration = snapshot.registration;
+      if (snapshot.paused || this.state !== "running") {
+        try { await this.session.verify(); }
+        catch (error) {
+          this.reason = error instanceof Error && ["Local session rejected","Invalid daemon access"].includes(error.message) ? "auth" : "offline";
+          throw error;
+        }
+      }
+      if (!current()) return;
+      if (snapshot.paused && (await command("resume", snapshot.generation)).paused) throw new Error("Not ready");
+      if (!current()) return;
+      if (this.state !== "running" && this.executions && this.diagnostics)
+        void this.recordIsolations(this.executions,this.diagnostics).catch(() => undefined);
+      observe("running");
+      this.state = "running";
+      this.reason = undefined;
+    } catch {
+      if (!current()) return;
+      observe("starting");
+      const auth = this.reason === "auth";
+      if (this.state === "running") void this.diagnostics?.record({event:"failure",reason:auth?"auth":"offline"});
+      this.state = auth ? "auth_expired" : "disconnected";
+      this.reason = auth ? "auth" : "offline";
+      await command("freeze").catch(() => undefined);
+    }
+  }
+
+  private async closeCurrent(shutdown = false, recovering = false) {
+    if (!recovering) this.enabled = false;
     const proc = this.process;
     if (!proc && await exists(join(this.base,"daemon"))) {
       const profile = this.profile ??= await localProfile(this.base,this.installationId);
@@ -297,6 +466,7 @@ export class DaemonSupervisor {
             if (!this.session || this.binding?.host.state !== "ready") throw new Error("Service unavailable");
             await this.session.verify();
             this.enabled = true;
+            this.schedule(this.intent);
             return false;
           }
           while (choice === "wait" && status.active) {
@@ -309,13 +479,13 @@ export class DaemonSupervisor {
       await timed(done, 60000);
       const record = JSON.parse(await readFile(join(this.profile.dir, "daemon.shutdown.json"), "utf8"));
       if (record.pid !== child.pid || record.cleanup_confirmed !== true) throw new Error("Local task cleanup unconfirmed");
+      await verifyPreviousShutdown(this.profile.dir);
       this.process = undefined;
     }
     this.executions = undefined;
     this.grants = undefined;
     this.tools = [];
     clearTimeout(this.timer);
-    this.generation++;
     if (this.session && this.profile) {
       await rm(join(this.profile.dir, "config.json"), { force: true });
       try {
@@ -328,13 +498,17 @@ export class DaemonSupervisor {
       this.revocationFile = undefined;
       this.session = undefined;
     }
+    if (!recovering) this.inspection++;
+    await this.diagnostics?.flush();
     this.state = "stopped";
     return true;
   }
   stop(shutdown = false) {
+    ++this.intent;
+    clearTimeout(this.timer);
     return this.queue(async () => {
       const stopped = await this.closeCurrent(shutdown);
-      if (stopped) this.binding = undefined;
+      if (stopped) { this.binding = undefined; this.folders = []; }
       return stopped;
     });
   }

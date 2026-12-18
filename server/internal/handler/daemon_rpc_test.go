@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // TestDaemonRPCHandler_TasksClaim pins the WS-first claim binding (MUL-4257):
@@ -70,5 +72,41 @@ func TestDaemonRPCHandler_UnknownMethod(t *testing.T) {
 		daemonws.ClientIdentity{DaemonID: "ws-daemon"}, "does.not.exist", nil)
 	if status != http.StatusNotFound || err == nil {
 		t.Fatalf("status=%d err=%v, want 404 + error", status, err)
+	}
+}
+
+func TestLocalClaimRevokedPAT(t *testing.T) {
+	if testPool == nil || testHandler == nil {
+		t.Skip("database not available")
+	}
+	t.Setenv("MULTICA_LOCAL_MODE", "1")
+	ctx := t.Context()
+	hash := util.UUIDToString(dbid.NewV7())
+	_, err := testPool.Exec(ctx, `INSERT INTO personal_access_token(user_id,name,token_hash,token_prefix,scopes,workspace_id) VALUES($1,'fixture',$2,'fixture','{full}',$3)`, testUserID, hash, testWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testPool.Exec(context.Background(), "DELETE FROM personal_access_token WHERE token_hash=$1", hash)
+	identity := daemonws.ClientIdentity{UserID: testUserID, PersonalAccessToken: &daemonws.PersonalAccessToken{TokenHash: hash, WorkspaceID: testWorkspaceID, Scopes: []string{"full"}}}
+	rt := createClaimReclaimRuntime(t, ctx, "Local claim")
+	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "Local claim agent")
+	body, _ := json.Marshal(map[string]any{"daemon_id": "ws-daemon", "runtime_ids": []string{rt}, "max_tasks": 1})
+	claim := func() int {
+		status, _, _ := testHandler.DaemonRPCHandler(ctx, identity, "tasks.claim", body)
+		return status
+	}
+	if claim() != 200 {
+		t.Fatal("valid token rejected")
+	}
+	if _, err = testPool.Exec(ctx, "UPDATE personal_access_token SET revoked=true WHERE token_hash=$1", hash); err != nil {
+		t.Fatal(err)
+	}
+	task := seedQueuedIssueTask(t, ctx, a, rt, i)
+	if claim() != 401 {
+		t.Fatal("revoked credential reused")
+	}
+	var state string
+	if err := testPool.QueryRow(ctx, "SELECT status FROM agent_task_queue WHERE id=$1", task).Scan(&state); err != nil || state != "queued" {
+		t.Fatal("revoked session received work", err)
 	}
 }

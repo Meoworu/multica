@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 
@@ -31,6 +32,17 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 		return nil, err
 	}
 	if d.WorkflowVersion == "direct" {
+		// Only server-stamped handoffs and retries of the bound run may follow
+		// an explicit start. User-controlled comments and notes are not evidence.
+		var meta struct {
+			Revision *int64 `json:"workflow_handoff_revision"`
+		}
+		handoff := task.WorkflowStep.Valid && json.Unmarshal(task.Context, &meta) == nil && meta.Revision != nil
+		previous := d.State.LastDirectTask
+		retry := previous.Valid && (task.RerunOfTaskID == previous || task.RetryOfTaskID == previous)
+		if task.ID != d.TaskID && !retry && (!handoff || d.Status == "released") {
+			return nil, nil
+		}
 		return d.claimDirect(ctx, tx, task, daemonID)
 	}
 	return nil, ErrDemandConflict

@@ -262,7 +262,7 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 
 初回起動時にローカル所有者と空のワークスペースが自動作成されます。次回からはアクセス権がある限り、最後に使用したワークスペースが開きます。アカウントメニューにログアウト項目はありません。バックアップ後は両方のローカルサービスの準備が整ってからセッションが復元されます。
 
-アプリとローカルサービスのバージョンが異なる場合は、起動時に **Back Up and Upgrade** を選択します。非公開のバックアップは `~/Library/Application Support/Multica Local/Backups` に保存されます。後回しにすると、**Multica Local → Upgrade to Bundled Version…** で更新するまでローカルフォルダとエージェントを使用できません。更新後はリンクしたフォルダへのアクセスを再度許可してください。同梱バージョンでデータベースを更新できない場合は、互換性のある新しい Multica Local をインストールしてください。
+アプリとローカルサービスのバージョンが異なる場合は、起動時に **Back Up and Upgrade** を選択します。非公開のバックアップは `~/Library/Application Support/Multica Local/Backups` に保存されます。 更新を延期しても互換性を確認できたツールは使用できます。他の機能は **Multica Local → Upgrade to Bundled Version…** で更新してください。データベースを更新できない場合は新しい対応版をインストールします。再起動後も同じパスのフォルダには再作成後も許可が適用されます。プロジェクトのリソースで再承認できます。安全を確認できるとサービスは自動復旧します。障害は **Diagnostics**、隔離したタスクは **Review Local Tasks…** で確認できます。失敗したタスクは再実行されません。通常の質問で PMO 開発は始まりません。
 
 アップグレード後も下書きと設定は保持されます。アンインストール後も個人データと鍵を含む自動バックアップは残ります。**Multica Local → Open Automatic Backups…** から個別に確認、削除できます。
 

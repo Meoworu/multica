@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -74,6 +75,12 @@ func (h *Handler) rpcClaimTasks(ctx context.Context, identity daemonws.ClientIde
 	// HTTP path (MUL-10994). Without it, the claim would authorize every
 	// workspace the user belongs to.
 	if pat := identity.PersonalAccessToken; pat != nil {
+		if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+			current, err := h.Queries.GetPersonalAccessTokenByHash(ctx, pat.TokenHash)
+			if err != nil || uuidToString(current.UserID) != identity.UserID {
+				return http.StatusUnauthorized, nil, nil
+			}
+		}
 		reqCtx = middleware.WithPersonalAccessToken(reqCtx, middleware.PATAuth{
 			UserID:      identity.UserID,
 			TokenPrefix: pat.TokenPrefix,

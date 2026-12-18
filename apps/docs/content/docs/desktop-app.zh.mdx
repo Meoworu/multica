@@ -262,7 +262,7 @@ Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
 
 首次打开时，应用会自动创建本地用户和空白工作区。再次打开时，如果仍有访问权限，应用会进入上次使用的工作区。账号菜单中没有退出登录选项。备份后，应用会等待本地前后端服务就绪，再恢复会话。
 
-应用与本地服务版本不一致时，启动时可选**备份并升级**。私有备份保存在 `~/Library/Application Support/Multica Local/Backups`。选择**稍后**可继续使用原工作区，本地文件夹和智能体暂不可用。可通过 **Multica Local → Upgrade to Bundled Version…** 手动升级。升级后请重新授权已关联的文件夹。如果内置版本无法升级数据库，请安装兼容的新版 Multica Local。
+应用与本地服务版本不一致时，启动时可选**备份并升级**。私有备份保存在 `~/Library/Application Support/Multica Local/Backups`。 选择稍后升级时，兼容的工具仍可用。功能不兼容或无法确认时，可通过 **Multica Local → Upgrade to Bundled Version…** 升级。如果数据库无法升级，请安装兼容的新版应用。重启后保留目录授权，同一规范路径重建的目录也沿用原授权。可在项目资源中重新授权。后台服务确认清理完成后会自动重试。通过 **Diagnostics** 查看故障，通过 **Review Local Tasks…** 查看隔离记录。恢复服务不会重跑失败任务。普通问答不会启动 PMO 开发。
 
 升级会保留草稿和偏好设置。移除本地安装后，包含私有数据和密钥的自动备份仍会保留。可通过 **Multica Local → Open Automatic Backups…** 单独查看或删除。
 

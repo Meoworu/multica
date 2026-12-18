@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import { WorkspaceSlugProvider, paths } from "@multica/core/paths";
 import { workspaceBySlugOptions } from "@multica/core/workspace";
+import { LocalRecoveryNotice } from "@/components/local-recovery-notice";
 import { notifyLocalWorkspace } from "@multica/views/platform";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { useAuthStore } from "@multica/core/auth";
@@ -104,6 +105,7 @@ export default function WorkspaceLayout({
 
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
+      {process.env.NEXT_PUBLIC_LOCAL_WORKBENCH === "1" && <LocalRecoveryNotice />}
       {children}
     </WorkspaceSlugProvider>
   );

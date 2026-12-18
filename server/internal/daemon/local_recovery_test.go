@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -85,5 +86,113 @@ func TestWorkbenchRejectedStartLeavesNoIntent(t *testing.T) {
 	}
 	if d.checkLocalAttempt(task, false) == nil {
 		t.Fatal("duplicate accepted")
+	}
+}
+
+func TestLocalIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		body    string
+		isolate bool
+	}{
+		{404, `{"error":"task not found"}`, true}, {401, `{"error":"task not found"}`, false}, {404, `{"error":"workspace not found"}`, false}, {404, "task not found", false}, {500, "{}", false},
+	} {
+		client := NewClient("https://daemon.test")
+		calls := 0
+		client.client.Transport = startTaskTransport(func(req *http.Request) (*http.Response, error) {
+			status, body := tc.status, tc.body
+			if strings.Contains(req.URL.Path, "/good/") {
+				status, body = 200, `{"status":"completed"}`
+			} else {
+				calls++
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})
+		d := &Daemon{client: client, cfg: Config{LocalControl: true, LocalWorkspace: "ws", LocalStateDir: t.TempDir()}}
+		task := Task{ID: "lost", WorkspaceID: "ws", DispatchedAt: "one", RuntimeID: "runtime"}
+		if err := d.beginLocalAttempt(task); err != nil {
+			t.Fatal(err)
+		}
+		good := task
+		good.ID = "good"
+		if err := d.beginLocalAttempt(good); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.reconcileLocalAttempts(t.Context()); (err == nil) != tc.isolate {
+			t.Fatalf("%v: %v", tc, err)
+		}
+		if d.skipLocalReplay(task.ID) != tc.isolate {
+			t.Fatal("wrong replay decision")
+		}
+		if tc.isolate {
+			d.cfg.WorkspacesRoot = t.TempDir()
+			d.terminalReports = newTerminalReportStore(d.cfg)
+			if err := d.terminalReports.enqueue(terminalTaskReport{kind: terminalTaskReportComplete, taskID: task.ID, output: "private result"}); err != nil {
+				t.Fatal(err)
+			}
+			if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != 0 || delivered != 0 {
+				t.Fatal("isolated result scheduled")
+			}
+			items, err := d.terminalReports.list()
+			if err != nil || len(items) != 1 || items[0].report.output != "private result" {
+				t.Fatal("pending result lost")
+			}
+			if d.reconcileLocalAttempts(t.Context()) != nil || calls != 1 || d.beginLocalAttempt(task) == nil {
+				t.Fatal("replayed isolated task")
+			}
+			b, _ := os.ReadFile(filepath.Join(d.cfg.LocalStateDir, terminalReportFileName("good")))
+			if !strings.Contains(string(b), "confirmed") {
+				t.Fatal("did not reconcile other task")
+			}
+		}
+	}
+}
+
+func TestLocalHealthRequiresAllRegisteredTools(t *testing.T) {
+	d := &Daemon{cfg: Config{LocalControl: true}, workspaces: map[string]*workspaceState{"ws": {runtimeIDs: []string{"a", "b"}}}, runtimeIndex: map[string]Runtime{"a": {Provider: "claude"}, "b": {Provider: "codex"}}}
+	d.localConnection(true)
+	d.localHeartbeat("a")
+	if d.localStatus().Healthy {
+		t.Fatal("missing confirmation")
+	}
+	d.localHeartbeat("b")
+	if !d.localStatus().Healthy {
+		t.Fatal("both tools acknowledged")
+	}
+	d.localConnection(false)
+	d.localConnection(true)
+	if d.localStatus().Healthy {
+		t.Fatal("stale confirmations")
+	}
+}
+
+func TestLocalIsolationRollbackCopy(t *testing.T) {
+	original := t.TempDir()
+	copyDir := t.TempDir()
+	isolated := localAttempt{ID: "old", Workspace: "ws", Runtime: "runtime", Dispatch: "first", Target: "fingerprint", Phase: "quarantined", PreviousPhase: "pending", Reason: "task_not_visible", IsolatedAt: "2026-01-01T00:00:00Z"}
+	name := terminalReportFileName(isolated.ID)
+	if err := writeDurableRecord(original, name, isolated); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(original, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored localAttempt
+	if err := json.Unmarshal(before, &restored); err != nil {
+		t.Fatal(err)
+	}
+	restored.Phase = restored.PreviousPhase
+	restored.PreviousPhase, restored.Reason, restored.IsolatedAt = "", "", ""
+	if err := writeDurableRecord(copyDir, name, restored); err != nil {
+		t.Fatal(err)
+	}
+	old := &Daemon{cfg: Config{LocalControl: true, LocalWorkspace: "ws", LocalStateDir: copyDir}}
+	if old.checkLocalAttempt(Task{ID: "old", WorkspaceID: "ws", DispatchedAt: "second"}, false) == nil {
+		t.Fatal("rollback lost duplicate protection")
+	}
+	after, err := os.ReadFile(filepath.Join(original, name))
+	if err != nil || string(before) != string(after) {
+		t.Fatal("rollback modified live record")
 	}
 }

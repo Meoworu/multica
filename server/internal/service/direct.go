@@ -58,8 +58,8 @@ func normalizeDevelopment(v protocol.Development) (protocol.Development, error) 
 	return v, nil
 }
 
-// Bind once before issuing an ordinary task. Retries reuse the issue record.
-func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAgentTaskParams, manual *protocol.Development, resource string) error {
+// Only the explicit development action creates a branch binding.
+func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAgentTaskParams, manual protocol.Development, resource string) error {
 	if !p.Workbench || s.TxStarter == nil || !i.ProjectID.Valid || p.IsLeaderTask.Bool {
 		return nil
 	}
@@ -83,8 +83,8 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	if errors.Is(e, pgx.ErrTooManyRows) {
 		return ErrDemandConflict
 	}
-	if errors.Is(e, pgx.ErrNoRows) && manual == nil {
-		return nil
+	if errors.Is(e, pgx.ErrNoRows) {
+		return ErrDemandForbidden
 	}
 	if e != nil {
 		return e
@@ -100,7 +100,7 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 		if d.WorkflowVersion != "direct" || d.ProjectID != i.ProjectID || d.ResourceID != rid || d.SubscriptionID != sub {
 			return ErrDemandConflict
 		}
-		if manual != nil && (manual.PMO != d.PMO || manual.Branch != d.Branch) {
+		if manual.PMO != d.PMO || manual.Branch != d.Branch {
 			return ErrDemandConflict
 		}
 		return nil
@@ -108,25 +108,8 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return e
 	}
-	var v protocol.Development
-	if manual != nil {
-		data, _ := json.Marshal(map[string]any{"development": manual})
-		v, e = directInput(i.Title+"\n"+i.Description.String, string(data))
-	} else {
-		note := p.HandoffNote.String
-		if p.TriggerCommentID.Valid {
-			comment, err := db.New(tx).GetComment(ctx, p.TriggerCommentID)
-			if err != nil {
-				return err
-			}
-			note += "\n" + comment.Content
-		}
-		title := i.Title + "\n" + i.Description.String
-		if role == "coordinator" && !directPMO.MatchString(title) && !directJSON.MatchString(note) {
-			return nil
-		}
-		v, e = directInput(title, note)
-	}
+	data, _ := json.Marshal(map[string]any{"development": manual})
+	v, e := directInput(i.Title+"\n"+i.Description.String, string(data))
 	if e != nil {
 		return fmt.Errorf("%w: check PMO and branch", e)
 	}
@@ -179,6 +162,7 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		d.State.Agent = t.AgentID
 		d.State.RoleKey = role
 		d.TaskID = t.ID
+		d.State.LastDirectTask = t.ID
 		d.Status = "active"
 		d.Phase = role
 		if role == "review" && d.State.Previous == "review" && !t.RerunOfTaskID.Valid {
@@ -339,7 +323,7 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 		if e != nil || !CanMemberInvokeAgent(ctx, s.Queries, a, actor, i.WorkspaceID) {
 			return nil, ErrDemandForbidden
 		}
-		if e = s.bindDirect(ctx, i, db.CreateAgentTaskParams{Workbench: true, AgentID: aid, RuntimeID: a.RuntimeID, OriginatorUserID: actor}, &v, r.ResourceID); e != nil {
+		if e = s.bindDirect(ctx, i, db.CreateAgentTaskParams{Workbench: true, AgentID: aid, RuntimeID: a.RuntimeID, OriginatorUserID: actor}, v, r.ResourceID); e != nil {
 			return nil, e
 		}
 	}

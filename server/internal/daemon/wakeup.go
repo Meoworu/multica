@@ -380,6 +380,7 @@ func (d *Daemon) handleWSHeartbeatAckForConnection(ctx context.Context, ack *Hea
 		}
 	}
 	d.recordWSHeartbeatAck(ack.RuntimeID)
+	d.localHeartbeat(ack.RuntimeID)
 	d.handleHeartbeatActions(ctx, ack.RuntimeID, ack)
 }
 

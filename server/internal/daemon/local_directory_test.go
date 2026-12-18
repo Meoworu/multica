@@ -1451,6 +1451,11 @@ func TestWorkbenchDirectoryGrant(t *testing.T) {
 }
 
 func TestWorkbenchRechecksGrantAfterWait(t *testing.T) {
+	for _, mode := range []string{"in_place", "worktree"} {
+		t.Run(mode, func(t *testing.T) { checkWorkbenchGrantAfterWait(t, mode) })
+	}
+}
+func checkWorkbenchGrantAfterWait(t *testing.T, mode string) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -1461,7 +1466,7 @@ func TestWorkbenchRechecksGrantAfterWait(t *testing.T) {
 	defer client.Close()
 	defer server.Close()
 	d := &Daemon{cfg: Config{LocalControl: true, LocalWorkspace: "ws", DaemonID: "mac", LocalGrants: client}}
-	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
+	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac", ExecutionMode: mode})
 	task := Task{WorkspaceID: "ws", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "res", ResourceType: "local_directory", ResourceRef: ref}}}
 	go func() {
 		defer server.Close()

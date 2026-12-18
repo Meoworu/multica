@@ -15,7 +15,7 @@ if (process.isMainFrame && location.protocol === "http:" && location.hostname ==
     cancelLocalDirectory: () => invoke("cancel"),
   });
   contextBridge.exposeInMainWorld("daemonAPI", {
-    getStatus, rescan: () => invoke("rescan"), workspace: (id: string) => invoke("workspace", id),
+    getStatus, recheck: () => invoke("recheck"), rescan: () => invoke("rescan"), workspace: (id: string) => invoke("workspace", id),
     onStatusChange(callback: (value: unknown) => void) {
       let active = true;
       let previous = "";

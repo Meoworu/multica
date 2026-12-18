@@ -10,12 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A task ID is stable across redelivery. A user-confirmed retry creates a
 // separate task. Keep only a target fingerprint, never the prompt or output.
 type localAttempt struct {
 	ID, Workspace, Runtime, Dispatch, Target, Phase string
+	PreviousPhase                                   string `json:",omitempty"`
+	IsolatedAt                                      string `json:",omitempty"`
+	Reason                                          string `json:",omitempty"`
 }
 
 func (d *Daemon) startTaskWithIntent(ctx context.Context, task Task, capabilities ...string) (bool, error) {
@@ -59,7 +63,7 @@ func (d *Daemon) checkLocalAttempt(task Task, persist bool) error {
 	if err != nil {
 		return err
 	}
-	return writeDurableRecord(dir, name, localAttempt{task.ID, task.WorkspaceID, task.RuntimeID, task.DispatchedAt, fmt.Sprintf("%x", sha256.Sum256(target)), "running"})
+	return writeDurableRecord(dir, name, localAttempt{ID: task.ID, Workspace: task.WorkspaceID, Runtime: task.RuntimeID, Dispatch: task.DispatchedAt, Target: fmt.Sprintf("%x", sha256.Sum256(target)), Phase: "running"})
 }
 
 func (d *Daemon) localDisposition(id, phase string) error {
@@ -80,6 +84,9 @@ func (d *Daemon) localDisposition(id, phase string) error {
 	var record localAttempt
 	if json.Unmarshal(body, &record) != nil || record.ID != id || record.Workspace != d.cfg.LocalWorkspace {
 		return errors.New("local execution identity mismatch")
+	}
+	if record.Phase == "quarantined" {
+		return errors.New("task isolated")
 	}
 	record.Phase = phase
 	return writeDurableRecord(d.cfg.LocalStateDir, name, record)
@@ -105,7 +112,7 @@ func (d *Daemon) reconcileLocalAttempts(ctx context.Context) error {
 		if err != nil || !e.Type().IsRegular() || json.Unmarshal(body, &a) != nil || a.Workspace != d.cfg.LocalWorkspace || terminalReportFileName(a.ID) != e.Name() {
 			return errors.New("unverified local execution record")
 		}
-		if a.Phase == "confirmed" {
+		if a.Phase == "confirmed" || a.Phase == "quarantined" {
 			continue
 		}
 		var remote struct {
@@ -113,7 +120,17 @@ func (d *Daemon) reconcileLocalAttempts(ctx context.Context) error {
 			Dispatch string `json:"dispatched_at"`
 			Runtime  string `json:"runtime_id"`
 		}
-		if err := d.client.getJSON(ctx, "/api/daemon/tasks/"+url.PathEscape(a.ID)+"/status?workbench=1", &remote); err != nil {
+		path := "/api/daemon/tasks/" + url.PathEscape(a.ID) + "/status?workbench=1"
+		if err := d.client.getJSON(ctx, path, &remote); err != nil {
+			var req *requestError
+			var body struct{ Error string }
+			if a.ID != "" && a.Runtime != "" && a.Dispatch != "" && errors.As(err, &req) && req.Method == "GET" && req.Path == path && req.StatusCode == 404 && json.Unmarshal([]byte(req.Body), &body) == nil && body.Error == "task not found" {
+				a.PreviousPhase, a.Phase, a.Reason, a.IsolatedAt = a.Phase, "quarantined", "task_not_visible", time.Now().UTC().Format(time.RFC3339Nano)
+				if err := writeDurableRecord(d.cfg.LocalStateDir, e.Name(), a); err != nil {
+					return err
+				}
+				continue
+			}
 			return errors.New("local execution requires reconciliation")
 		}
 		pending := false
@@ -158,4 +175,17 @@ func (d *Daemon) reconcileLocalAttempts(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Validation failures may have a pending report without an execution record.
+func (d *Daemon) skipLocalReplay(id string) bool {
+	if !d.cfg.LocalControl {
+		return false
+	}
+	body, err := os.ReadFile(filepath.Join(d.cfg.LocalStateDir, terminalReportFileName(id)))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	var a localAttempt
+	return err != nil || json.Unmarshal(body, &a) != nil || a.ID != id || a.Workspace != d.cfg.LocalWorkspace || a.Phase == "quarantined"
 }

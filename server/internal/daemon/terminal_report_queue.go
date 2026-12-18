@@ -755,6 +755,12 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 		go func() {
 			defer wg.Done()
 			for item := range jobs {
+				if d.skipLocalReplay(item.report.taskID) {
+					resultMu.Lock()
+					remaining--
+					resultMu.Unlock()
+					continue
+				}
 				if ctx.Err() != nil {
 					continue
 				}

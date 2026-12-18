@@ -262,7 +262,7 @@ Session recovery keeps the current workspace when it remains accessible. Stop Se
 
 On first launch, the app creates a local owner and a blank workspace. It reopens the last workspace you used if you still have access. The account menu has no sign-out option. After a backup, the app waits for both local services to be ready before resuming your session.
 
-When the app and local services differ, choose **Back Up and Upgrade** at startup. Multica Local saves a private backup in `~/Library/Application Support/Multica Local/Backups`. If you defer, local folders and agents remain unavailable until you choose **Multica Local → Upgrade to Bundled Version…**. Reauthorize linked folders after upgrading. If the bundled version cannot upgrade the database, install a newer compatible version of Multica Local.
+When the app and local services differ, choose **Back Up and Upgrade** at startup. Multica Local saves a private backup in `~/Library/Application Support/Multica Local/Backups`. Deferring an upgrade keeps compatible tools available. Use **Multica Local → Upgrade to Bundled Version…** for unsupported or unknown features. If the database cannot be upgraded, install a newer compatible app. Folder access survives a restart and applies even to a replacement at the same authorized path. Check project resources to renew access. The daemon retries safe restarts. Use **Diagnostics** for failures and **Review Local Tasks…** for isolated records. Recovery does not rerun failed tasks. Ordinary questions do not start PMO development.
 
 Upgrading preserves drafts and preferences. Removing the installation leaves automatic backups, including private data and keys, in place. Use **Multica Local → Open Automatic Backups…** to review or delete them separately.
 

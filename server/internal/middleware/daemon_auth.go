@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -225,7 +226,9 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 			if strings.HasPrefix(tokenString, "mul_") {
 				hash := auth.HashToken(tokenString)
 
-				if entry, ok := patCache.GetEntry(r.Context(), hash); ok {
+				// A local claim must see revocation even while the token cache is warm.
+				freshClaim := os.Getenv("MULTICA_LOCAL_MODE") == "1" && strings.HasSuffix(r.URL.Path, "/claim")
+				if entry, ok := patCache.GetEntry(r.Context(), hash); ok && !freshClaim {
 					if rejectDeniedUser(w, r, entry.UserID, "", DaemonAuthPathPAT) {
 						return
 					}
