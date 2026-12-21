@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { demandOptions, useChangeDemand, type DemandInput } from "@multica/core/issues";
+import { GeneralProgress } from "./general-progress";
+import { demandEntryOptions, demandOptions, useChangeDemand, type DemandInput } from "@multica/core/issues";
 import type { ProjectResource, LocalDirectoryResourceRef } from "@multica/core/types";
 import { projectResourcesOptions } from "@multica/core/projects";
 import { Button } from "@multica/ui/components/ui/button";
@@ -17,7 +18,7 @@ interface Props {
   issueId: string;
   projectId: string;
   userId?: string;
-  squad: boolean;
+  squadId?: string | null;
 }
 
 export function DemandPanel(props: Props) {
@@ -30,12 +31,12 @@ export function DemandPanel(props: Props) {
   const targets = data.filter((x): x is ProjectResource & { resource_ref: LocalDirectoryResourceRef } => x.resource_type === "local_directory").filter(x =>
     x.resource_ref.daemon_id === daemonId && x.resource_ref.execution_mode !== "worktree");
   if (!targets.length) return null;
-  return <DemandForm key={props.issueId} {...props} daemon={daemonId} targets={targets.map(x => ({
+  return <DemandForm key={[props.wsId, props.issueId, props.squadId, daemonId].join("/")} {...props} daemon={daemonId} targets={targets.map(x => ({
     id: x.id, label: x.label || String(x.resource_ref.local_path),
   }))} />;
 }
 
-function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
+function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props & {
   targets: { id: string; label: string }[];
   daemon: string;
 }) {
@@ -47,31 +48,56 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
   const [resource, setResource] = useState(targets[0]?.id ?? "");
   const query = useQuery(demandOptions(wsId, issueId));
   const d = query.data;
+  const entry = useQuery({
+    ...demandEntryOptions(wsId, issueId, squadId ?? ""),
+    enabled: d === null && !!squadId,
+  });
   const change = useChangeDemand(wsId, issueId);
+  if (query.isError || (!d && squadId && entry.isError)) {
+    return <Button size="sm" variant="outline" onClick={() => void (query.isError ? query.refetch() : entry.refetch())}>
+      {t($ => $.demand.retry)}
+    </Button>;
+  }
   if (d === undefined || (d && d.daemon_id !== daemon)) return null;
+  if (!d && squadId && (!entry.data || !entry.data.entry)) return null;
+  if (!d && squadId && !entry.data?.available) return (
+    <div>{t($ => $.demand.unavailable)} <Button size="sm" onClick={() => void entry.refetch()}>{t($ => $.demand.retry)}</Button></div>
+  );
+  if (d?.workflow_version && !["general-v1", "direct"].includes(d.workflow_version)) {
+    return <p>{t($ => $.demand.unknownStage)}</p>;
+  }
+  const general = d ? d.workflow_version === "general-v1" : entry.data?.entry === "general";
   const send = (op: "start" | "resume" | "decision" | "cancel", input: DemandInput = {}) => {
-    change.mutate({ op, input: { ...input, request_id: crypto.randomUUID(),
+    change.mutate({ op, input: { ...input, ...(general && {entry:"general"}), request_id: crypto.randomUUID(),
       ...(d && { revision: d.revision, demand_id: d.id, run_id: d.run_id }),
     } });
   };
-  const allowed = d?.actor_id === userId && !query.isError && !d?.active_task_id;
+  const allowed = !!userId && d?.actor_id === userId && !query.isError && !d?.active_task_id;
   return (
-    <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d}>
-      <summary className="cursor-pointer font-medium">{t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
+    <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d || general}>
+      <summary className="cursor-pointer font-medium">{general ? t($ => $.demand.general) : t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
       <fieldset disabled={change.isPending || query.isFetching} className="mt-2 min-w-0 space-y-2">
         {!d ? (
           <>
             {targets.map(x => <label key={x.id} className="flex gap-2 break-all">
               <input type="radio" name={issueId} checked={resource === x.id} onChange={() => setResource(x.id)} />{x.label}
             </label>)}
-            <label>PMO<Input value={pmo} onChange={e => setPmo(e.target.value)} /></label>
-            <label>{t($ => $.demand.branch)}<Input value={branch} placeholder={pmo} onChange={e => setBranch(e.target.value)} /></label>
+            <label>PMO {general && t($ => $.demand.optional)}<Input value={pmo} onChange={e => setPmo(e.target.value)} /></label>
+            <label>{general ? t($ => $.demand.generalBranch) : t($ => $.demand.branch)}<Input value={branch} placeholder={pmo.trim() || (general ? "general/" + issueId : "")} onChange={e => setBranch(e.target.value)} /></label>
+            {general && squadId ? (
+              <Button size="sm" disabled={!targets.some(x => x.id === resource) || entry.isFetching}
+                onClick={() => send("start", {
+                  squad_id:squadId, resource_id:resource,
+                  ...(pmo.trim() && {pmo:pmo.trim()}), ...(branch.trim() && {branch:branch.trim()}),
+                })}>{t($ => $.demand.direct)}</Button>
+            ) : <>
             <label>{t($ => $.demand.techDoc)}<Input type="url" value={techDoc} onChange={e => setTechDoc(e.target.value)} /></label>
             <Button size="sm" disabled={!pmo.trim() || !resource} onClick={() => send("start", { entry: "direct", resource_id: resource, development: {pmo: pmo.trim(), branch: branch.trim(), ...(techDoc.trim() && { tech_doc_url: techDoc.trim() })} })}>
               {t($ => $.demand.direct)}
             </Button>
+            </>}
           </>
-        ) : (
+        ) : general ? <GeneralProgress item={d} allowed={allowed} send={send} /> : (
           <>
             <p className="break-all">{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</p>
             {allowed && d.status === "materials_conflict" && <>

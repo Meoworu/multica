@@ -12,7 +12,9 @@ Multica Desktop is available for macOS, Windows, and Linux. It uses the same acc
 
 ## Local frontend development
 
-New local folders default to in-place editing. You can still select a separate worktree. Enter a PMO ID and an optional branch for QSpec development. The full ID is the default branch. Development on master or main is blocked.
+New local folders default to in-place editing. You can still select a separate worktree. Enter a PMO ID and an optional branch for QSpec frontend development. The full ID is the default branch. Development on master or main is blocked.
+
+Assign the issue to the general development squad, describe the work and start. Both branch and PMO are optional. The branch defaults to the full PMO ID, then `general/<issue ID>`. After review, test on the original issue and accept or return a code defect or requirement change. Reporting freezes at the first pending self-test. General tasks without PMO use traceId for deduplication. Failed lookups defer writes.
 
 Members share `specs/` locally. Review the branch and diff in the issue. After manual acceptance, Multica commits only business changes locally. An empty diff completes without a commit. Multica never pushes automatically.
 

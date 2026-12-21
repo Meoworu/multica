@@ -206,7 +206,7 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 		prior.Files[k] = b
 	}
 	var squads []map[string]any
-	if err = json.Unmarshal(prior.Files[script], &squads); err != nil || len(squads) != 1 {
+	if err = json.Unmarshal(prior.Files[script], &squads); err != nil || len(squads) != 2 {
 		t.Fatal(err)
 	}
 	squads[0]["instructions"] = "previous squad instructions"
@@ -235,12 +235,12 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	if installed["state"] != "applied" {
 		t.Fatal(installed)
 	}
-	for kind, count := range map[string]int{"agent": 9, "skill": 22, "squad": 1, "workflow": 0} {
+	for kind, count := range map[string]int{"agent": 14, "skill": 29, "squad": 2, "workflow": 0} {
 		if dbfx.Count(t, `SELECT count(*) FROM resource_binding WHERE workspace_id=$1 AND kind=$2`, ws, kind) != count {
 			t.Fatal(kind)
 		}
 	}
-	if dbfx.Count(t, `SELECT count(*) FROM agent_skill a JOIN skill s ON a.skill_id=s.id WHERE s.workspace_id=$1`, ws) != 37 {
+	if dbfx.Count(t, `SELECT count(*) FROM agent_skill a JOIN skill s ON a.skill_id=s.id WHERE s.workspace_id=$1`, ws) != 44 {
 		t.Fatal("skill bindings")
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM squad s JOIN resource_binding leader ON leader.workspace_id=s.workspace_id AND leader.kind='agent' AND leader.object_id=s.leader_id
@@ -258,7 +258,7 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
  JOIN resource_binding b ON b.workspace_id=$1 AND b.kind='agent' AND b.package_key=def->>'key'
  JOIN agent a ON a.id=b.object_id AND a.workspace_id=b.workspace_id AND a.instructions=def->>'instructions'
  JOIN agent_skill link ON link.agent_id=a.id AND link.enabled
- JOIN skill s ON s.id=link.skill_id AND s.workspace_id=b.workspace_id AND s.name=assigned.value`, ws, fixture.Files["agents.json"]) != 37 {
+ JOIN skill s ON s.id=link.skill_id AND s.workspace_id=b.workspace_id AND s.name=assigned.value`, ws, fixture.Files["agents.json"]) != 44 {
 		t.Fatal("agent assignments")
 	}
 

@@ -1,4 +1,4 @@
-import { parseDemand, type DemandInput, type DemandOperation } from "./demand";
+import { parseDemandEntry, parseDemand, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2065,6 +2065,14 @@ export class ApiClient {
 
   async disableIssueWakeup(issueId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
+  }
+
+  async issueDemandEntry(workspaceId: string, issueId: string, squadId: string) {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(issueId)}/demand/entry`,
+      { headers: workspaceHeader({ workspaceId }) },
+    );
+    return parseDemandEntry(raw, squadId);
   }
 
   async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {

@@ -17,13 +17,14 @@ import (
 var ErrMetricConflict = errors.New("metric state changed")
 
 type MetricClaim struct {
-	WriteMode string          `json:"writeMode"`
-	Issue     string          `json:"issue"`
-	Lease     string          `json:"lease"`
-	Revision  int64           `json:"revision"`
-	Verify    bool            `json:"verify"`
-	Snapshot  json.RawMessage `json:"snapshot"`
-	Digest    string          `json:"digest"`
+	WorkflowVersion string          `json:"workflow_version,omitempty"`
+	WriteMode       string          `json:"writeMode"`
+	Issue           string          `json:"issue"`
+	Lease           string          `json:"lease"`
+	Revision        int64           `json:"revision"`
+	Verify          bool            `json:"verify"`
+	Snapshot        json.RawMessage `json:"snapshot"`
+	Digest          string          `json:"digest"`
 }
 
 // A manual batch may bypass backoff but never another sender's lease.
@@ -77,7 +78,23 @@ func ClaimMetrics(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtyp
 		}
 		lease := dbid.NewV7()
 		digest := resourceBlobDigest(snapshot)
-		verify := o.Intent.Valid && r.Mode == ""
+		var version string
+		var frozen []struct{ Kind string }
+		if len(o.FrozenFacts) > 0 {
+			if err = json.Unmarshal(o.FrozenFacts, &frozen); err != nil {
+				return nil, err
+			}
+			for _, fact := range frozen {
+				if fact.Kind == generalVersion {
+					version = generalVersion
+				}
+			}
+		} else {
+			if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT workflow_version FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version=$3 ORDER BY created_at DESC LIMIT 1),'')`, ws, id, generalVersion).Scan(&version); err != nil {
+				return nil, err
+			}
+		}
+		verify := o.Intent.Valid && r.Mode == "" || version == generalVersion && (o.Intent.Valid || o.WriteUncertain)
 		mode := o.WriteMode
 		if o.Intent.Valid || o.WriteUncertain {
 			if o.Digest.Valid {
@@ -96,7 +113,7 @@ func ClaimMetrics(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtyp
 		if err != nil {
 			return nil, err
 		}
-		claims = append(claims, MetricClaim{mode, util.UUIDToString(id), util.UUIDToString(lease), o.Revision, verify, snapshot, digest})
+		claims = append(claims, MetricClaim{version, mode, util.UUIDToString(id), util.UUIDToString(lease), o.Revision, verify, snapshot, digest})
 	}
 	return claims, nil
 }
@@ -163,11 +180,11 @@ func ApplyMetric(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, op string, 
 		if r.Mode != "" {
 			reason := r.Reason
 			switch reason {
-			case "auth", "rate_limited", "missing_pmo", "optional_column", "unknown_write", "write_failed":
+			case "auth", "rate_limited", "lookup_failed", "missing_pmo", "optional_column", "unknown_write", "write_failed":
 			default:
 				return ErrMetricConflict
 			}
-			if o.Status != "writing" && !(o.Status == "leased" && reason == "missing_pmo") {
+			if o.Status != "writing" && !(o.Status == "leased" && (reason == "missing_pmo" || reason == "lookup_failed")) {
 				return ErrMetricConflict
 			}
 			_, err = tx.Exec(ctx, `UPDATE task_metric_outbox SET status='retry',lease_id=NULL,intent=NULL,

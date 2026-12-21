@@ -7,6 +7,7 @@ import {
   claimSchema,
   gateway,
   matches,
+  traceOnly,
   type Claim,
 } from "./task-metrics-gateway";
 
@@ -67,9 +68,10 @@ export async function deliver(
     }
   }
   if (!(await active())) return "skipped" as const;
-  if (typeof c.snapshot.PMO !== "string" || !c.snapshot.PMO.trim())
+  if (!traceOnly(c) && (typeof c.snapshot.PMO !== "string" || !c.snapshot.PMO.trim()))
     return receipt("retry", "missing_pmo");
-  const rows = await remote.find(issue, c).catch(() => []);
+  const rows = await remote.find(issue, c).catch(() => c.workflow_version === "general-v1" ? null : []);
+  if (!rows) return c.verify ? "skipped" as const : receipt("retry", "lookup_failed");
   if (!(await active())) return "skipped" as const;
   const match = rows.find((row) => matches(row, c));
   if (match) return receipt("sent", "", match.id);

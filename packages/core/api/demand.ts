@@ -45,9 +45,41 @@ const manualSchema = z.object({
     .default([]),
 });
 
+const entrySchema = z.object({
+  squad_id: z.string().uuid(),
+  entry: z.enum(["general","direct",""]),
+  available: z.boolean(),
+  reason: text,
+});
+
+export function parseDemandEntry(raw: unknown, squadId: string) {
+  const item = parseWithFallback<z.infer<typeof entrySchema> | null>(
+    raw, entrySchema, null, { endpoint: "issues/demand/entry" },
+  );
+  if (!item || item.squad_id !== squadId) throw new Error("invalid_demand_entry");
+  return item;
+}
+
+const generalSchema = z.object({
+  summary: text,
+  next: text,
+  risks: text,
+  feedback: text,
+  unverified: text,
+  review: text,
+  verdict: text,
+  report_digest: text,
+  timing_incomplete: z.boolean().default(false),
+  history: z.array(z.object({phase:text, summary:text})).nullish().transform(rows => rows ?? []),
+  evidence: z.array(z.object({
+    acceptance_id:text, task_id:text, result:text, detail:text,
+  })).nullish().transform(rows => rows ?? []),
+});
+
 export const demandSchema = z.object({
   id: z.string().uuid(),
   actor_id: text,
+  workflow_version: z.string().optional(),
   issue_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   resource_id: text,
@@ -63,6 +95,7 @@ export const demandSchema = z.object({
   owner: text,
   active_task_id: text,
   state: z.object({
+    general: generalSchema.optional(),
     manual: manualSchema.optional(),
     question: text,
     question_id: text,
@@ -80,6 +113,10 @@ export const demandSchema = z.object({
 });
 
 export type Demand = z.infer<typeof demandSchema>;
+export type GeneralDecision =
+  | { choice: "accept" }
+  | { choice: "revise"; revision_kind: "requirement" | "defect"; note: string };
+
 export type DemandOperation = "start" | "decision" | "resume" | "cancel";
 export type DemandInput = Record<
   string,

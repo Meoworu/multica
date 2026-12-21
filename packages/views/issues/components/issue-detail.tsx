@@ -4679,7 +4679,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
             {issue.project_id && !guest && (
               <DemandPanel wsId={wsId} issueId={issue.id} projectId={issue.project_id}
-                squad={issue.assignee_type === "squad"} userId={user?.id} />
+                squadId={issue.assignee_type === "squad" ? issue.assignee_id : null} userId={user?.id} />
             )}
             <LocalDirectoryHint
               projectId={issue.project_id}

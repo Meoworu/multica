@@ -3,7 +3,8 @@ package protocol
 import "encoding/json"
 
 const (
-	DemandVersion = 1
+	DemandVersion     = 1
+	GeneralCapability = "general_v1"
 
 	DemandExecute = "execute"
 	DemandDeliver = "deliver"
@@ -16,6 +17,11 @@ type Development struct {
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
+	General           bool   `json:"general,omitempty"`
+	GeneralCapability string `json:"general_capability,omitempty"`
+	DecisionID        string `json:"decision_id,omitempty"`
+	PreviousInputs    string `json:"previous_inputs,omitempty"`
+
 	TechDocURL       string `json:"tech_doc_url,omitempty"`
 	SourceRevision   int64  `json:"source_revision,omitempty"`
 	QuestionID       string `json:"question_id,omitempty"`
@@ -99,4 +105,33 @@ type DirectEvidence struct {
 	Commit          string         `json:"commit,omitempty"`
 	OldIssue        string         `json:"old_issue,omitempty"`
 	OldRun          string         `json:"old_run,omitempty"`
+}
+
+type GeneralDocs struct {
+	Spec string `json:"spec"`
+	Plan string `json:"plan"`
+}
+type GeneralEvidence struct {
+	Docs       GeneralDocs    `json:"docs"`
+	DiffDigest string         `json:"diff_digest,omitempty"`
+	DiffBytes  int            `json:"diff_bytes,omitempty"`
+	Risks      string         `json:"risks,omitempty"`
+	Unverified string         `json:"unverified,omitempty"`
+	Tree       string         `json:"tree,omitempty"`
+	Diff       string         `json:"-"`
+	Inputs     string         `json:"inputs,omitempty"`
+	Question   string         `json:"question,omitempty"`
+	Summary    string         `json:"summary,omitempty"`
+	Report     string         `json:"report,omitempty"`
+	DecisionID string         `json:"decision_id,omitempty"`
+	Items      []GeneralItem  `json:"items,omitempty"`
+	Review     *ReviewReceipt `json:"review,omitempty"`
+	Isolated   bool           `json:"isolated,omitempty"`
+}
+
+type GeneralItem struct {
+	ID       string `json:"id,omitempty"`
+	Task     string `json:"task,omitempty"`
+	Result   string `json:"result,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }

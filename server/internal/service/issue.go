@@ -1058,7 +1058,7 @@ func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, iss
 	if err != nil || blocked {
 		return false
 	}
-	return s.isSquadLeaderReady(ctx, issue)
+	return !s.requiresGeneralStart(ctx, issue) && s.isSquadLeaderReady(ctx, issue)
 }
 
 func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) bool {

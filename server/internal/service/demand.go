@@ -24,6 +24,9 @@ var (
 )
 
 type DemandRequest struct {
+	SquadID      string                `json:"squad_id,omitempty"`
+	Branch       string                `json:"branch,omitempty"`
+	RevisionKind string                `json:"revision_kind,omitempty"`
 	QuestionID   string                `json:"question_id,omitempty"`
 	Attachment   string                `json:"attachment"`
 	ReplyID      string                `json:"reply_id"`
@@ -84,6 +87,7 @@ type demandRecord struct {
 }
 
 type demandState struct {
+	General         *generalState            `json:"general,omitempty"`
 	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
 	SourceRevision  int64                    `json:"source_revision,omitempty"`
 	QuestionID      string                   `json:"question_id,omitempty"`
@@ -122,6 +126,12 @@ func (d *demandRecord) view() (json.RawMessage, error) {
 	copy := *d
 	copy.State.Approval = nil
 	copy.State.Answer = ""
+	if g := copy.State.General; g != nil {
+		v := *g
+		v.Pending = nil
+		v.DecisionID = ""
+		copy.State.General = &v
+	}
 
 	return json.Marshal(copy)
 }
@@ -149,7 +159,7 @@ func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrDemandConflict
 	}
-	if err == nil && d.WorkflowVersion == "direct" {
+	if err == nil && (d.WorkflowVersion == "direct" || d.WorkflowVersion == generalVersion) {
 		return d.projectStatus(ctx, tx)
 	}
 	return err
@@ -208,9 +218,12 @@ func (s *TaskService) ChangeDemand(ctx context.Context, issue db.Issue, actor pg
 	if strings.TrimSpace(req.RequestID) == "" || len(req.RequestID) > 128 {
 		return nil, ErrDemandInvalid
 	}
-	if req.Entry == "" || req.Entry == "direct" {
+	if req.Entry == "" || req.Entry == "direct" || req.Entry == "general" {
 		if m, e := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: issue.WorkspaceID, UserID: actor}); e != nil || m.Role == "guest" {
 			return nil, ErrDemandForbidden
+		}
+		if req.Entry == "general" {
+			return s.changeGeneral(ctx, issue, actor, op, req)
 		}
 		return s.changeDirect(ctx, issue, actor, op, req)
 	}

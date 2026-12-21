@@ -2486,6 +2486,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetIssue)
 					r.Get("/demand", h.IssueDemand)
+					r.Get("/demand/entry", h.IssueDemand)
 					r.Post("/demand/start", h.IssueDemand)
 					r.Post("/demand/resume", h.IssueDemand)
 					r.Post("/demand/cancel", h.IssueDemand)
@@ -3274,6 +3275,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", h.GetIssue)
 				r.Get("/demand", h.IssueDemand)
+				r.Get("/demand/entry", h.IssueDemand)
 				r.Post("/demand/start", h.IssueDemand)
 				r.Post("/demand/resume", h.IssueDemand)
 				r.Post("/demand/cancel", h.IssueDemand)

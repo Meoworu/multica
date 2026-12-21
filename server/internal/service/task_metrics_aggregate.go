@@ -18,6 +18,7 @@ import (
 var errMetricReplay = errors.New("inconsistent metric replay")
 
 type metricFact struct {
+	TimingIncomplete                                                                      bool `json:"timing_incomplete"`
 	ID, Exec, Role, Team, Branch, Repo, Parent, Retry, Demand, Phase, Status, Reason, PMO string
 	Round                                                                                 int
 	Start, End                                                                            time.Time
@@ -90,6 +91,7 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 	waits := map[string][]metricFact{}
 	blocks := map[string]int{}
 	blocked := map[string]bool{}
+	var general *metricFact
 	var partial bool
 	var current string
 	var lastVerification time.Time
@@ -99,6 +101,8 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 			return nil, err
 		}
 		switch row.Kind {
+		case generalVersion:
+			general = &f
 		case "conflict":
 			return nil, errMetricReplay
 		case "partial":
@@ -135,6 +139,7 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 			add("分支", f.Branch)
 		}
 		add("小队名称", f.Team)
+		f.Role = strings.TrimPrefix(f.Role, "general-")
 		col := metricRoles[f.Role]
 		if f.Role == "review" {
 			if f.Demand != "" {
@@ -153,6 +158,14 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 				durations[k] += ms
 				incomplete[k] = incomplete[k] || !ok
 			}
+		}
+	}
+	if general != nil {
+		unique["PMO"] = metricText(general.PMO)
+		unique["分支"] = metricText(general.Branch)
+		if general.TimingIncomplete {
+			incomplete[total] = true
+			incomplete[metricRoles["review"]] = true
 		}
 	}
 	for key, s := range unique {

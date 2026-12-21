@@ -39,6 +39,7 @@ export const claimSchema = z
     lease: z.string().uuid(),
     revision: z.number().int(),
     verify: z.boolean(),
+    workflow_version: z.string().optional(),
     writeMode: z.enum(["full", "minimal"]).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     snapshot: z.record(z.string(), z.union([z.string(), z.number().finite()])),
@@ -278,7 +279,7 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
           await send({
             action_type: "search_records",
             page_token: token,
-            field_names: JSON.stringify(["traceId", "PMO"]),
+            field_names: JSON.stringify(matchKeys(claim)),
             filter: JSON.stringify({
               conjunction: "and",
               conditions: [
@@ -292,7 +293,7 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
             throw Error("inconsistent total");
           total = p.total;
         }
-        if (claim && p.rows.some((row) => matches(row, claim))) return p.rows;
+        if (claim && claim.workflow_version !== "general-v1" && p.rows.some((row) => matches(row, claim))) return p.rows;
         rows.push(...p.rows);
         if (
           total !== undefined &&
@@ -301,23 +302,40 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
           throw Error("partial");
         token = p.next;
       } while (token);
+      if (claim?.workflow_version === "general-v1" &&
+          (rows.length > 1 || rows.some(row => !matches(row, claim))))
+        throw Error("lookup_failed");
       return rows;
     },
     async add(c: Claim, minimal = c.writeMode === "minimal") {
       const item = claimSchema.parse(c);
       if (item.verify) throw Error("unverified");
-      const { traceId, PMO } = item.snapshot;
+      const snapshot = { ...item.snapshot };
+      if (traceOnly(item)) {
+        delete snapshot.PMO;
+        delete snapshot["需求"];
+      }
+      const { traceId, PMO } = snapshot;
       const result = await send({
         action_type: "add_records",
-        dataList: JSON.stringify([minimal ? { traceId, PMO } : item.snapshot]),
+        dataList: JSON.stringify([minimal ? { traceId, PMO } : snapshot]),
       });
       return String(result.record_id);
     },
   };
 }
 
+export function traceOnly(c: Claim) {
+  return c.workflow_version === "general-v1" &&
+    (c.snapshot.PMO == null || c.snapshot.PMO === "");
+}
+
+function matchKeys(c?: Claim) {
+  return c && traceOnly(c) ? ["traceId"] : ["traceId", "PMO"];
+}
+
 export function matches(row: Row, c: Claim) {
-  return ["traceId", "PMO"].every((k) => {
+  return matchKeys(c).every((k) => {
     let value = row.fields[k];
     if (Array.isArray(value))
       value = value.map((x) => (typeof x === "string" ? x : x?.text)).join("");

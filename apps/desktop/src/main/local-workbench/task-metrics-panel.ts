@@ -15,6 +15,7 @@ const date=v=>v?new Date(v).toLocaleString(zh?"zh-CN":"en"):"—";
 const size=v=>v>=1000000?(v/1000000).toFixed(2)+" MB":Math.ceil(v/1000)+" KB";
 const reasons={
   target_changed:t("请切回原目标重试","Restore the original destination"),
+  lookup_failed:t("查重失败，暂缓写入","Duplicate check failed, write deferred"),
   missing_pmo:t("缺少 PMO","Missing PMO"),
   auth:t("认证或权限错误","Check credentials and access"),
   unknown_write:t("未收到成功回执","Unconfirmed write"),

@@ -77,7 +77,7 @@ func questionPhase(phase string) bool {
 // Store the question and the single human mention in the same transaction.
 // Only the question card carries the full text and authorizes a response.
 func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev protocol.DirectEvidence) (*events.Event, error) {
-	if !questionPhase(d.Phase) || d.Phase != d.State.RoleKey || !safeDemandText(ev.Question) || !d.ActorID.Valid || !d.State.Agent.Valid {
+	if !questionPhase(d.Phase) || (d.Phase != d.State.RoleKey && !(d.WorkflowVersion == generalVersion && d.Phase == "product" && d.State.RoleKey == "general-product")) || !safeDemandText(ev.Question) || !d.ActorID.Valid || !d.State.Agent.Valid {
 		return nil, ErrDemandInvalid
 	}
 	if d.Phase == "materials" {

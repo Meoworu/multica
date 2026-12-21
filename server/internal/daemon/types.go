@@ -82,7 +82,9 @@ type ProjectWorkflowData struct {
 type Task struct {
 	Demand *protocol.DemandContext `json:"demand,omitempty"`
 
-	directEnv map[string]string
+	directEnv        map[string]string
+	generalReviewDir string
+	generalSource    string
 	// StartClaimSupported gates retries when talking to older servers.
 	StartClaimSupported  bool                   `json:"start_claim_supported,omitempty"`
 	DispatchedAt         string                 `json:"dispatched_at,omitempty"`

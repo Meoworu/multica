@@ -15,7 +15,11 @@ func (d *Daemon) demandSource(t Task) (string, error) {
 	if c == nil || !d.cfg.LocalControl || t.ChatSessionID != "" || t.IsLeaderTask || c.Version != protocol.DemandVersion || c.Epoch < 1 || c.Revision < 1 || c.TaskID != t.ID || c.WorkspaceID != t.WorkspaceID || c.IssueID != t.IssueID || c.ProjectID != t.ProjectID || c.DaemonID != d.cfg.DaemonID || c.ResourceID == "" {
 		return "", errOwnership
 	}
-	if !c.Direct || !demandPMO.MatchString(c.PMO) {
+	if c.General {
+		if c.Direct || c.GeneralCapability != protocol.GeneralCapability {
+			return "", errOwnership
+		}
+	} else if !c.Direct || !demandPMO.MatchString(c.PMO) {
 		return "", errOwnership
 	}
 	a, err := findLocalDirectoryAssignment(t.ProjectResources, d.cfg.DaemonID)
@@ -31,7 +35,7 @@ func (d *Daemon) demandSource(t Task) (string, error) {
 	return "", errOwnership
 }
 
-func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, outcome, reason string, evidence map[string]any) error {
+func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, outcome, reason string, evidence any) error {
 	c := t.Demand
 
 	body, e := json.Marshal(evidence)
@@ -43,6 +47,12 @@ func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, o
 		r.RunID = w.RunID
 		r.FeatureRel = w.FeatureRel
 		r.BaseSHA = w.BaseSHA
+	}
+	if c.General {
+		encoded, err := json.Marshal(r)
+		if err != nil || len(encoded) > 1<<20 {
+			return errors.New("general_report_too_large")
+		}
 	}
 	if d.client.Token() == "" {
 		return errors.New("daemon_authorization_missing")

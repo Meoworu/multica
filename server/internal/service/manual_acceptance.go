@@ -93,6 +93,17 @@ func (d *demandRecord) projectStatus(ctx context.Context, tx pgx.Tx) error {
 			status = "in_review"
 		}
 	}
+	if d.WorkflowVersion == generalVersion {
+		if d.Phase == "self_test" && d.Status == "awaiting_user" {
+			status = "pending_self_test"
+		}
+		if d.Status == "released" && d.State.AcceptanceResult == "cancelled" {
+			status = "cancelled"
+		}
+		if d.Status == "waiting_metrics" {
+			status = "in_review"
+		}
+	}
 	if status == "" {
 		return nil
 	}

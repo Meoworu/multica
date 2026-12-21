@@ -65,6 +65,15 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	op := path.Base(r.URL.Path)
 	if r.Method == http.MethodGet {
+		if op == "entry" {
+			data, err := h.TaskService.GeneralEntry(ctx, issue, member.UserID)
+			if err != nil {
+				demandFailure(w, err)
+				return
+			}
+			writeJSON(w, 200, data)
+			return
+		}
 		data, err := h.TaskService.GetDemand(ctx, ws, issue.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, 200, nil)
@@ -86,7 +95,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	if !decodeDemand(w, r, &req) {
 		return
 	}
-	if req.Entry != "" && req.Entry != "direct" {
+	if req.Entry != "" && req.Entry != "direct" && req.Entry != "general" {
 		demandFailure(w, service.ErrDemandInvalid)
 		return
 	}
@@ -96,7 +105,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := 200
-	if op == "start" {
+	if op == "start" && req.Entry != "general" {
 		status = 202
 	}
 	writeJSON(w, status, data)

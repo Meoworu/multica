@@ -98,6 +98,9 @@ func (p *ResourcePackage) resolveBindings() error {
 		if s.Key == "" || teams[s.Key] || s.Name == "" || !keys[s.Leader] || s.Workflow != "" && p.Workflows[s.Workflow].Workflow == "" {
 			return squads
 		}
+		if s.Key == generalKey && !validGeneralSquad(s, p.Agents) {
+			return squads
+		}
 		teams[s.Key] = true
 		members := map[string]bool{}
 		for _, m := range s.Members {

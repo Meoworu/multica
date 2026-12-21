@@ -31,6 +31,12 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 	if err != nil {
 		return nil, err
 	}
+	if d.WorkflowVersion == generalVersion {
+		if task.ID != d.TaskID && (task.ChatSessionID.Valid || task.IsLeaderTask) {
+			return nil, nil
+		}
+		return d.claimGeneral(ctx, tx, task, daemonID)
+	}
 	if d.WorkflowVersion == "direct" {
 		// Only server-stamped handoffs and retries of the bound run may follow
 		// an explicit start. User-controlled comments and notes are not evidence.

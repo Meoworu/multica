@@ -333,3 +333,57 @@ it("skips storage scans on progress polls and page changes only", async () => {
     );
   }
 });
+
+describe("general task metrics", () => {
+  const general = () => claimSchema.parse({...c, workflow_version:"general-v1", snapshot:{traceId:issue}});
+  it("recovers an unknown general write on the next scan without a second insert", async () => {
+    for (const writeMode of ["full", "minimal"] as const) {
+      const claim = { ...general(), writeMode };
+      const x = setup([], new Error("response lost"), [
+        { record_id: "saved", fields: { traceId: issue } },
+      ]);
+      expect(await x.send(claim)).toBe("retry");
+      expect(x.api).toHaveBeenLastCalledWith(
+        "receipt",
+        expect.objectContaining({ reason: "unknown_write" }),
+      );
+      expect(await x.send({ ...claim, verify: true })).toBe("sent");
+      expect(x.actions).toEqual([
+        "search_records", "intent", "dispatch", "add_records", "retry",
+        "search_records", "sent",
+      ]);
+      expect(JSON.parse(x.requests[1].dataList)).toEqual([{ traceId: issue }]);
+    }
+  });
+  it("deduplicates by trace without requiring PMO", async () => {
+    const x = setup([{...row,fields:{traceId:issue}}]);
+    await x.send(general());
+    expect(x.actions).toEqual(["search_records","sent"]);
+    expect(JSON.parse(x.requests[0].field_names)).toEqual(["traceId"]);
+  });
+  it("never writes after failed lookup, conflicting records or partial pages",async()=>{
+    for(const page of [new Error(),{},[row,row],{items:[],total:1}]){
+      const x=setup(page,success);
+      await x.send(general());
+      expect(x.actions).toEqual(["search_records","retry"]);
+    }
+    const x=setup([{...row,fields:{traceId:issue,PMO:"other"}}],success);
+    await x.send({...c,workflow_version:"general-v1"});
+    expect(x.actions).toEqual(["search_records","retry"]);
+  });
+  it("only authorizes a known general claim to omit PMO",async()=>{
+    for(const writeMode of ["full","minimal"] as const){
+      const x=setup([],success);
+      await x.send({...general(),writeMode});
+      expect(JSON.parse(x.requests[1].dataList)).toEqual([{traceId:issue}]);
+    }
+    for(const workflow_version of [undefined,"future"]){
+      const x=setup();
+      await x.send({...general(),workflow_version});
+      expect(x.actions).toEqual(["retry"]);
+    }
+    const y=setup([]);
+    await y.send({...general(),verify:true});
+    expect(y.actions).toEqual(["search_records"]);
+  });
+});

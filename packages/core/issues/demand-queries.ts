@@ -1,14 +1,29 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { api } from "../api";
+import { demandSchema } from "../api/demand";
 import type { DemandInput, DemandOperation } from "../api/demand";
 
-export { type Demand, type DemandInput } from "../api/demand";
+export { type Demand, type DemandInput, type GeneralDecision } from "../api/demand";
+
+export function demandEntryOptions(workspaceId: string, issueId: string, squadId: string) {
+  return queryOptions({
+    queryKey: ["workspace", workspaceId, "issue", issueId, "demand-entry", squadId],
+    queryFn: () => api.issueDemandEntry(workspaceId, issueId, squadId),
+    retry: false,
+  });
+}
 
 export function demandOptions(workspaceId: string, issueId: string) {
   return queryOptions({
     queryKey: ["workspace", workspaceId, "issue", issueId, "demand"],
     queryFn: () => api.issueDemand(workspaceId, issueId),
+    structuralSharing: (previous, incoming) => {
+      const old = demandSchema.safeParse(previous);
+      const next = demandSchema.safeParse(incoming);
+      return old.success && next.success && old.data.id === next.data.id &&
+        old.data.revision > next.data.revision ? previous : incoming;
+    },
     enabled: !!workspaceId && !!issueId,
     retry: false,
     refetchInterval: query => {

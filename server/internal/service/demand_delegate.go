@@ -83,6 +83,6 @@ func (s *TaskService) WaitingForDemandAnswer(ctx context.Context, i db.Issue) bo
 	}
 	defer tx.Rollback(ctx)
 	var waiting bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version='direct' AND status='awaiting_user' AND state->>'question_id'<>'')`, i.WorkspaceID, i.ID).Scan(&waiting)
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version IN ('direct','general-v1') AND status='awaiting_user' AND state->>'question_id'<>'')`, i.WorkspaceID, i.ID).Scan(&waiting)
 	return err != nil || waiting
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { parseDemand } from "./demand";
+import { parseDemand, parseDemandEntry } from "./demand";
 
 const id = "0541e714-e4ef-4e84-b583-708b194677cb";
 const sha = "b".repeat(40);
@@ -27,4 +27,17 @@ it("preserves an active question and its explicitly bound source", () => {
   const state = { question: "UI?", question_id: id, tech_doc_url: "https://demo.feishu.cn/docx/a", source_revision: 3 };
   expect(parseDemand({ ...raw, state }, id, id)?.state).toMatchObject(state);
   expect(() => parseDemand({ ...raw, state: { ...state, source_revision: -1 } }, id, id)).toThrow();
+});
+
+it("validates squad entry and keeps general runs distinct", () => {
+  const entry = { squad_id: id, entry: "general", available: true };
+  expect(parseDemandEntry(entry,id)).toMatchObject(entry);
+  expect(() => parseDemandEntry(entry,"other")).toThrow();
+  expect(() => parseDemandEntry({...entry,entry:"unknown"},id)).toThrow();
+  expect(() => parseDemandEntry({...entry,available:"yes"},id)).toThrow();
+  const general = { verdict: "PASS", history: [{phase:"review",summary:"OK"}] };
+  const item = parseDemand({...raw, workflow_version:"general-v1", state:{general}},id,id);
+  expect(item?.state.general).toMatchObject(general);
+  expect(item?.workflow_version).toBe("general-v1");
+  expect(() => parseDemand({...raw,state:{general:{history:42}}},id,id)).toThrow();
 });

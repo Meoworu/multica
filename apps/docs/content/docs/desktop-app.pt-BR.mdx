@@ -12,7 +12,9 @@ O Multica Desktop está disponível para macOS, Windows e Linux. Ele usa a mesma
 
 ## Desenvolvimento local do frontend
 
-Novas pastas usam edição direta por padrão. Também é possível escolher um worktree separado. Para o QSpec, informe o número PMO e uma branch opcional. O padrão é o número completo. O desenvolvimento em master ou main é bloqueado.
+Novas pastas usam edição direta por padrão. Também é possível escolher um worktree separado. Para o desenvolvimento frontend QSpec, informe o número PMO e uma branch opcional. O padrão é o número completo. O desenvolvimento em master ou main é bloqueado.
+
+Atribua a tarefa à equipe de desenvolvimento geral, descreva o trabalho e inicie. Branch e PMO são opcionais. Na ausência da branch, usa-se o PMO completo ou `general/<ID>`. Após a revisão, teste e aceite ou devolva por erro de código ou alteração de requisitos. As métricas são congeladas no primeiro teste pendente. Sem PMO, traceId evita duplicatas. Falhas de consulta adiam a gravação.
 
 Os membros compartilham `specs/` localmente. Confira a branch e as diferenças na tarefa. Após aprovação manual, apenas as alterações de negócio entram no commit local. Sem alterações, a tarefa termina sem commit. Não há push automático.
 

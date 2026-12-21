@@ -229,6 +229,9 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		}, true
 
 	case "squad":
+		if s.requiresGeneralStart(ctx, issue) {
+			return IssueRunTrigger{}, false
+		}
 		// Pair-scoped self-assignment suppression intentionally applies only to
 		// direct agent ownership. Assigning a squad changes execution context
 		// (leader briefing, roles, and member routing), so even when the acting

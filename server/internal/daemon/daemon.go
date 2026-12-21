@@ -6611,7 +6611,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 		return
 	}
-	if task.Demand != nil && !task.Demand.Direct {
+	if task.Demand != nil && !task.Demand.Direct && !task.Demand.General {
 		if releasePendingEnvMark != nil {
 			releasePendingEnvMark()
 		}
@@ -6688,7 +6688,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}
 	var result TaskResult
 	var err error
-	if task.Demand != nil && task.Demand.Direct {
+	if task.Demand != nil && task.Demand.General {
+		result, err = d.runGeneral(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	} else if task.Demand != nil && task.Demand.Direct {
 		result, err = d.runDirect(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
 	} else {
 		result, err = d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
@@ -9640,6 +9642,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		} else {
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
+				if task.generalReviewDir != "" {
+					prepParams.LocalWorkDir = task.generalReviewDir
+				}
 			}
 			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
 			if err != nil {
@@ -10165,6 +10170,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CodexVersion:   codexVersion,
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
+	}
+	if task.generalReviewDir != "" {
+		if env.WorkDir != task.generalReviewDir {
+			return TaskResult{}, errOwnership
+		}
+		privateDirs := []string{agentEnv["TMPDIR"]}
+		if provider == "codex" {
+			if store := execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx); store != "" && demandClean(store) {
+				privateDirs = append(privateDirs, store)
+			}
+		}
+		path, prefix, e := generalSandbox(task, backendConfig.ExecutablePath, env.RootDir, privateDirs...)
+		if e != nil {
+			return TaskResult{}, e
+		}
+		backendConfig.ExecutablePath = path
+		backendConfig.LaunchPrefix = append(prefix, backendConfig.LaunchPrefix...)
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can
