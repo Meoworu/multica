@@ -1,3 +1,5 @@
+import { parseLocalVersion } from "./local-releases";
+import type { UpdateState } from "./local-updates";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,4 +49,24 @@ export async function checkPublisherSource(root: string, kind: "update" | "resou
     await writeFile(join(root, "downloads", entry.sha256), bytes, { mode: 0o600 });
   }
   return "Publisher-pinned metadata/resource downloaded and verified. No update was installed automatically.";
+}
+
+export async function readUpdateState(root: string): Promise<UpdateState> {
+  try {
+    const value: unknown = JSON.parse(await readFile(join(root, "update-state.json"), "utf8"));
+    if (!value || typeof value !== "object") return {};
+    const state: UpdateState = {};
+    if ("onboardingDone" in value && value.onboardingDone === true) state.onboardingDone = true;
+    if ("snoozeVersion" in value && typeof value.snoozeVersion === "string" && parseLocalVersion(value.snoozeVersion)
+      && "snoozeUntilMs" in value && typeof value.snoozeUntilMs === "number" && Number.isSafeInteger(value.snoozeUntilMs)
+      && value.snoozeUntilMs > Date.now()) {
+      state.snoozeVersion = value.snoozeVersion;
+      state.snoozeUntilMs = value.snoozeUntilMs;
+    }
+    return state;
+  } catch { return {}; }
+}
+
+export function saveUpdateState(root: string, state: UpdateState) {
+  return writePrivateJSON(join(root, "update-state.json"), state);
 }

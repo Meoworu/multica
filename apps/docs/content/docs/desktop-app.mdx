@@ -256,6 +256,10 @@ The internal test build targets Apple silicon Macs running macOS 13 or later. It
 
 Use the **Multica Local** menu to start/stop services, view status/diagnostics, back up, restore, upgrade to the bundled version, or remove local data. Backups are private folder bundles ending in `.multicabackup`; keep them outside the app data directory. Restores and upgrades validate a staged instance and retain the prior data. Update checks and optional resource downloads are off by default. Runtime containers have no external network route. The Local web page connects only to loopback services. With your permission, Git on your Mac can fetch [resource packs](/skills#git-resource-packs). Full offline, network, recovery and signed-install acceptance must be completed before distribution.
 
+Install a version of Multica Local that supports update checks manually the first time. **Check for Updates at Startup** queries Meoworu/multica on GitHub anonymously without sending workspace or task data. **Remind Me Later** silences automatic prompts for that version for 24 hours. Use **Check for Updates** anytime, including when a link expires. This leaves your preference unchanged.
+
+**Download Update** opens the DMG link in your default browser. Wait for tasks to finish, quit the app, open the DMG, drag the app into Applications and choose Replace. Reopen it, verify the version in Status and follow any prompts to back up and upgrade local services. Use Restore Backup… if recovery is needed.
+
 The local edition opens the workspace automatically and restores expired local sessions without a login step. Interrupted restores stop the unselected instance before reopening the workspace; Stop Services checks both recorded instances.
 
 Session recovery keeps the current workspace when it remains accessible. Stop Services and quitting cancel automatic recovery; choose Start / Retry to start services again.

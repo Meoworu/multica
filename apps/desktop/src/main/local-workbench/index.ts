@@ -16,11 +16,14 @@ import { Bootstrap } from "./bootstrap";
 import { ChallengeUnavailable, LocalManager } from "./manager";
 import { backup } from "./backup";
 import { restore, stopPendingImport } from "./restore";
-import { privateDir } from "./installation";
+import { exists, privateDir } from "./installation";
 import { upgrade } from "./upgrade";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
-import { onlinePreferences, saveOnlinePreferences, checkPublisherSource, offlineDefaults } from "./online";
+import { openExternalSafely } from "../external-url";
+import { checkReleases } from "./local-releases";
+import { LocalUpdates } from "./local-updates";
+import { readUpdateState, saveUpdateState, onlinePreferences, saveOnlinePreferences, checkPublisherSource, offlineDefaults } from "./online";
 
 app.setName("Multica Local");
 app.commandLine.appendSwitch("disable-background-networking");
@@ -312,7 +315,7 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
     !supports(active,release,"resourceProtocol") && (zh ? "资源订阅" : "Resource subscriptions"),
   ].filter(Boolean).join(" · ");
   const versions = [active, release].map(r => r.version + " (" + r.head.slice(0, 8) + ")").join(" → ");
-  const { response } = await dialog.showMessageBox({
+  const { response } = await queuedMessage({
     type: "question",
     message: zh ? "升级本地服务？" : "Upgrade local services?",
     detail: versions + "\n" + (disabled ? (zh ? "选择稍后将停用 " : "Unavailable if postponed · ") + disabled
@@ -337,7 +340,7 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
     if (signal.aborted || current.needsRecovery || current.state !== "ready" || current.instance.id !== previous) throw error;
     if (error instanceof StopCancelled) return;
     current.note("Local service upgrade failed. Original workspace retained.");
-    showError(error, zh ? "升级失败，将打开原工作区" : "Upgrade failed. Opening the original workspace.");
+    showError(error, zh ? "升级失败，将打开原工作区。如需恢复，请从 Restore Backup… 选择备份。" : "Upgrade failed. Opening the original workspace. Use Restore Backup… to recover a backup.");
     return;
   }
   await clearUpgradeCredentials(current);
@@ -373,7 +376,32 @@ async function selectBackupPath(): Promise<string | undefined> {
   return result.canceled ? undefined : result.filePath;
 }
 
+let updates: LocalUpdates;
+let preferenceWrites = Promise.resolve();
+
+function changePreferences(change: Partial<typeof preferences>) {
+  const write = preferenceWrites.then(async () => {
+    if (removing || exiting) return;
+    const next = { ...preferences, ...change };
+    await saveOnlinePreferences(root, next);
+    preferences = next;
+  }).finally(menu);
+  preferenceWrites = write.catch(() => {});
+  return write;
+}
+
+let dialogs = Promise.resolve();
+function queuedMessage(options: Electron.MessageBoxOptions) {
+  const result = dialogs.then(() => {
+    if (options.signal?.aborted || exiting) return { response: options.cancelId ?? -1, checkboxChecked: false };
+    return options.signal && window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+  });
+  dialogs = result.then(() => {}, () => {});
+  return result;
+}
+
 function menu(): void {
+  const zh = app.getLocale().startsWith("zh");
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Multica Local", submenu: [
       { label: app.getLocale().startsWith("zh") ? "设置 → 数据上报…" : "Settings → Task Reporting…",
@@ -384,7 +412,7 @@ function menu(): void {
       } },
       { label: "Status", click: () => {
         const active = manager && serviceSnapshot(bootstrap.installationId ?? "", manager.instance, release);
-        void dialog.showMessageBox({ type: "info", title: "Local Workbench", message: manager ? `Services: ${manager.state}\nDaemon: ${daemon?.status.state ?? "unavailable"} · ${daemon?.status.reason ?? ""}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nService: ${active?.serviceVersion}\nBundle: ${active?.bundledVersion}` : phase });
+        void dialog.showMessageBox({ type: "info", title: "Local Workbench", detail: "Multica Local · " + app.getVersion(), message: manager ? `Services: ${manager.state}\nDaemon: ${daemon?.status.state ?? "unavailable"} · ${daemon?.status.reason ?? ""}\nFrontend: ${manager.url}\nAPI: ${manager.apiURL}\nService: ${active?.serviceVersion}\nBundle: ${active?.bundledVersion}` : phase });
       } },
       { label: "Review Local Tasks…", click: () => action(async () => {
         const count = await daemon?.reviewTasks(async (id, phase, eligible) => {
@@ -403,17 +431,19 @@ function menu(): void {
         void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: recent?.join("\n") || "No lifecycle events recorded.", detail:manager?.diagnostics.join("\n") });
       } },
       { type: "separator" },
-      { label: "Allow Update Checks", type: "checkbox", checked: preferences.updateChecks, click: (item) => {
-        preferences.updateChecks = item.checked;
-        void saveOnlinePreferences(root, preferences).catch(showError);
+      { label: zh ? "启动时自动检查更新" : "Check for Updates at Startup", type: "checkbox", checked: preferences.updateChecks, click: (item) => {
+        const enabled = item.checked;
+        void changePreferences({ updateChecks: enabled }).then(() => updates.changed(enabled)).catch(showError);
       } },
       { label: "Allow Optional Resource Downloads", type: "checkbox", checked: preferences.resourceDownloads, click: (item) => {
-        preferences.resourceDownloads = item.checked;
-        if (!item.checked) resourceIPC?.dispose();
-        else startResourceChecks();
-        void saveOnlinePreferences(root, preferences).catch(showError);
+        void changePreferences({ resourceDownloads: item.checked }).then(() => {
+          if (!preferences.resourceDownloads) resourceIPC?.dispose();
+          else startResourceChecks();
+        }).catch(showError);
       } },
-      { label: "Check Publisher Metadata", click: () => { void checkPublisherSource(root, "update", preferences, resources).then((message) => dialog.showMessageBox({ message }), showError); } },
+      { label: zh ? "检查更新" : "Check for Updates", click: () => {
+        if (!exiting && !removing) void updates.manual().catch(showError);
+      } },
       { label: "Download Pinned Optional Resource", click: () => { void checkPublisherSource(root, "resources", preferences, resources).then((message) => dialog.showMessageBox({ message }), showError); } },
       { type: "separator" },
       { label: "Back Up…", click: () => action(async (current) => {
@@ -467,6 +497,7 @@ function menu(): void {
           cancelRecovery();
           await ensureMachine();
           removing = true;
+          updates.cancel();
           try {
             await removeInstallation(current, "delete", async () => {
               await bootstrap.remove();
@@ -476,6 +507,7 @@ function menu(): void {
             await session.defaultSession.clearStorageData();
           } finally { removing = false; }
         } else { await pauseDaemon(); cancelRecovery(); if (!machineStopped) await removeInstallation(current, "keep", () => bootstrap.stop()); }
+        updates.cancel();
         exiting = true; app.quit();
       }) },
       { type: "separator" },
@@ -544,7 +576,6 @@ async function start(): Promise<void> {
       return;
     }
     if (!manager) {
-      release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
       let source: string | undefined;
       if (await bootstrap.legacy()) {
         const choice = await dialog.showMessageBox({
@@ -558,12 +589,14 @@ async function start(): Promise<void> {
           if (selected.canceled || !selected.filePaths[0]) { progress("Import cancelled"); return; }
           source = selected.filePaths[0];
         }
-        const previous = await onlinePreferences(join(app.getPath("userData"), "workbench"));
-        await saveOnlinePreferences(root,previous);
-        preferences = previous;
-        menu();
+        await preferenceWrites;
+        if (!await exists(join(root, "online.json"))) {
+          await changePreferences(await onlinePreferences(join(app.getPath("userData"), "workbench")));
+        }
       }
       if (exiting || !servicesRequested) return;
+      void updates.start(preferences.updateChecks).catch(showError);
+      release = parseRelease(JSON.parse(await readFile(join(resources, "release.json"), "utf8")));
       const docker = await bootstrap.start();
       machineStopped = false;
       progress("Preparing workspace services");
@@ -643,6 +676,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (exiting) return;
   exiting = true;
+  updates?.cancel();
   void shutdown().then(() => app.exit(0), (error) => {
     exiting = false;
     if (error instanceof StopCancelled) return;
@@ -655,6 +689,14 @@ void app.whenReady().then(async () => {
   if (exiting) return;
   if (!await bootstrap.pendingRemoval()) await mkdir(root, { recursive: true, mode: 0o700 });
   preferences = await onlinePreferences(root);
+  updates = new LocalUpdates({
+    version: app.getVersion(), zh: app.getLocale().startsWith("zh"), now: Date.now,
+    check: checkReleases,
+    prompt: async (options, signal) => (await queuedMessage({ ...options, signal })).response,
+    open: async url => openExternalSafely(url),
+    enable: () => changePreferences({ updateChecks: true }),
+    save: state => saveUpdateState(root, state),
+  }, await readUpdateState(root));
   if (exiting) return;
   await session.defaultSession.setProxy({ mode: "direct" });
   // This partition has no cloud session, updater or external navigation.
