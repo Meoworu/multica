@@ -154,11 +154,12 @@ func ReopenResourceCycle(ctx context.Context, tx pgx.Tx, prev, next db.Issue) er
 }
 
 type TaskResources struct {
-	Agent   *ResourceAgent
-	Squad   *ResourceSquad
-	Roles   map[string]ResourceObject
-	Skills  []AgentSkillData
-	Changed bool
+	ManagedQuickCreate bool
+	Agent              *ResourceAgent
+	Squad              *ResourceSquad
+	Roles              map[string]ResourceObject
+	Skills             []AgentSkillData
+	Changed            bool
 }
 
 var ErrResourceScope = errors.New("resource is outside this issue's pinned packages; start a new issue")
@@ -175,6 +176,16 @@ func (s *TaskService) TaskResources(ctx context.Context, ws pgtype.UUID, task db
 	active, err := q.ActiveResourceBindings(ctx, db.ActiveResourceBindingsParams{WorkspaceID: ws, AgentID: task.AgentID, SquadID: task.SquadID})
 	if err != nil {
 		return result, err
+	}
+	// Quick-create only drafts the issue. Its first execution after creation
+	// pins the package. Keep delivery authorization, but send no package skills.
+	if len(active) > 0 && !task.IssueID.Valid {
+		if qc, ok := s.parseQuickCreateContext(task); ok && task.OriginatorUserID.Valid &&
+			qc.WorkspaceID == util.UUIDToString(ws) && qc.RequesterID == util.UUIDToString(task.OriginatorUserID) &&
+			strings.TrimSpace(qc.Prompt) != "" {
+			return TaskResources{ManagedQuickCreate: true}, nil
+		}
+		return result, ErrResourceScope
 	}
 	cycle, err := q.ReadTaskResourceCycle(ctx, db.ReadTaskResourceCycleParams{WorkspaceID: ws, TaskID: task.ID, IssueID: task.IssueID})
 	if errors.Is(err, pgx.ErrNoRows) {

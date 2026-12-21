@@ -16,6 +16,56 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+func TestResourceQuickCreate(t *testing.T) {
+	for _, squad := range []bool{false, true} {
+		ws, _ := installResourceFixture(t)
+		ctx := t.Context()
+		var agentID, squadID pgtype.UUID
+		if err := testPool.QueryRow(ctx, "SELECT leader_id,id FROM squad WHERE workspace_id=$1", ws).Scan(&agentID, &squadID); err != nil {
+			t.Fatal(err)
+		}
+		if !squad {
+			squadID = pgtype.UUID{}
+		}
+		svc := testHandler.TaskService
+		_, err := svc.EnqueueQuickCreateTask(ctx, parseUUID(ws), parseUUID(testUserID), agentID, squadID, "create issue", "", "", pgtype.UUID{}, pgtype.UUID{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := svc.ClaimTask(ctx, agentID)
+		if err != nil || task == nil || task.IssueID.Valid {
+			t.Fatalf("quick create claim: %v", err)
+		}
+		rt, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := newOwnerDaemonRequest("POST", "/claim", nil)
+		if _, err := testHandler.resourcesForDelivery(req, rt, *task); !errors.Is(err, errResourceDaemon) {
+			t.Fatalf("quick create skipped runtime checks: %v", err)
+		}
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityResourceSnapshotsV1)
+		resp, _, _, _, _, failure := testHandler.buildClaimedTaskResponse(req, task, rt, uuidToString(rt.ID), ws)
+		if failure != nil || resp.QuickCreatePrompt != "create issue" || resp.Agent == nil || (resp.SquadID != "") != squad {
+			t.Fatalf("quick create (squad=%v): %+v", squad, failure)
+		}
+		for _, skill := range resp.Agent.Skills {
+			if skill.SnapshotID != "" || skill.Name == "sample" {
+				t.Fatal("quick create received subscription skills")
+			}
+		}
+		wrongUser := *task
+		wrongUser.OriginatorUserID = agentID
+		if _, err := svc.TaskResources(ctx, rt.WorkspaceID, wrongUser); !errors.Is(err, service.ErrResourceScope) {
+			t.Fatalf("mismatched requester: %v", err)
+		}
+		task.Context = nil
+		if _, err := svc.TaskResources(ctx, rt.WorkspaceID, *task); !errors.Is(err, service.ErrResourceScope) {
+			t.Fatalf("unrelated unpinned task: %v", err)
+		}
+	}
+}
+
 func TestResourceClaimCycle(t *testing.T) {
 	t.Run("concurrent squad claim", testResourceClaimConcurrentPin)
 	ctx := t.Context()
