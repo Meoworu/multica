@@ -137,7 +137,7 @@ func TestCatalogOrderMatchesLifecycleGroups(t *testing.T) {
 	}
 }
 
-func TestListIssueStatusesPreservesLegacyWireCategories(t *testing.T) {
+func TestListIssueStatusesPreservesBuiltInCategories(t *testing.T) {
 	seedTestCatalog(t)
 	rec := httptest.NewRecorder()
 	testHandler.ListIssueStatuses(rec, newRequest(http.MethodGet, "/api/issue-statuses", nil))
@@ -152,28 +152,22 @@ func TestListIssueStatusesPreservesLegacyWireCategories(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	wantCategories := issuestatus.Canonical()
-	if !slices.Equal(resp.Categories, wantCategories) {
-		t.Fatalf("categories = %v, want %v", resp.Categories, wantCategories)
+	if !slices.Equal(resp.Categories, localStatusBuckets) {
+		t.Fatalf("categories = %v, want %v", resp.Categories, localStatusBuckets)
 	}
 
-	wantSystemCategories := map[string]string{
-		"backlog": "backlog", "todo": "todo",
-		"in_progress": "in_progress", "in_review": "in_review", "blocked": "blocked",
-		"done": "done", "cancelled": "cancelled",
-	}
-	gotSystemCategories := make(map[string]string, len(wantSystemCategories))
+	gotSystemCategories := make(map[string]string, len(localStatusBuckets))
 	for _, status := range resp.Statuses {
 		if status.IsSystem {
 			gotSystemCategories[status.Key] = status.Category
 		}
 	}
-	if len(gotSystemCategories) != len(wantSystemCategories) {
-		t.Fatalf("system statuses = %v, want exactly seven", gotSystemCategories)
+	if len(gotSystemCategories) != len(localStatusBuckets) {
+		t.Fatalf("system statuses = %v, want %d built-ins", gotSystemCategories, len(localStatusBuckets))
 	}
-	for key, want := range wantSystemCategories {
-		if got := gotSystemCategories[key]; got != want {
-			t.Errorf("status %q category = %q, want %q", key, got, want)
+	for _, key := range localStatusBuckets {
+		if got := gotSystemCategories[key]; got != key {
+			t.Errorf("status %q category = %q, want %q", key, got, key)
 		}
 	}
 }

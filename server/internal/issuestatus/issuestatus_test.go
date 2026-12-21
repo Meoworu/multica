@@ -638,7 +638,7 @@ func TestExpandCategories(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expand: %v", err)
 		}
-		if strings.Join(got, ",") != "in_progress,in_review,blocked" {
+		if strings.Join(got, ",") != "in_progress,in_review,awaiting_confirmation,pending_self_test,blocked" {
 			t.Errorf("expand(started) on an empty catalog = %v", got)
 		}
 	})
@@ -649,8 +649,9 @@ func TestExpandCategories(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expand: %v", err)
 		}
-		if len(got) != 4 {
-			t.Fatalf("expand(started) = %v, want 3 built-ins plus custom with no duplicate", got)
+		slices.Sort(got)
+		if !slices.Equal(got, []string{"awaiting_confirmation", "blocked", "human_review", "in_progress", "in_review", "pending_self_test"}) {
+			t.Fatalf("expand(started) = %v, want 5 built-ins plus custom with no duplicate", got)
 		}
 	})
 
