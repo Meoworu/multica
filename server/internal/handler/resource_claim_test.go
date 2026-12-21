@@ -327,3 +327,68 @@ func TestResourceEditIsolation(t *testing.T) {
 		t.Fatal("restored bytes did not reuse snapshot")
 	}
 }
+
+func TestResourceDirectChat(t *testing.T) {
+	ws, _ := installResourceFixture(t)
+	ctx := t.Context()
+	var id pgtype.UUID
+	if err := testPool.QueryRow(ctx, "SELECT leader_id FROM squad WHERE workspace_id=$1", ws).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := testHandler.Queries.CreateChatSession(ctx, db.CreateChatSessionParams{WorkspaceID: parseUUID(ws), AgentID: id, CreatorID: parseUUID(testUserID), Title: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := testHandler.TaskService
+	if _, err = svc.EnqueueChatTask(ctx, cs, cs.CreatorID, false); err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.ClaimTask(ctx, id)
+	if err != nil || task == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, err := testHandler.Queries.CreateChatMessage(ctx, db.CreateChatMessageParams{
+		ChatSessionID: cs.ID, TaskID: task.ID, Role: "user", Content: "hello",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := newOwnerDaemonRequest("POST", "/claim", nil)
+	if _, err = testHandler.resourcesForDelivery(req, rt, *task); !errors.Is(err, errResourceDaemon) {
+		t.Fatalf("missing capability: %v", err)
+	}
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityResourceSnapshotsV1)
+	resp, _, _, _, _, failure := testHandler.buildClaimedTaskResponse(req, task, rt, uuidToString(rt.ID), ws)
+	if failure != nil || resp.ChatSessionID != uuidToString(cs.ID) || resp.Agent == nil {
+		t.Fatalf("chat: %+v", failure)
+	}
+	for _, skill := range resp.Agent.Skills {
+		if skill.SnapshotID != "" || skill.Name == "sample" {
+			t.Fatal("chat received subscription skill")
+		}
+	}
+	for _, field := range []*pgtype.UUID{&task.OriginatorUserID, &task.ChatSessionID} {
+		old := *field
+		*field = id
+		if _, err := svc.TaskResources(ctx, rt.WorkspaceID, *task); !errors.Is(err, service.ErrResourceAccess) {
+			t.Fatalf("invalid chat: %v", err)
+		}
+		*field = old
+	}
+}
+
+func TestResourceDeliveryFailure(t *testing.T) {
+	for err, want := range map[error]string{
+		service.ErrResourceAccess: "resource_access_denied",
+		service.ErrResourceScope:  "resource_scope_mismatch",
+		errResourceDaemon:         "agent_error.missing_config",
+		errors.New("unexpected"):  "",
+	} {
+		if got := string(resourceDeliveryFailure(err)); got != want {
+			t.Errorf("%v: got %q, want %q", err, got, want)
+		}
+	}
+}

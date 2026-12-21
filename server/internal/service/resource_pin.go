@@ -154,12 +154,12 @@ func ReopenResourceCycle(ctx context.Context, tx pgx.Tx, prev, next db.Issue) er
 }
 
 type TaskResources struct {
-	ManagedQuickCreate bool
-	Agent              *ResourceAgent
-	Squad              *ResourceSquad
-	Roles              map[string]ResourceObject
-	Skills             []AgentSkillData
-	Changed            bool
+	ManagedWithoutIssue bool
+	Agent               *ResourceAgent
+	Squad               *ResourceSquad
+	Roles               map[string]ResourceObject
+	Skills              []AgentSkillData
+	Changed             bool
 }
 
 var ErrResourceScope = errors.New("resource is outside this issue's pinned packages; start a new issue")
@@ -180,10 +180,26 @@ func (s *TaskService) TaskResources(ctx context.Context, ws pgtype.UUID, task db
 	// Quick-create only drafts the issue. Its first execution after creation
 	// pins the package. Keep delivery authorization, but send no package skills.
 	if len(active) > 0 && !task.IssueID.Valid {
+		// Direct chats have no issue cycle. Validate the persisted session
+		// and retain delivery authorization without exporting package skills.
+		if task.ChatSessionID.Valid {
+			chat, err := q.GetChatSession(ctx, task.ChatSessionID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return result, ErrResourceAccess
+			}
+			if err != nil {
+				return result, err
+			}
+			if chat.WorkspaceID != ws || chat.AgentID != task.AgentID || !task.OriginatorUserID.Valid ||
+				chat.CreatorID != task.OriginatorUserID || task.SquadID.Valid {
+				return result, ErrResourceAccess
+			}
+			return TaskResources{ManagedWithoutIssue: true}, nil
+		}
 		if qc, ok := s.parseQuickCreateContext(task); ok && task.OriginatorUserID.Valid &&
 			qc.WorkspaceID == util.UUIDToString(ws) && qc.RequesterID == util.UUIDToString(task.OriginatorUserID) &&
 			strings.TrimSpace(qc.Prompt) != "" {
-			return TaskResources{ManagedQuickCreate: true}, nil
+			return TaskResources{ManagedWithoutIssue: true}, nil
 		}
 		return result, ErrResourceScope
 	}

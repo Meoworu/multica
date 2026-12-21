@@ -121,6 +121,8 @@ const (
 
 	// ReasonResourceBindingInvalid requires a workspace repair before retry.
 	ReasonResourceBindingInvalid Reason = "resource_binding_invalid"
+	ReasonResourceAccessDenied   Reason = "resource_access_denied"
+	ReasonResourceScopeMismatch  Reason = "resource_scope_mismatch"
 
 	// ReasonSkillBundleUnavailable: the daemon could not download the
 	// agent's skill bundles from the control plane during task
@@ -326,6 +328,8 @@ var allReasons = []Reason{
 	ReasonAgentBlocked,
 	ReasonAPIInvalidRequest,
 	ReasonResourceBindingInvalid,
+	ReasonResourceAccessDenied,
+	ReasonResourceScopeMismatch,
 	ReasonSkillBundleUnavailable,
 	ReasonRuntimeCLITimeout,
 	ReasonEnvironmentPrepareFailed,

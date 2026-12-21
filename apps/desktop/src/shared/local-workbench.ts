@@ -3,7 +3,7 @@ export interface StartupStatus {
   stage: StartupStage;
   message: string;
   reason?: "space" | "package" | "ownership" | "timeout" | "startup";
-  actions: ("retry" | "cancel")[];
+  actions: ("retry" | "cancel" | "retry-stop")[];
 }
 export type LocalCapability =
   | { state: "unavailable" | "no-tools" | "paused"; canClaim: false }

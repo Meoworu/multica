@@ -43,3 +43,38 @@ it("starts the VM deadline after disk preparation", async () => {
     }, async () => { expect(deadline).toHaveBeenCalledWith(120_000); }, new AbortController().signal);
   } finally { deadline.mockRestore(); }
 });
+
+it("waits for a matching machine but never retries a different owner", async () => {
+  const { waitForReadiness } = await import("./runtime");
+  const probe = vi.fn()
+    .mockImplementationOnce(() => profileState('{"name":"mc","status":"Unknown"}', "mc"))
+    .mockImplementationOnce(() => profileState('{"name":"mc","status":"Running"}', "mc"));
+  const progress = vi.fn();
+  const signal = new AbortController().signal;
+  await expect(waitForReadiness(probe, signal, progress, "local machine status")).resolves.toBe("Running");
+  expect(progress).toHaveBeenCalledTimes(1);
+  const other = vi.fn(async () => profileState('{"name":"other","status":"Running"}', "mc"));
+  await expect(waitForReadiness(other, signal, progress, "local machine status")).rejects.toThrow("ownership");
+  expect(other).toHaveBeenCalledTimes(1);
+});
+
+it("cancels while waiting for a machine", async () => {
+  const { waitForReadiness } = await import("./runtime");
+  const cancel = new AbortController();
+  const probe = vi.fn(async () => profileState('{"name":"mc","status":"Unknown"}', "mc"));
+  await expect(waitForReadiness(probe, cancel.signal, () => cancel.abort(), "local machine status"))
+    .rejects.toMatchObject({ name: "AbortError" });
+  expect(probe).toHaveBeenCalledTimes(1);
+});
+
+it("only retries transient Docker probes and does not display raw stderr", async () => {
+  const { dockerInfoError, DockerNotReady } = await import("./docker");
+  const { waitForReadiness } = await import("./runtime");
+  expect(dockerInfoError({ stderr: "dial unix /private/test: connection refused" })).toBeInstanceOf(DockerNotReady);
+  expect(dockerInfoError({ code: "ENOENT" })).not.toBeInstanceOf(DockerNotReady);
+  const denied = dockerInfoError({ stderr: "Cannot connect to the Docker daemon at /private/test: permission denied" });
+  const probe = vi.fn().mockRejectedValue(denied);
+  await expect(waitForReadiness(probe, new AbortController().signal, vi.fn(), "Docker")).rejects.toThrow("access denied");
+  expect(probe).toHaveBeenCalledOnce();
+  expect(denied.message).not.toContain("/private");
+});

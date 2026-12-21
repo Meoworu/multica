@@ -34,6 +34,8 @@ export const REASONS = new Set([
   "agent_blocked",
   "api_invalid_request",
   "resource_binding_invalid",
+  "resource_access_denied",
+  "resource_scope_mismatch",
   "skill_bundle_unavailable",
   "runtime_cli_timeout",
   "environment_prepare_failed",

@@ -1011,6 +1011,8 @@
       "agent_blocked": "Waiting on human input",
       "api_invalid_request": "Rejected by the model API",
       "resource_binding_invalid": "Restore the missing or renamed pack resources and retry",
+      "resource_access_denied": "Check your access to the agent and its resources, then retry.",
+      "resource_scope_mismatch": "This issue does not include the required resource pack. Start a new issue.",
       "skill_bundle_unavailable": "Couldn't download the agent's skills",
       "runtime_cli_timeout": "Local runtime CLI timed out",
       "environment_prepare_failed": "Couldn't prepare the execution environment",

@@ -12,7 +12,7 @@ const shell = vi.hoisted(() => ({
   installationId: undefined as string | undefined,
   events: new Map<string, (event: { preventDefault: () => void }) => void>(),
   legacy: vi.fn(), vmStart: vi.fn(), vmStop: vi.fn(), vmCancel: vi.fn(),
-  exit: vi.fn(),
+  exit: vi.fn(), render: vi.fn(async (_script: string) => {}),
   loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
   saveDialog: vi.fn(),
   showErrorBox: vi.fn(),
@@ -33,7 +33,7 @@ vi.mock("electron", () => ({
   BrowserWindow: class {
     webContents = {
       loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
-      executeJavaScript: vi.fn(async () => {}),
+      executeJavaScript: shell.render,
       setWindowOpenHandler: vi.fn(), getURL: () => shell.currentURL,
       on: (name: string, handler: typeof shell.navigate) => { if (name === "will-navigate") shell.navigate = handler; },
     };
@@ -723,4 +723,20 @@ it.each([true, false])("uses legacy consent only after confirming migration (%s)
     expect(online.saveOnlinePreferences).not.toHaveBeenCalled();
     expect(check).not.toHaveBeenCalled();
   }
+});
+
+it("lets the user retry a failed stop after cancelling a pending startup", async () => {
+  shell.vmStart.mockImplementationOnce(() => new Promise((_, reject) => {
+    shell.vmCancel.mockImplementationOnce(() => reject(new Error("cancel validation")));
+  }));
+  shell.vmStop.mockRejectedValueOnce(new Error("Local machine status is not ready."));
+  await import("./index");
+  await vi.waitFor(() => expect(shell.vmStart).toHaveBeenCalledOnce());
+  const event = { preventDefault: vi.fn() };
+  shell.navigate!(event, "multica-local:cancel");
+  await vi.waitFor(() => expect(shell.render).toHaveBeenLastCalledWith(expect.stringContaining('"Retry Stop"')));
+  shell.navigate!(event, "multica-local:cancel");
+  await vi.waitFor(() => expect(shell.render).toHaveBeenLastCalledWith(expect.stringContaining('"Stopped"')));
+  expect(shell.vmStop).toHaveBeenCalledTimes(2);
+  expect(shell.vmStart).toHaveBeenCalledOnce();
 });

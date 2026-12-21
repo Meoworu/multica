@@ -15,3 +15,12 @@ it("keeps startup actions local and removes private error details", () => {
     expect(status.message).not.toContain("example");
   }
 });
+
+it("distinguishes readiness timeouts without exposing command output", () => {
+  for (const [stage, hint] of [["status", "status"], ["socket", "socket"], ["Docker engine", "Docker"]]) {
+    const failure = startupFailure(new Error("local machine " + stage + " timed out. token=secret"));
+    expect(failure.reason).toBe("timeout");
+    expect(failure.message).toContain(hint);
+    expect(failure.message).not.toContain("secret");
+  }
+});

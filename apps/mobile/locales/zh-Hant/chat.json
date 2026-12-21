@@ -118,6 +118,8 @@
     "agent_blocked": "等待人工輸入",
     "api_invalid_request": "模型 API 拒絕了請求",
     "resource_binding_invalid": "請復原缺失或重新命名的資源後再試",
+    "resource_access_denied": "請確認你有權使用此智慧體及其資源，然後重試。",
+    "resource_scope_mismatch": "目前的任務未綁定所需的資源包，請建立新任務。",
     "skill_bundle_unavailable": "無法下載 AI 代理的 skill",
     "runtime_cli_timeout": "本機執行時 CLI 逾時",
     "environment_prepare_failed": "無法準備執行環境",

@@ -148,10 +148,15 @@ let machineStopped = false;
 let removing = false;
 let stopping: Promise<void> | undefined;
 let phase = "Preparing local workspace";
+const startupEvents: string[] = [];
 function progress(message: string, status = startupStatus(message)) {
   const contents = window?.webContents;
   if (contents?.getURL() === startupURL) {
     void contents.executeJavaScript(renderStatus(status)).catch(() => { /* Window navigated or closed. */ });
+  }
+  if (message !== phase && !message.endsWith("%")) {
+    startupEvents.push(new Date().toISOString() + " " + status.stage + " " + (status.reason ?? message));
+    if (startupEvents.length > 20) startupEvents.shift();
   }
   phase = message;
   window?.setTitle?.("Multica Local — " + message);
@@ -430,7 +435,7 @@ function menu(): void {
       { label: "Diagnostics", click: async () => {
         const events = await daemon?.diagnostics?.read().catch(() => []);
         const recent = events?.slice(-20).map(e => [e.time,e.event,e.reason,e.id,e.attempts,e.code].filter(v => v != null).join(" "));
-        void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: recent?.join("\n") || "No lifecycle events recorded.", detail:manager?.diagnostics.join("\n") });
+        void dialog.showMessageBox({ type: "info", title: "Local Diagnostics", message: recent?.join("\n") || "No lifecycle events recorded.", detail:[...startupEvents, ...(manager?.diagnostics ?? [])].join("\n") });
       } },
       { type: "separator" },
       { label: zh ? "启动时自动检查更新" : "Check for Updates at Startup", type: "checkbox", checked: preferences.updateChecks, click: (item) => {
@@ -550,7 +555,13 @@ function shutdown(): Promise<void> {
     await bootstrap.stop();
     machineStopped = true;
     progress("Stopped");
-  })().finally(() => { stopping = undefined; });
+  })().catch(error => {
+    if (!(error instanceof StopCancelled) && window?.webContents.getURL() === startupURL) {
+      const message = "Shutdown incomplete. The local machine may still be running.";
+      progress(message, { stage: "failed", message, actions: ["retry-stop"] });
+    }
+    throw error;
+  }).finally(() => { stopping = undefined; });
   return stopping;
 }
 
@@ -645,8 +656,13 @@ async function start(): Promise<void> {
     progress(failure.message, failure);
     if (manager?.state === "error") await manager.stop();
     if (!manager || manager.state === "stopped") {
-      await bootstrap.stop();
-      machineStopped = true;
+      try {
+        await bootstrap.stop();
+        machineStopped = true;
+      } catch {
+        // Preserve the original startup failure when cleanup also fails.
+        startupEvents.push(new Date().toISOString() + " Local machine cleanup failed");
+      }
     }
     throw error;
   } finally { starting = undefined; startupSignal = undefined; }
@@ -682,7 +698,7 @@ app.on("before-quit", (event) => {
   void shutdown().then(() => app.exit(0), (error) => {
     exiting = false;
     if (error instanceof StopCancelled) return;
-    progress("Shutdown incomplete. Retry Stop or Quit.");
+    if (window?.webContents.getURL() !== startupURL) progress("Shutdown incomplete. Retry Stop or Quit.");
     showError(error);
   });
 });

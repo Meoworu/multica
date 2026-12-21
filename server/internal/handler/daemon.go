@@ -3330,8 +3330,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	resources, resourceErr := h.resourcesForDelivery(r, runtime, *task)
 	if resourceErr != nil {
-		if errors.Is(resourceErr, service.ErrResourceScope) || errors.Is(resourceErr, service.ErrResourceAccess) || errors.Is(resourceErr, errResourceDaemon) {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, resourceErr.Error(), taskfailure.ReasonRuntimeAccessDenied, "resource_delivery_unavailable", http.StatusConflict, resourceErr.Error())
+		if reason := resourceDeliveryFailure(resourceErr); reason != "" {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, resourceErr.Error(), reason, "resource_delivery_unavailable", http.StatusConflict, resourceErr.Error())
 		}
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, resourceErr)
 	}
@@ -5004,9 +5004,22 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 
 var errResourceDaemon = errors.New("upgrade your Local daemon to use isolated subscription skills with Codex or Claude")
 
+func resourceDeliveryFailure(err error) taskfailure.Reason {
+	switch {
+	case errors.Is(err, service.ErrResourceScope):
+		return taskfailure.ReasonResourceScopeMismatch
+	case errors.Is(err, service.ErrResourceAccess):
+		return taskfailure.ReasonResourceAccessDenied
+	case errors.Is(err, errResourceDaemon):
+		return taskfailure.ReasonAgentMissingConfig
+	default:
+		return ""
+	}
+}
+
 func (h *Handler) resourcesForDelivery(r *http.Request, runtime db.AgentRuntime, task db.AgentTaskQueue) (service.TaskResources, error) {
 	resources, err := h.TaskService.TaskResources(r.Context(), runtime.WorkspaceID, task)
-	if err != nil || (!resources.ManagedQuickCreate && resources.Agent == nil && resources.Squad == nil && len(resources.Skills) == 0) {
+	if err != nil || (!resources.ManagedWithoutIssue && resources.Agent == nil && resources.Squad == nil && len(resources.Skills) == 0) {
 		return resources, err
 	}
 	if !requestHasClientCapability(r, protocol.DaemonCapabilityResourceSnapshotsV1) || runtime.RuntimeMode != "local" || (runtime.Provider != "codex" && runtime.Provider != "claude") {

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { lstat, readFile, realpath, rm, symlink } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { assertNoBackups } from "./removal";
 import { installation, privateDir, exists } from "./installation";
-import { LocalDocker } from "./docker";
+import { DockerNotReady, LocalDocker } from "./docker";
 import { writePrivateJSON } from "./config";
 
 const execute = promisify(execFile);
@@ -22,12 +23,40 @@ export function runtimeArgs(profile: string, shared: string, disk: string | unde
     // Resolve Lima's bootstrap hostname locally even when the host DNS is offline.
     ...(fresh ? ["--dns-host", "lima-colima-" + profile + "=127.0.1.1", "--cpu", "2", "--disk", "30", "--memory", "4"] : [])];
 }
+class MachinePending extends Error {}
+
 export function profileState(output: string, profile: string) {
   if (!output.trim()) return "absent";
   const item: unknown = JSON.parse(output);
-  if (!item || typeof item !== "object" || !("name" in item) || item.name !== profile || !("status" in item) ||
-    (item.status !== "Running" && item.status !== "Stopped")) throw new Error("Unrecognized local machine. Check ownership before retrying.");
+  if (!item || typeof item !== "object" || !("name" in item) || item.name !== profile)
+    throw new Error("Unexpected local machine name. Check ownership before retrying.");
+  if (!("status" in item) || typeof item.status !== "string")
+    throw new Error("Invalid local machine status.");
+  if (item.status !== "Running" && item.status !== "Stopped")
+    throw new MachinePending("Local machine status is not ready.");
   return item.status;
+}
+
+export async function waitForReadiness<T>(
+  probe: (signal: AbortSignal) => Promise<T>, cancel: AbortSignal,
+  progress: (message: string) => void, label: string,
+) {
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(30_000)]);
+  for (;;) {
+    try {
+      signal.throwIfAborted();
+      return await probe(signal);
+    } catch (error) {
+      cancel.throwIfAborted();
+      if (signal.aborted) throw new Error(label + " timed out.");
+      if (!(error instanceof MachinePending || error instanceof DockerNotReady)) throw error;
+      progress("Waiting for " + label);
+      await delay(2000, undefined, { signal }).catch(() => {
+        cancel.throwIfAborted();
+        throw new Error(label + " timed out.");
+      });
+    }
+  }
 }
 
 export async function startMachine(
@@ -92,13 +121,25 @@ export async function createRuntime(base: string, tools: string) {
   return {
     stop, state, home, installationId: owner.id,
     async start(prepare: () => Promise<string>, cancel: AbortSignal, progress: (message: string) => void) {
-      const current = profileState(await run(["list", "--json"], cancel), profile);
+      let seen = false;
+      const current = await waitForReadiness(async signal => {
+        const output = await run(["list", "--json"], signal);
+        if (seen && !output) throw new Error("Local machine disappeared. Check ownership before retrying.");
+        seen = true;
+        return profileState(output, profile);
+      }, cancel, progress, "local machine status");
       const signal = await startMachine(current, prepare, async (disk, deadline) => {
         progress("Starting the dedicated local machine");
         await run(runtimeArgs(profile, shared, disk, current === "absent"), deadline);
       }, cancel);
       signal.throwIfAborted();
-      if (!(await lstat(socket)).isSocket() || await realpath(socket) !== socket) throw new Error("Invalid private engine socket.");
+      await waitForReadiness(async () => {
+        const entry = await lstat(socket).catch(error => {
+          if (error.code === "ENOENT") throw new MachinePending();
+          throw error;
+        });
+        if (!entry.isSocket() || await realpath(socket) !== socket) throw new Error("Invalid private engine socket.");
+      }, signal, progress, "local machine socket");
       const address = "unix://" + socket;
       const inspect = ["context", "inspect", docker.context, "--format", "{{.Endpoints.docker.Host}}"];
       let host;
@@ -108,7 +149,8 @@ export async function createRuntime(base: string, tools: string) {
         host = await docker.run(inspect, 10_000, signal);
       }
       if (host !== address) throw new Error("Refusing an unrelated Docker context.");
-      const arch = await docker.run(["info", "--format", "{{.OSType}}/{{.Architecture}}"], 15_000, signal);
+      const arch = await waitForReadiness(deadline =>
+        docker.run(["info", "--format", "{{.OSType}}/{{.Architecture}}"], 5000, deadline), signal, progress, "local machine Docker engine");
       if (!["linux/aarch64", "linux/arm64"].includes(arch)) throw new Error("Local machine must run Linux ARM64.");
       await docker.run(["compose", "version"], 10_000, signal);
       await owner.phase("ready");

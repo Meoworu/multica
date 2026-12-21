@@ -838,6 +838,8 @@
       "agent_blocked": "사용자 입력 대기 중",
       "api_invalid_request": "모델 API에서 요청을 거부함",
       "resource_binding_invalid": "누락되거나 이름이 변경된 리소스를 복원한 후 다시 시도하세요",
+      "resource_access_denied": "에이전트와 리소스에 대한 접근 권한을 확인한 후 다시 시도하세요.",
+      "resource_scope_mismatch": "이 작업에 필요한 리소스 팩이 없습니다. 새 작업을 만드세요.",
       "skill_bundle_unavailable": "에이전트 스킬을 다운로드할 수 없음",
       "runtime_cli_timeout": "로컬 런타임 CLI 시간 초과",
       "environment_prepare_failed": "실행 환경을 준비하지 못함",

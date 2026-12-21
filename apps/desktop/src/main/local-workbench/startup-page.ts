@@ -35,12 +35,18 @@ export function startupFailure(error: unknown): StartupStatus {
     : /reinstall|runtime package|runtime.json|release.json/i.test(detail) ? "package"
     : /ownership|owner.json/i.test(detail) ? "ownership"
     : /timeout|timed out/i.test(detail) ? "timeout" : "startup";
+  const timeout = /local machine status timed out/i.test(detail) ? "Local machine status did not settle. Retry startup."
+    : /local machine socket timed out/i.test(detail) ? "Docker socket is unavailable. Retry startup."
+    : /local machine Docker engine timed out/i.test(detail) ? "Docker did not respond in time. Retry startup."
+    : /machine/i.test(detail) ? "Local machine timed out. Retry startup." : "Local services timed out. Retry startup.";
   const messages = {
     space: "Free up space for the local image and retry.",
     package: "The local package is missing or damaged. Reinstall the complete Multica Local package.",
     ownership: "Cannot confirm ownership. Check the original installation before retrying.",
-    timeout: /machine/i.test(detail) ? "Local machine timed out. Retry startup." : "Local services timed out. Retry startup.",
-    startup: "Startup incomplete. Check permissions, virtualization and free space, then retry.",
+    timeout,
+    startup: /^Docker access denied/.test(detail) ? "Docker access denied. Check local permissions."
+      : /^Docker engine check failed/.test(detail) ? "Docker engine check failed. Check the local runtime installation."
+      : "Startup incomplete. Check permissions, virtualization and free space, then retry.",
   };
   return { stage: "failed", reason, message: messages[reason], actions: ["retry"] };
 }
@@ -49,7 +55,8 @@ export function renderStatus(status: StartupStatus) {
   const percent = status.message.match(/(\d+)%$/)?.[1];
   return `if (location.href === ${JSON.stringify(startupURL)}) {
     document.querySelector("p").textContent = ${JSON.stringify(status.message)};
-    document.querySelector("#cancel").hidden = ${!status.actions.includes("cancel")};
+    document.querySelector("#cancel").hidden = ${!status.actions.includes("cancel") && !status.actions.includes("retry-stop")};
+    document.querySelector("#cancel").textContent = ${JSON.stringify(status.actions.includes("retry-stop") ? "Retry Stop" : "Cancel")};
     document.querySelector("#retry").hidden = ${!status.actions.includes("retry")};
     const bar = document.querySelector("progress");
     bar.hidden = ${!status.actions.includes("cancel")};

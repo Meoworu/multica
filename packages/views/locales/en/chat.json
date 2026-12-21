@@ -82,6 +82,8 @@
       "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",
       "manual": "This reply was cancelled.",
       "resource_binding_invalid": "Restore the missing or renamed pack resources and retry",
+      "resource_access_denied": "Check your access to the agent and its resources, then retry.",
+      "resource_scope_mismatch": "This issue does not include the required resource pack. Start a new issue.",
       "skill_bundle_unavailable": "The agent's skills couldn't be downloaded, so it never got started. This is usually a connection problem — please try again.",
       "runtime_cli_timeout": "The local OpenClaw CLI timed out before answering. Check your local OpenClaw CLI setup or raise MULTICA_OPENCLAW_CLI_TIMEOUT before retrying.",
       "environment_prepare_failed": "The machine running the agent couldn't set this run up, so it never started. The error below says what failed there — often disk space, a permission, a folder still in use, or a local config that couldn't be read. It isn't the agent or the model provider.",

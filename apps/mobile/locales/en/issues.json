@@ -328,6 +328,8 @@
       "agent_blocked": "Needs input",
       "api_invalid_request": "Request rejected",
       "resource_binding_invalid": "Restore the missing or renamed pack resources and retry",
+      "resource_access_denied": "Check your access to the agent and its resources, then retry.",
+      "resource_scope_mismatch": "This issue does not include the required resource pack. Start a new issue.",
       "skill_bundle_unavailable": "Skill download failed",
       "runtime_cli_timeout": "Runtime CLI timeout",
       "environment_prepare_failed": "Environment setup failed",

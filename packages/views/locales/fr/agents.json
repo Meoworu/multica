@@ -1011,6 +1011,8 @@
       "agent_blocked": "En attente d'une réponse humaine",
       "api_invalid_request": "Rejetée par l'API du modèle",
       "resource_binding_invalid": "Restaurez les ressources manquantes ou renommées et réessayez",
+      "resource_access_denied": "Vérifiez votre accès à l’agent et à ses ressources, puis réessayez.",
+      "resource_scope_mismatch": "Cette tâche ne contient pas le pack de ressources requis. Créez une nouvelle tâche.",
       "skill_bundle_unavailable": "Impossible de télécharger les skills de l'agent",
       "runtime_cli_timeout": "Délai du CLI du runtime local dépassé",
       "environment_prepare_failed": "Impossible de préparer l'environnement d'exécution",

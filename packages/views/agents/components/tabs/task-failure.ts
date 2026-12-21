@@ -20,6 +20,8 @@ export const FAILURE_REASON_I18N_KEYS = {
   agent_blocked: "agent_blocked",
   api_invalid_request: "api_invalid_request",
   resource_binding_invalid: "resource_binding_invalid",
+  resource_access_denied: "resource_access_denied",
+  resource_scope_mismatch: "resource_scope_mismatch",
   skill_bundle_unavailable: "skill_bundle_unavailable",
   runtime_cli_timeout: "runtime_cli_timeout",
   environment_prepare_failed: "environment_prepare_failed",

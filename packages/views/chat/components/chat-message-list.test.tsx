@@ -1343,6 +1343,15 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
     expect(screen.queryByText(FALLBACK)).not.toBeInTheDocument();
   });
 
+  it.each(["resource_access_denied", "resource_scope_mismatch", "resource_binding_invalid"] as const)(
+    "renders the matching recovery message for %s",
+    async (reason) => {
+      renderFailure(reason);
+      expect(await screen.findByText(enChat.message_list.failure[reason])).toBeInTheDocument();
+      expect(screen.queryByText(enChat.message_list.failure.runtime_access_denied)).not.toBeInTheDocument();
+    },
+  );
+
   it("renders dedicated recovery copy for persisted runtime access denial", async () => {
     renderFailure("runtime_access_denied");
     expect(
