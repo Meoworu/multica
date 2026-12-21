@@ -13,9 +13,11 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// These are the installed Web/Desktop consumer's literal accepted buckets,
-// deliberately independent of the server's current category constants.
-var installedStatusBuckets = []string{"backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"}
+// Pin the local status keys independently of the production catalog.
+var localStatusBuckets = []string{
+	"backlog", "todo", "in_progress", "in_review", "awaiting_confirmation",
+	"pending_self_test", "blocked", "done", "cancelled",
+}
 
 // Historical storage matrices are exercised by TestStatusCategoryContractUpgradePaths.
 // API assertions here run against the fully migrated production schema.
@@ -26,18 +28,19 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 			suffix := uuid.NewString()[:8]
 			expectedWire := map[string]string{}
 			expectedLifecycle := map[string]string{}
-			for i, old := range installedStatusBuckets {
-				category, _ := issuestatus.CategoryForBehavior(old)
+			for i, builtin := range localStatusBuckets {
+				category, _ := issuestatus.CategoryForBehavior(builtin)
 				stored := category
 				key := fmt.Sprintf("compat_%s_%d", suffix, i)
 				cols := testutil.Cols{"workspace_id": testWorkspaceID, "key": key, "name": key, "category": stored, "color": "#123456"}
-				if old == "cancelled" {
+				if builtin == "cancelled" {
 					cols["archived_at"] = testutil.Raw("now()")
 				}
 				dbfx.Insert(t, "issue_status", cols)
-				for _, status := range []string{key, old} {
+				expectedWire[builtin] = builtin
+				expectedWire[key] = issuestatus.WireCategory(key, category)
+				for _, status := range []string{key, builtin} {
 					dbfx.Issue(t, status, testutil.Cols{"status": status, "project_id": project})
-					expectedWire[status] = issuestatus.WireCategory(status, category)
 					expectedLifecycle[status] = category
 				}
 				keys, err := issuestatus.ExpandCategories(context.Background(), testHandler.Queries, parseUUID(testWorkspaceID), []string{category})
@@ -58,8 +61,8 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 					testutil.Call(t, testHandler.ListIssueTableGroups, newRequest(http.MethodPost, "/api/issues/table/groups", issueTableGroupsRequest{
 						Query: query, Group: spec, Page: issueTablePageRequest{Limit: 100},
 					})).Want(http.StatusOK).JSON(&groups)
-					if groups.Total != 14 {
-						t.Fatalf("total=%d, want 14", groups.Total)
+					if groups.Total != int64(len(expectedWire)) {
+						t.Fatalf("total=%d, want %d", groups.Total, len(expectedWire))
 					}
 					cells := groups.Groups
 					if spec.Kind == "compound" {
@@ -71,8 +74,8 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 					seen := map[string]bool{}
 					for _, cell := range cells {
 						legacy := spec.Kind != "status" && spec.CategoryFormat == ""
-						if legacy && !slices.Contains(installedStatusBuckets, cell.Value.Status) {
-							t.Fatalf("installed consumer hides %q", cell.Value.Status)
+						if legacy && !slices.Contains(localStatusBuckets, cell.Value.Status) {
+							t.Fatalf("unexpected status bucket %q", cell.Value.Status)
 						}
 						var cursor *string
 						var count int64
@@ -113,19 +116,20 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 							t.Fatalf("bucket %s: header=%d rows=%d", cell.Value.Status, cell.Count, count)
 						}
 					}
-					if len(seen) != 14 {
-						t.Fatalf("visible cards=%d, want 14", len(seen))
+					if len(seen) != len(expectedWire) {
+						t.Fatalf("visible cards=%d, want %d", len(seen), len(expectedWire))
 					}
 				})
 			}
-			// A legacy client can show only In Review: it must not acquire the
-			// In Progress/Blocked cards merely because all share lifecycle Started.
-			var filtered issueTableGroupsResponse
-			testutil.Call(t, testHandler.ListIssueTableGroups, newRequest(http.MethodPost, "/api/issues/table/groups", issueTableGroupsRequest{
-				Query: query, Group: issueTableGroupSpec{Kind: "compound", Primary: "project", Secondary: "status_category", SecondaryValues: []string{"in_review"}}, Page: issueTablePageRequest{Limit: 1},
-			})).Want(http.StatusOK).JSON(&filtered)
-			if filtered.Total != 1 {
-				t.Fatalf("visible In Review cards=%d, want 1", filtered.Total)
+			// Each built-in review and acceptance bucket must keep its own card.
+			for _, bucket := range []string{"in_review", "awaiting_confirmation", "pending_self_test"} {
+				var filtered issueTableGroupsResponse
+				testutil.Call(t, testHandler.ListIssueTableGroups, newRequest(http.MethodPost, "/api/issues/table/groups", issueTableGroupsRequest{
+					Query: query, Group: issueTableGroupSpec{Kind: "compound", Primary: "project", Secondary: "status_category", SecondaryValues: []string{bucket}}, Page: issueTablePageRequest{Limit: 1},
+				})).Want(http.StatusOK).JSON(&filtered)
+				if filtered.Total != 1 {
+					t.Fatalf("visible %s cards=%d, want 1", bucket, filtered.Total)
+				}
 			}
 		})
 	}
@@ -175,10 +179,10 @@ func TestStatusCompatibilityCatalogWritesAndTenantIsolation(t *testing.T) {
 }
 
 func TestStatusCompatibilityGCAfterContract(t *testing.T) {
-	for _, old := range installedStatusBuckets {
-		category, _ := issuestatus.CategoryForBehavior(old)
+	for _, builtin := range localStatusBuckets {
+		category, _ := issuestatus.CategoryForBehavior(builtin)
 		for _, stored := range []string{category} {
-			t.Run(old+"/"+stored, func(t *testing.T) {
+			t.Run(builtin+"/"+stored, func(t *testing.T) {
 				key := "gc_" + uuid.NewString()[:8]
 				dbfx.Insert(t, "issue_status", testutil.Cols{"workspace_id": testWorkspaceID, "key": key, "name": key, "category": stored, "color": "#123456"})
 				id := dbfx.Issue(t, key, testutil.Cols{"status": key})
