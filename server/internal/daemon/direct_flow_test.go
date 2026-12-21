@@ -28,9 +28,9 @@ func directFiles(t *testing.T, root, branch string) {
 	file := prefix + "materials/screen.png"
 	fakeDirectMember(t, root, file, "fixture screenshot")
 	manifest := prefix + "materials/manifest.json"
-	put(manifest, map[string]any{"pmo": "FD-7", "materials": []map[string]string{{"path": file, "role": "primary", "status": "ready", "sha256": demandDigest([]byte("fixture screenshot"))}}})
+	put(manifest, map[string]any{"pmo": "FD-7", "ui": map[string]string{"status": "not-applicable"}, "materials": []map[string]string{{"origin": "local", "path": file, "role": "primary", "status": "ready", "sha256": demandDigest([]byte("fixture screenshot"))}}})
 	sum, _ := demandFileHash(filepath.Join(root, manifest))
-	put(run+"materials.json", map[string]any{"usable": true, "pmo": "FD-7", "runId": fixtureRun, "manifestDigest": sum, "sourceManifestPath": manifest})
+	put(run+"materials.json", map[string]any{"ui": map[string]string{"status": "not-applicable"}, "usable": true, "pmo": "FD-7", "runId": fixtureRun, "manifestDigest": sum, "sourceManifestPath": manifest})
 }
 
 func TestDirectHandoff(t *testing.T) {
@@ -82,6 +82,9 @@ func TestDirectHandoff(t *testing.T) {
 						t.Fatal(got, env)
 					}
 					if role == "materials" {
+						if env["QSPEC_QUESTION_FILE"] == "" {
+							t.Fatal("missing material question path")
+						}
 						if env["QSPEC_MULTICA_RUN"] != "new" {
 							t.Fatal(env)
 						}

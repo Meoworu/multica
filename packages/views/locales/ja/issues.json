@@ -1,5 +1,9 @@
 {
   "demand": {
+    "replyHere": "回答して再開",
+    "techDoc": "技術文書の URL（任意）",
+    "replaceTechDoc": "技術文書を差し替える",
+    "withdrawTechDoc": "技術文書を外して PRD を使用",
     "attachment": "添付リンク（任意）",
     "startTest": "Start manual verification (confirm backend deployment to test)",
     "later": "Test later",

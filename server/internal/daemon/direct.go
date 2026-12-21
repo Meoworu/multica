@@ -27,6 +27,8 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		status, reason := "completed", ""
 		if err != nil || res.Status == "failed" || res.Status == "cancelled" {
 			status, reason = "failed", "member_failed"
+			delete(evidence, "question")
+			delete(evidence, "material_attempt")
 			if err != nil && demandRemoteName.MatchString(err.Error()) {
 				reason = err.Error()
 			}
@@ -44,7 +46,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if e != nil {
 		return res, e
 	}
-	w = &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch, PMO: c.PMO, Issue: c.IssueID}, RunID: c.RunID}
+	w = &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch, PMO: c.PMO, Issue: c.IssueID}, RunID: c.RunID, TechDocURL: c.TechDocURL, SourceRevision: c.SourceRevision}
 	if c.Command == protocol.DemandDeliver {
 		if _, e = d.startTaskWithIntent(ctx, t); e != nil {
 			return res, e
@@ -69,7 +71,27 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if (c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review") && !demandHex.MatchString(c.PreviousTree) {
 		return res, errCandidate
 	}
-	if c.RoleKey == "manual-test" && !w.reviewedInputs(c.ReviewedSpec, c.ReviewedBaseline) {
+	writer := c.RoleKey == "developer" || c.RoleKey == "senior"
+	var originalCriteria string
+	if writer || c.RoleKey == "review" {
+		if w.UI.State != "" {
+			originalCriteria, e = demandFileHash(filepath.Join(w.Tree, w.FeatureRel, "acceptance-items.json"))
+			if e != nil || w.checkCriteria() != nil {
+				return res, errCandidate
+			}
+		}
+	}
+	var reviewed string
+	if c.RoleKey == "review" {
+		reviewed, e = w.designDigest()
+		if e != nil {
+			return res, e
+		}
+	}
+	if c.RoleKey == "ui-test" && !w.uiReviewValid(c) {
+		return res, errCandidate
+	}
+	if c.RoleKey == "manual-test" && (!w.reviewedInputs(c.ReviewedSpec, c.ReviewedBaseline) || !w.designUnchanged(c.ReviewedDesign)) {
 		return res, errCandidate
 	}
 	if c.PreviousTree != "" {
@@ -84,13 +106,34 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		}
 	}
 	if c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review" {
-		env["QSPEC_AGENT_ROLE"] = c.RoleKey
 		env["QSPEC_ACCEPTANCE_TASK"] = c.TaskID
 		env["REVIEWED_HEAD"] = head
 		env["REVIEWED_CANDIDATE_TREE"] = c.PreviousTree
 	}
-	if c.RoleKey == "product" || c.RoleKey == "planning" {
-		env["QSPEC_QUESTION_FILE"] = filepath.Join(w.runDir(), "question-"+c.TaskID+".txt")
+	env["QSPEC_AGENT_ROLE"] = c.RoleKey
+	env["QSPEC_AGENT_TASK"] = c.TaskID
+	env["QSPEC_QUESTION_ID"] = c.QuestionID
+	env["QSPEC_USER_ANSWER"] = ""
+	env["QSPEC_TECH_DOC_URL"] = ""
+	if c.RoleKey == "materials" {
+		env["QSPEC_TECH_DOC_URL"] = c.TechDocURL
+		if c.SourceRevision > 0 {
+			env["QSPEC_SOURCE_REVISION"] = fmt.Sprint(c.SourceRevision)
+		}
+	}
+	if c.RoleKey == "product" || c.RoleKey == "planning" || c.RoleKey == "materials" {
+		if filepath.Base(c.TaskID) != c.TaskID || c.TaskID == "" {
+			return res, errRun
+		}
+		dir := w.runDir()
+		if w.RunID == "" {
+			dir = filepath.Join(w.Tree, w.FeatureRel)
+		}
+		path := filepath.Join(dir, "question-"+c.TaskID+".txt")
+		if _, e := os.Lstat(path); !os.IsNotExist(e) {
+			return res, errRun
+		}
+		env["QSPEC_QUESTION_FILE"] = path
 		if c.Answer != "" {
 			env["QSPEC_USER_ANSWER"] = c.Answer
 		}
@@ -114,9 +157,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if e = w.reconcileRun(c); e != nil {
 		return res, e
 	}
-	if w.materials() != nil {
-		return res, errRun
-	}
+
 	if e = w.memberCandidate(ctx, c, evidence); e != nil {
 		return res, e
 	}
@@ -129,7 +170,44 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			if err != nil || len(b) > 8192 || strings.TrimSpace(string(b)) == "" {
 				return res, errRun
 			}
+			if c.RoleKey == "materials" {
+				if c.Phase != "materials" || (c.PreviousTree == "" && evidence["diff"] != "") || (c.PreviousTree != "" && evidence["tree"] != c.PreviousTree) {
+					return res, errCandidate
+				}
+				digest, e := w.waitingMaterial(string(b))
+				if e != nil {
+					return res, e
+				}
+				evidence["material_attempt"] = digest
+				evidence["question"] = string(b)
+				return res, nil
+			}
 			evidence["question"] = string(b)
+		}
+	}
+	previousManifest := w.MaterialDigest
+	if w.materials() != nil || c.RoleKey != "materials" && previousManifest != w.MaterialDigest {
+		return res, errRun
+	}
+	if c.RoleKey == "planning" && evidence["question"] == nil && w.checkCriteria() != nil {
+		return res, errCandidate
+	}
+	if originalCriteria != "" {
+		current, e := demandFileHash(filepath.Join(w.Tree, w.FeatureRel, "acceptance-items.json"))
+		if e != nil || current != originalCriteria {
+			return res, errCandidate
+		}
+	}
+	if writer && w.checkWriter(ctx, c, evidence["tree"].(string)) != nil {
+		return res, errCandidate
+	}
+	if c.RoleKey == "ui-test" && !w.uiReviewValid(c) {
+		return res, errCandidate
+	}
+	if c.RoleKey == "review" {
+		after, e := w.designDigest()
+		if e != nil || after != reviewed {
+			return res, errCandidate
 		}
 	}
 	return res, w.manualEvidence(c, evidence)

@@ -6,6 +6,8 @@ import (
 
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -67,15 +69,18 @@ func (w *demandWorkspace) reconcileRun(c *protocol.DemandContext) error {
 // state.json and the verified checkout are authoritative for the root.
 func (w *demandWorkspace) materials() error {
 	type item struct {
-		Status, Path, SHA256, Role, Kind string
-		Required                         bool
-		Decision                         struct{ Reason string }
+		Status, Path, SHA256, Role, Kind, Origin, Source string
+		Required                                         bool
+		Roles                                            []struct{ Origin, Role string }
+		Decision                                         struct{ Reason string }
 	}
 	type manifest struct {
 		RunID, PMO, Revision, ManifestDigest, SourceManifestPath, Directory, FeatureDirectory string
 		Usable                                                                                bool
 		Materials, ImageAssets                                                                []item
-		UI                                                                                    item
+		UI                                                                                    materialUI
+		SourceRevision                                                                        string
+		Blockers                                                                              []any
 	}
 	var m, src manifest
 	if demandRead(filepath.Join(w.runDir(), "materials.json"), &m) != nil || !m.Usable || m.RunID != w.RunID || m.PMO != w.PMO ||
@@ -106,8 +111,28 @@ func (w *demandWorkspace) materials() error {
 		demandRead(filepath.Join(w.Tree, m.SourceManifestPath), &src) != nil || src.PMO != w.PMO || src.Revision != m.Revision || len(src.Materials) == 0 {
 		return errRun
 	}
-	primary := false
-	for _, i := range append(append(src.Materials, src.ImageAssets...), src.UI) {
+	local := len(src.Materials) == 1 && src.Materials[0].Origin == "local"
+	if len(src.Blockers) != 0 || len(m.Blockers) != 0 || !reflect.DeepEqual(src.UI, m.UI) || src.UI.verify(prefix, local, check) != nil {
+		return errRun
+	}
+	if !local && (src.RunID != w.RunID || m.Revision == "" || !reflect.DeepEqual(src.Materials, m.Materials) || w.SourceRevision > 0 && src.SourceRevision != strconv.FormatInt(w.SourceRevision, 10)) {
+		return errRun
+	}
+	if local && w.SourceRevision > 0 {
+		return errRun
+	}
+	primary, prd := false, local
+	for _, doc := range src.Materials {
+		if doc.Origin == "pmo-prd" || doc.Origin == "pmo-lookup" && doc.Source == "get_lark_url" {
+			prd = doc.Required || doc.Status == "ready"
+		}
+		for _, role := range doc.Roles {
+			if doc.Required && role.Origin == "pmo-prd" && role.Role == "supplemental" {
+				prd = true
+			}
+		}
+	}
+	for _, i := range append(src.Materials, src.ImageAssets...) {
 		if i.Status == "skipped" || i.Status == "skipped-with-reason" {
 			if strings.TrimSpace(i.Decision.Reason) == "" {
 				return errRun
@@ -121,20 +146,26 @@ func (w *demandWorkspace) materials() error {
 			return errRun
 		}
 		if i.Role == "primary" && i.Kind != "lookup" && i.Status == "ready" {
+			if w.TechDocURL != "" && (i.Origin != "tech-doc" || i.Source != w.TechDocURL) || w.TechDocURL == "" && i.Origin == "tech-doc" {
+				return errRun
+			}
 			primary = true
 		}
 	}
-	if !primary {
+	if !primary || !prd {
 		return errRun
 	}
 	for _, name := range []string{"current", "latest-attempt", "current-tech-doc-only", "latest-attempt-tech-doc-only"} {
 		rel := base + name + ".json"
 		path := filepath.Join(w.Tree, rel)
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			if !local && name == "latest-attempt" {
+				return errRun
+			}
 			continue
 		}
 		var index manifest
-		if demandRead(path, &index) != nil || index.RunID != w.RunID || index.PMO != w.PMO || index.Revision != m.Revision || index.ManifestDigest != m.ManifestDigest {
+		if demandRead(path, &index) != nil || !index.Usable || index.RunID != w.RunID || index.PMO != w.PMO || index.Revision != m.Revision || index.ManifestDigest != m.ManifestDigest {
 			return errRun
 		}
 		h, err := demandFileHash(path)
@@ -144,6 +175,8 @@ func (w *demandWorkspace) materials() error {
 		files[rel] = h
 	}
 	w.Materials = files
+	w.UI = src.UI
+	w.MaterialDigest = m.ManifestDigest
 	return nil
 }
 

@@ -2152,7 +2152,7 @@ func isNoteComment(content string) bool {
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
-	if isNoteComment(comment.Content) {
+	if isNoteComment(comment.Content) || h.TaskService.WaitingForDemandAnswer(ctx, issue) {
 		return nil, false
 	}
 	handoffPlan := &squadHandoffPlan{}
@@ -2164,6 +2164,18 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
+	if handoffPlan.author != nil && handoffPlan.author.isLeader && len(triggers) == 1 && len(targets) == 1 && triggers[0].Source == commentTriggerSourceMentionAgent {
+		agent := triggers[0].Agent.ID
+		if handled, err := h.TaskService.StartDelegatedDemand(ctx, issue, comment, agent); handled {
+			result := commentEnqueueResult{status: DispatchQueued, reason: ReasonQueued}
+			if err != nil {
+				result = commentEnqueueResult{status: DispatchBlocked, reason: commentEnqueueFailureReason(err)}
+			}
+			enqueued := map[string]commentEnqueueResult{uuidToString(agent): result}
+			h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
+			return commentTriggerOutcomes(targets, enqueued), false
+		}
+	}
 	triggers, steered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, triggers, steer)
 	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, triggers)
 	for agentID, result := range steered {

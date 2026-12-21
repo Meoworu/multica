@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -37,10 +38,13 @@ func directInput(title, note string) (protocol.Development, error) {
 	}
 	for _, m := range directJSON.FindAllStringSubmatch(note, -1) {
 		var x protocol.Development
-		if json.Unmarshal([]byte(m[1]), &x) != nil || x.PMO == "" || v.PMO != "" && x.PMO != v.PMO || v.Branch != "" && x.Branch != "" && v.Branch != x.Branch {
+		if !uniqueJSON([]byte(m[1]), &x) || v.TechDocURL != "" && x.TechDocURL != "" && v.TechDocURL != x.TechDocURL || x.PMO == "" || v.PMO != "" && x.PMO != v.PMO || v.Branch != "" && x.Branch != "" && v.Branch != x.Branch {
 			return empty, ErrDemandInvalid
 		}
 		v.PMO = x.PMO
+		if x.TechDocURL != "" {
+			v.TechDocURL = x.TechDocURL
+		}
 		if x.Branch != "" {
 			v.Branch = x.Branch
 		}
@@ -48,6 +52,10 @@ func directInput(title, note string) (protocol.Development, error) {
 	return normalizeDevelopment(v)
 }
 func normalizeDevelopment(v protocol.Development) (protocol.Development, error) {
+	v.TechDocURL = strings.TrimSpace(v.TechDocURL)
+	if !validTechnicalSource(v.TechDocURL) {
+		return protocol.Development{}, ErrDemandInvalid
+	}
 	v.Branch = strings.TrimSpace(v.Branch)
 	if v.Branch == "" {
 		v.Branch = v.PMO
@@ -110,7 +118,7 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 		if d.WorkflowVersion != "direct" || d.ProjectID != i.ProjectID || d.ResourceID != rid || d.SubscriptionID != sub {
 			return ErrDemandConflict
 		}
-		if manual.PMO != d.PMO || manual.Branch != d.Branch {
+		if manual.PMO != d.PMO || manual.Branch != d.Branch || manual.TechDocURL != "" && manual.TechDocURL != d.State.TechDocURL {
 			return ErrDemandConflict
 		}
 		return nil
@@ -131,7 +139,7 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 		return ErrDemandForbidden
 	}
 	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, demandState{Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i)})
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, demandState{Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1})
 	if e != nil {
 		return e
 	}
@@ -169,6 +177,9 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		return nil, ErrDemandForbidden
 	}
 	if !control {
+		if d.State.Answer != "" && (d.State.Agent != t.AgentID || d.Phase != role) {
+			return nil, ErrDemandConflict
+		}
 		if d.Status == "deferred" {
 			if role != "manual-test" || d.State.Manual == nil || d.State.Review == nil || d.State.Review.Verdict != "PASS" {
 				return nil, ErrDemandForbidden
@@ -213,10 +224,14 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	}
 	c := &protocol.DemandContext{RecoverWrites: recoverWrites, Direct: true, Version: protocol.DemandVersion, Command: protocol.DemandExecute, TaskID: util.UUIDToString(t.ID), IssueID: util.UUIDToString(d.IssueID), WorkspaceID: util.UUIDToString(d.WorkspaceID), ProjectID: util.UUIDToString(d.ProjectID), DemandID: util.UUIDToString(d.ID), ResourceID: util.UUIDToString(d.ResourceID), DaemonID: device, Branch: d.Branch, PMO: d.PMO, RunID: util.UUIDToString(d.RunID), BaseSHA: d.BaseSHA, Epoch: d.Epoch, Revision: d.Revision, Phase: d.Phase, RoleKey: role, Choice: d.State.Choice, OldRun: d.State.OldRun, OldIssue: d.State.OldIssue, PreviousTree: d.State.CandidateTree}
 	c.BlockedCount = d.State.Blocks
-	if role == "manual-test" && d.State.Review != nil {
+	if (role == "manual-test" || role == "ui-test" || control) && d.State.Review != nil {
+		c.ReviewedDesign = d.State.Review.DesignDigest
 		c.ReviewedSpec = d.State.Review.SpecDigest
 		c.ReviewedBaseline = d.State.Review.BaselineDigest
 	}
+	c.TechDocURL = d.State.TechDocURL
+	c.SourceRevision = d.State.SourceRevision
+	c.QuestionID = d.State.QuestionID
 	c.Answer = d.State.Answer
 	if m := d.State.Manual; m != nil && m.Repairing {
 		c.Feedback = m.Feedback
@@ -245,8 +260,12 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	if d.TaskID != task || r.Epoch != d.Epoch || r.Phase != d.Phase {
 		return ErrDemandConflict
 	}
+	var questionEvent *events.Event
 	var ev protocol.DirectEvidence
 	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
+		return ErrDemandInvalid
+	}
+	if ev.MaterialAttempt != "" && (r.Outcome != "completed" || ev.Question == "" || d.Phase != "materials") || ev.Question != "" && (r.Outcome != "completed" || !questionPhase(d.Phase)) {
 		return ErrDemandInvalid
 	}
 	if r.BaseSHA != "" {
@@ -325,18 +344,23 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 			if (d.State.RoleKey == "ui-test" || d.State.RoleKey == "manual-test" || d.State.RoleKey == "review") && (ev.Tree != d.State.CandidateTree || ev.Diff != d.State.Diff) {
 				return ErrDemandConflict
 			}
+			if d.Phase == "materials" && ev.Question != "" && ((d.State.CandidateTree == "" && ev.Diff != "") || (d.State.CandidateTree != "" && ev.Tree != d.State.CandidateTree)) {
+				return ErrDemandConflict
+			}
 			d.State.Head = d.BaseSHA
 			d.State.CandidateTree = ev.Tree
 			d.State.Diff = ev.Diff
 			d.State.Previous = d.Phase
 			d.State.Answer = ""
 			if ev.Question != "" {
-				if (d.Phase != "product" && d.Phase != "planning") || strings.TrimSpace(ev.Question) == "" || len(ev.Question) > 8192 {
-					return ErrDemandInvalid
+				var err error
+				questionEvent, err = d.ask(ctx, tx, task, ev)
+				if err != nil {
+					return err
 				}
-				d.State.Question = ev.Question
-				d.Status = "awaiting_user"
 			} else {
+				d.State.QuestionID = ""
+				d.State.MaterialAttempt = ""
 				switch d.Phase {
 				case "review":
 					if err := d.finishReview(ev.Review, task); err != nil {
@@ -379,6 +403,9 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if questionEvent != nil && s.Bus != nil {
+		s.Bus.Publish(*questionEvent)
 	}
 	if next.ID.Valid {
 		s.publishDeferredWorkflowHandoff(ctx, next)
@@ -493,12 +520,17 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 
 		if e == nil && enqueue && d.Phase != "deliver" {
 			role := "manual-test"
-			if r.Choice == "answer" {
+			original := d.State.Agent
+			restore := r.Choice == "answer" || r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc"
+			if restore {
 				role = d.Phase
 			} else if r.Choice == "repair" {
 				role = "developer"
 			}
 			e = d.selectDirectRole(ctx, tx, role)
+			if e == nil && restore && original != d.State.Agent {
+				return nil, ErrDemandConflict
+			}
 		}
 		if e != nil {
 			return nil, e

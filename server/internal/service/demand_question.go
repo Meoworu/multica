@@ -1,0 +1,114 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
+)
+
+var demandCredential = regexp.MustCompile(`(?i)(?:\b(?:bearer\s+|(?:[\w-]*(?:token|password|secret|signature|cookie)|auth|code|api[_-]?key|otp)\s*[=:])|(?:验证码|密码|口令)\s*[：:=]?\s*\d|https?://[^\s/?#]+@)`)
+
+func safeDemandText(text string) bool {
+	if len(text) > 8192 || strings.ContainsRune(text, 0) || strings.TrimSpace(text) == "" {
+		return false
+	}
+	decoded, err := url.PathUnescape(text)
+	if err != nil {
+		decoded = text
+	}
+	return !demandCredential.MatchString(decoded) && redact.Text(decoded) == decoded
+}
+
+func validTechnicalSource(text string) bool {
+	if text == "" {
+		return true
+	}
+	u, err := url.Parse(text)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Path == "" || u.Path == "/" || strings.ContainsAny(text, "\n\t ,;、，；") || !safeDemandText(text) {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "feishu.cn" || strings.HasSuffix(host, ".feishu.cn")
+}
+
+func (d *demandRecord) changeTechnicalSource(actor pgtype.UUID, r DemandRequest) (bool, error) {
+	s := &d.State
+	if actor != d.ActorID || !d.RunID.Valid || d.Phase != "materials" || s.RoleKey != "materials" || (d.Status != "awaiting_user" && d.Status != "blocked" && d.Status != "ready") || r.QuestionID != s.QuestionID {
+		return false, ErrDemandConflict
+	}
+	next := ""
+	if r.Choice == "replace_tech_doc" {
+		if r.Development == nil {
+			return false, ErrDemandInvalid
+		}
+		v, e := normalizeDevelopment(*r.Development)
+		if e != nil || v.TechDocURL == "" || v.PMO != d.PMO || v.Branch != d.Branch {
+			return false, ErrDemandInvalid
+		}
+		next = v.TechDocURL
+	} else if r.Development != nil {
+		return false, ErrDemandInvalid
+	}
+	if s.TechDocURL == next {
+		return false, ErrDemandConflict
+	}
+	s.TechDocURL = next
+	s.SourceRevision++
+	s.Question, s.Answer, s.QuestionID, s.MaterialAttempt = "", "", "", ""
+	d.Status = "preparing"
+	return true, nil
+}
+
+func questionPhase(phase string) bool {
+	return phase == "materials" || phase == "product" || phase == "planning"
+}
+
+// Store the question and the single human mention in the same transaction.
+// Only the question card carries the full text and authorizes a response.
+func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev protocol.DirectEvidence) (*events.Event, error) {
+	if !questionPhase(d.Phase) || d.Phase != d.State.RoleKey || !safeDemandText(ev.Question) || !d.ActorID.Valid || !d.State.Agent.Valid {
+		return nil, ErrDemandInvalid
+	}
+	if d.Phase == "materials" {
+		if len(ev.MaterialAttempt) != 64 || !demandSHA.MatchString(ev.MaterialAttempt) || ev.Review != nil || ev.Plan != nil || ev.Commit != "" {
+			return nil, ErrDemandInvalid
+		}
+	} else if ev.MaterialAttempt != "" {
+		return nil, ErrDemandInvalid
+	}
+	d.Status = "awaiting_user"
+	d.State.Question = ev.Question
+	d.State.QuestionID = util.UUIDToString(task)
+	d.State.MaterialAttempt = ev.MaterialAttempt
+	q := db.New(tx)
+	issue, err := q.GetIssue(ctx, d.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	if issue.WorkspaceID != d.WorkspaceID {
+		return nil, ErrDemandForbidden
+	}
+	notice, err := q.CreateComment(ctx, db.CreateCommentParams{
+		ID: dbid.NewV7(), IssueID: d.IssueID, WorkspaceID: d.WorkspaceID, AuthorType: "agent", AuthorID: d.State.Agent, Type: "comment", SourceTaskID: task,
+		Content: fmt.Sprintf("[@发起人](mention://member/%s) 请在本任务的[待确认问题卡片](#demand-question)中答复。", util.UUIDToString(d.ActorID)),
+	})
+	if err != nil {
+		return nil, err
+	}
+	fields := commentEventFields(notice.Comment())
+	fields["revision"] = notice.Revision
+	payload := map[string]any{"comment": fields, "issue_title": issue.Title, "issue_status": "awaiting_confirmation", "issue_revision": notice.IssueRevision}
+	AddCommentIssueTouch(payload, notice.IssueUpdatedAt, notice.IssueLastActivityAt)
+	return &events.Event{Type: protocol.EventCommentCreated, WorkspaceID: util.UUIDToString(d.WorkspaceID), ActorType: "agent", ActorID: util.UUIDToString(d.State.Agent), Payload: payload}, nil
+}

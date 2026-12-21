@@ -1,5 +1,9 @@
 {
   "demand": {
+    "replyHere": "답변하고 계속",
+    "techDoc": "기술 문서 URL(선택 사항)",
+    "replaceTechDoc": "문서 교체",
+    "withdrawTechDoc": "문서를 제거하고 PRD 사용",
     "attachment": "첨부 링크(선택 사항)",
     "startTest": "Start manual verification (confirm backend deployment to test)",
     "later": "Test later",

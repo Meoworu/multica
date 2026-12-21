@@ -192,7 +192,7 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 		ev["commit"] = head
 		return done, nil
 	}
-	if !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) {
+	if !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) || !w.designUnchanged(a.DesignDigest) {
 		return failed, errCandidate
 	}
 	current := map[string]any{}
@@ -226,7 +226,7 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 	if e != nil || !demandHex.MatchString(sha) {
 		return failed, errors.New("commit_failed")
 	}
-	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree || !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) {
+	if e = w.directCandidate(ctx, current); e != nil || current["tree"] != a.CandidateTree || !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) || !w.designUnchanged(a.DesignDigest) {
 		return failed, errCandidate
 	}
 	if _, e = w.git(ctx, "update-ref", "refs/heads/"+w.Branch, sha, a.Head); e != nil {

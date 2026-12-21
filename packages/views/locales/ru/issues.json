@@ -1,5 +1,9 @@
 {
   "demand": {
+    "replyHere": "Ответить и продолжить",
+    "techDoc": "Ссылка на технический документ (необязательно)",
+    "replaceTechDoc": "Заменить документ",
+    "withdrawTechDoc": "Удалить документ и использовать PRD",
     "attachment": "Ссылка на вложение (необязательно)",
     "startTest": "Start manual verification (confirm backend deployment to test)",
     "later": "Test later",

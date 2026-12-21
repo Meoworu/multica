@@ -48,6 +48,11 @@ func TestManualReviewProgress(t *testing.T) {
 			r.Verdict = "PASS"
 			r.Criteria = map[string]bool{"a": true}
 			r.BaselineDigest = strings.Repeat("a", 64)
+			r.DesignDigest = "invalid"
+			if err := d.finishReview(r, id); err == nil {
+				t.Fatal("invalid evidence accepted")
+			}
+			r.DesignDigest = strings.Repeat("b", 64)
 		}
 		if d.finishReview(nil, id) == nil || d.finishReview(r, id) != nil || d.finishReview(r, id) == nil {
 			t.Fatal(i)
@@ -97,7 +102,8 @@ func TestManualPlanConfirmation(t *testing.T) {
 	d.Phase = "planning"
 	d.ActorID = dbid.NewV7()
 	d.State.Question = "Confirm plan?"
-	r := DemandRequest{Choice: "answer", Note: "use option A"}
+	d.State.QuestionID = "plan"
+	r := DemandRequest{Choice: "answer", QuestionID: "plan", Note: "use option A"}
 	if _, err := d.decide(dbid.NewV7(), r); err == nil {
 		t.Fatal("unrelated actor")
 	}
@@ -135,5 +141,34 @@ func TestManualBaselineRevision(t *testing.T) {
 	plan.Paths[0].Assertions[0].Required = nil
 	if err := d.checklist(plan); err != nil || m.Round != 2 || len(m.Pending) != 1 || m.Pending[0] != "new" {
 		t.Fatal(err, m)
+	}
+}
+
+func TestDirectMaterialsAnswer(t *testing.T) {
+	d := demandRecord{Status: "awaiting_user", Phase: "materials", ActorID: dbid.NewV7(), RunID: dbid.NewV7(), PMO: "FD-123", Branch: "FD-123"}
+	d.State = demandState{Question: "Provide UI?", QuestionID: "q1", RoleKey: "materials", Agent: dbid.NewV7(), MaterialAttempt: strings.Repeat("a", 64)}
+	r := DemandRequest{Choice: "answer", QuestionID: "q1", Note: "No UI"}
+	for _, invalid := range []DemandRequest{{Choice: "answer", QuestionID: "old", Note: r.Note}, {Choice: "answer", Note: r.Note}, {Choice: "answer", QuestionID: "q1", Note: " "}, {Choice: "answer", QuestionID: "q1", Note: "https://example.org/?token=secret"}} {
+		if _, err := d.decide(d.ActorID, invalid); err == nil {
+			t.Fatal("invalid reply accepted")
+		}
+	}
+	if _, err := d.decide(dbid.NewV7(), r); err == nil {
+		t.Fatal("wrong actor")
+	}
+	if enqueue, err := d.decide(d.ActorID, r); err != nil || !enqueue || d.State.Answer != r.Note || d.Status != "preparing" || d.Phase != "materials" {
+		t.Fatal(d, err)
+	}
+	if _, err := d.decide(d.ActorID, r); err == nil {
+		t.Fatal("duplicate reply")
+	}
+	d.Status = "blocked"
+	replacement := DemandRequest{QuestionID: d.State.QuestionID, Choice: "replace_tech_doc", Development: &protocol.Development{PMO: d.PMO, TechDocURL: "https://example.feishu.cn/docx/test"}}
+	if enqueue, err := d.decide(d.ActorID, replacement); err != nil || !enqueue || d.State.TechDocURL != replacement.Development.TechDocURL || d.State.SourceRevision != 1 || d.State.Answer != "" {
+		t.Fatal(d, err)
+	}
+	d.Status = "ready"
+	if enqueue, err := d.decide(d.ActorID, DemandRequest{Choice: "withdraw_tech_doc"}); err != nil || !enqueue || d.State.TechDocURL != "" || d.State.SourceRevision != 2 {
+		t.Fatal(d, err)
 	}
 }

@@ -24,6 +24,7 @@ var (
 )
 
 type DemandRequest struct {
+	QuestionID   string                `json:"question_id,omitempty"`
 	Attachment   string                `json:"attachment"`
 	ReplyID      string                `json:"reply_id"`
 	PathID       string                `json:"path_id"`
@@ -83,19 +84,23 @@ type demandRecord struct {
 }
 
 type demandState struct {
-	Question      string                   `json:"question,omitempty"`
-	Answer        string                   `json:"answer,omitempty"`
-	Manual        *manualSession           `json:"manual,omitempty"`
-	Review        *protocol.ReviewReceipt  `json:"review,omitempty"`
-	Blocks        int                      `json:"blocks,omitempty"`
-	ReviewHistory []protocol.ReviewReceipt `json:"reviews,omitempty"`
-	RecoverWrites bool                     `json:"recover_writes,omitempty"`
-	Agent         pgtype.UUID              `json:"agent"`
-	Diff          string                   `json:"diff,omitempty"`
-	OldRun        string                   `json:"old_run,omitempty"`
-	Choice        string                   `json:"choice,omitempty"`
-	OldIssue      string                   `json:"old_issue,omitempty"`
-	Commit        string                   `json:"commit,omitempty"`
+	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
+	SourceRevision  int64                    `json:"source_revision,omitempty"`
+	QuestionID      string                   `json:"question_id,omitempty"`
+	MaterialAttempt string                   `json:"material_attempt,omitempty"`
+	Question        string                   `json:"question,omitempty"`
+	Answer          string                   `json:"answer,omitempty"`
+	Manual          *manualSession           `json:"manual,omitempty"`
+	Review          *protocol.ReviewReceipt  `json:"review,omitempty"`
+	Blocks          int                      `json:"blocks,omitempty"`
+	ReviewHistory   []protocol.ReviewReceipt `json:"reviews,omitempty"`
+	RecoverWrites   bool                     `json:"recover_writes,omitempty"`
+	Agent           pgtype.UUID              `json:"agent"`
+	Diff            string                   `json:"diff,omitempty"`
+	OldRun          string                   `json:"old_run,omitempty"`
+	Choice          string                   `json:"choice,omitempty"`
+	OldIssue        string                   `json:"old_issue,omitempty"`
+	Commit          string                   `json:"commit,omitempty"`
 
 	AcceptanceResult string `json:"acceptance_result"`
 
@@ -116,6 +121,7 @@ type demandState struct {
 func (d *demandRecord) view() (json.RawMessage, error) {
 	copy := *d
 	copy.State.Approval = nil
+	copy.State.Answer = ""
 
 	return json.Marshal(copy)
 }

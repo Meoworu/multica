@@ -11,6 +11,9 @@ func (d *demandRecord) finishReview(r *protocol.ReviewReceipt, task pgtype.UUID)
 	if r == nil || r.TaskID != util.UUIDToString(task) || r.Head != s.Head || r.Tree != s.CandidateTree || !demandSHA.MatchString(r.Digest) || !demandSHA.MatchString(r.SpecDigest) {
 		return ErrDemandInvalid
 	}
+	if r.DesignDigest != "" && (len(r.DesignDigest) != 64 || !demandSHA.MatchString(r.DesignDigest)) {
+		return ErrDemandInvalid
+	}
 	for _, old := range s.ReviewHistory {
 		if old.TaskID == r.TaskID {
 			return ErrDemandConflict

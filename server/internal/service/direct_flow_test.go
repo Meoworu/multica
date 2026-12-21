@@ -15,11 +15,8 @@ import (
 )
 
 func TestDirectFlow(t *testing.T) {
-	for _, squadMode := range []bool{false, true} {
-		name := "single"
-		if squadMode {
-			name = "squad"
-		}
+	for _, name := range []string{"single", "squad", "delegated"} {
+		squadMode := name != "single"
 		t.Run(name, func(t *testing.T) {
 
 			names := []string{"materials", "developer", "review", "manual-test", "senior"}
@@ -91,7 +88,27 @@ func TestDirectFlow(t *testing.T) {
 				issue.AssigneeID = squad
 				issue.AssigneeType = pgtype.Text{String: "squad", Valid: true}
 			}
-			_, err = svc.ChangeDemand(ctx, issue, actor, "start", DemandRequest{Entry: "direct", RequestID: "start", Development: &protocol.Development{PMO: "FD-123", Branch: branch}})
+			if name == "delegated" {
+				leader := objects[3].ID
+				exec("UPDATE issue SET assignee_type='squad',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, squad)
+				exec("UPDATE squad SET leader_id=$2 WHERE id=$1", squad, leader)
+				exec("UPDATE agent_task_queue SET is_leader_task=true,squad_id=$2,originator_user_id=$3 WHERE id=$1", ordinary.ID, squad, actor)
+				note := `{"development":{"pmo":"FD-123","branch":"feature/booking","tech_doc_url":"https://example.feishu.cn/docx/a"}}`
+				c, e := q.CreateComment(ctx, db.CreateCommentParams{ID: dbid.NewV7(), IssueID: issueID, WorkspaceID: ws, AuthorType: "agent", AuthorID: leader, SourceTaskID: ordinary.ID, Type: "comment", Content: note})
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[4].ID); e == nil {
+					t.Fatal("unrelated agent started materials")
+				}
+				handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID)
+				if e != nil || !handled {
+					t.Fatal("leader delegation failed", e)
+				}
+				exec("UPDATE squad SET leader_id=$2 WHERE id=$1", squad, objects[2].ID)
+			} else {
+				_, err = svc.ChangeDemand(ctx, issue, actor, "start", DemandRequest{Entry: "direct", RequestID: "start", Development: &protocol.Development{PMO: "FD-123", Branch: branch, TechDocURL: "https://example.feishu.cn/docx/a"}})
+			}
 			issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 			if err != nil {
 				t.Fatal(err)
@@ -186,6 +203,50 @@ func TestDirectFlow(t *testing.T) {
 				materials = resume("fresh")
 				if materials.RunID != run || materials.OldRun != d.State.OldRun || materials.Choice != "fresh" {
 					t.Fatal(materials)
+				}
+			}
+			if materials.TechDocURL != "https://example.feishu.cn/docx/a" || materials.SourceRevision != 1 {
+				t.Fatal("missing technical document")
+			}
+			if squadMode {
+				original := task.AgentID
+				for step := 1; step <= 2; step++ {
+					qid := materials.TaskID
+					question := protocol.DirectEvidence{Tree: tree, Question: "Provide material?"}
+					malformed, _ := json.Marshal(question)
+					if err := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: materials.DemandID, TaskID: qid, Epoch: materials.Epoch, Phase: materials.Phase, RunID: run, BaseSHA: head, Outcome: "completed", Evidence: malformed, ResultDigest: resourceBlobDigest(malformed)}); err != ErrDemandInvalid {
+						t.Fatal("missing attempt accepted", err)
+					}
+					question.MaterialAttempt = strings.Repeat("d", 64)
+					report(materials, question)
+					d := read()
+					if d.State.QuestionID != qid || d.Status != "awaiting_user" || d.TaskID.Valid || d.State.Agent != original {
+						t.Fatal("lost waiting owner")
+					}
+					var count int
+					if err := tx.QueryRow(ctx, `SELECT count(*) FROM comment WHERE workspace_id=$1 AND issue_id=$2 AND source_task_id=$3 AND content LIKE '%demand-question%'`, ws, issueID, d.State.LastDirectTask).Scan(&count); err != nil || count != 1 {
+						t.Fatal("missing or duplicate notice", err, count)
+					}
+					i, err := q.GetIssue(ctx, issueID)
+					if err != nil || i.Status != "awaiting_confirmation" || !svc.WaitingForDemandAnswer(ctx, i) {
+						t.Fatal(i.Status, err)
+					}
+					r := DemandRequest{Choice: "answer", QuestionID: "stale", Note: "No UI", Revision: d.Revision, RunID: run, RequestID: "answer", ReplyID: qid, DemandID: materials.DemandID}
+					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err == nil {
+						t.Fatal("stale question accepted")
+					}
+					r.QuestionID = qid
+					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil {
+						t.Fatal(err)
+					}
+					next := read().TaskID
+					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil || read().TaskID != next {
+						t.Fatal("reply not idempotent", err)
+					}
+					materials = claim()
+					if materials.Answer != r.Note || materials.QuestionID != qid || task.AgentID != original || materials.RunID != run || materials.RoleKey != "materials" {
+						t.Fatal(materials)
+					}
 				}
 			}
 			last := task
@@ -323,7 +384,7 @@ func TestDirectFlow(t *testing.T) {
 						review = handoff(4, false)
 					}
 				}
-				report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
+				report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", DesignDigest: strings.Repeat("d", 64), Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
 				act := func(choice, note string) DemandRequest {
 					t.Helper()
 					d := read()
@@ -369,7 +430,7 @@ func TestDirectFlow(t *testing.T) {
 					t.Fatal(manual)
 				}
 				if squadMode {
-					if manual.ReviewedSpec == "" || manual.ReviewedBaseline == "" {
+					if manual.ReviewedSpec == "" || manual.ReviewedBaseline == "" || manual.ReviewedDesign != strings.Repeat("d", 64) {
 						t.Fatal("missing reviewed inputs")
 					}
 					failure(manual, "candidate_changed")
@@ -382,7 +443,7 @@ func TestDirectFlow(t *testing.T) {
 					}
 					report(writer, protocol.DirectEvidence{Tree: tree, Diff: diff})
 					review = handoff(4, false)
-					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
+					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", DesignDigest: strings.Repeat("d", 64), Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: strings.Repeat("b", 64)}})
 					manual = claim()
 				}
 				plan := &protocol.ManualPlan{TaskID: manual.TaskID, RunID: run, Tree: tree, SpecDigest: strings.Repeat("b", 64)}
@@ -411,7 +472,7 @@ func TestDirectFlow(t *testing.T) {
 					tree = strings.Repeat("e", 40)
 					report(fix, protocol.DirectEvidence{Tree: tree, Diff: diff})
 					review = handoff(4, false)
-					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: plan.SpecDigest, Impact: []string{"c"}, Basis: "shared component"}})
+					report(review, protocol.DirectEvidence{Tree: tree, Diff: diff, Review: &protocol.ReviewReceipt{TaskID: review.TaskID, Tree: tree, Head: head, Verdict: "PASS", DesignDigest: strings.Repeat("d", 64), Criteria: criteria, BaselineDigest: strings.Repeat("c", 64), Digest: strings.Repeat("a", 64), SpecDigest: plan.SpecDigest, Impact: []string{"c"}, Basis: "shared component"}})
 					manual = claim()
 					plan.TaskID = manual.TaskID
 					plan.Tree = tree
@@ -434,7 +495,7 @@ func TestDirectFlow(t *testing.T) {
 				}
 				r := act("accept_commit", "")
 				c := claim()
-				if c.Approval == nil || c.Command != protocol.DemandDeliver {
+				if c.Approval == nil || c.Approval.DesignDigest != strings.Repeat("d", 64) || c.Command != protocol.DemandDeliver {
 					t.Fatal("missing approval")
 				}
 				if squadMode {

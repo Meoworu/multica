@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,9 +34,10 @@ func demandFailure(w http.ResponseWriter, err error) {
 }
 
 func decodeDemand(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(v) != nil || dec.Decode(new(any)) != io.EOF {
+	if err != nil || rejectDuplicateJSONKeys(data) != nil || dec.Decode(v) != nil {
 		writeError(w, 422, "invalid demand payload")
 		return false
 	}

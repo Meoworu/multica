@@ -29,6 +29,7 @@ type ManualPlan struct {
 }
 
 type ReviewReceipt struct {
+	DesignDigest   string          `json:"design_digest,omitempty"`
 	Criteria       map[string]bool `json:"criteria,omitempty"`
 	BaselineDigest string          `json:"baseline_digest,omitempty"`
 	Verdict        string          `json:"verdict,omitempty"`

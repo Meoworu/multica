@@ -9,6 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
 import { useLocalDaemonStatus } from "../../platform";
+import { DemandQuestion, DemandSource } from "./demand-question";
 import { DemandApproval } from "./demand-approval";
 
 interface Props {
@@ -39,7 +40,7 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
   daemon: string;
 }) {
   const { t } = useT("issues");
-  const [answer, setAnswer] = useState("");
+  const [techDoc, setTechDoc] = useState("");
   const [pmo, setPmo] = useState("");
   const [branch, setBranch] = useState("");
 
@@ -65,7 +66,8 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
             </label>)}
             <label>PMO<Input value={pmo} onChange={e => setPmo(e.target.value)} /></label>
             <label>{t($ => $.demand.branch)}<Input value={branch} placeholder={pmo} onChange={e => setBranch(e.target.value)} /></label>
-            <Button size="sm" disabled={!pmo.trim() || !resource} onClick={() => send("start", { entry: "direct", resource_id: resource, development: {pmo: pmo.trim(), branch: branch.trim()} })}>
+            <label>{t($ => $.demand.techDoc)}<Input type="url" value={techDoc} onChange={e => setTechDoc(e.target.value)} /></label>
+            <Button size="sm" disabled={!pmo.trim() || !resource} onClick={() => send("start", { entry: "direct", resource_id: resource, development: {pmo: pmo.trim(), branch: branch.trim(), ...(techDoc.trim() && { tech_doc_url: techDoc.trim() })} })}>
               {t($ => $.demand.direct)}
             </Button>
           </>
@@ -79,10 +81,14 @@ function DemandForm({ wsId, issueId, userId, daemon, targets }: Props & {
               <Button size="sm" onClick={() => send("cancel")}>{t($ => $.demand.cancel)}</Button>
             </>}
             {allowed && d.status === "blocked" && d.phase !== "deliver" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
-            {allowed && d.status === "awaiting_user" && d.state.question && <>
-              <label>{d.state.question}<Input value={answer} onChange={e => setAnswer(e.target.value)} /></label>
-              <Button size="sm" disabled={!answer.trim()} onClick={() => send("decision", { choice: "answer", note: answer, reply_id: crypto.randomUUID() })}>{t($ => $.demand.resume)}</Button>
-            </>}
+            {allowed && d.status === "awaiting_user" && d.state.question && (
+              <DemandQuestion questionId={d.state.question_id} question={d.state.question}
+                submit={input => send("decision", input)} />
+            )}
+            {allowed && d.run_id && d.phase === "materials" && ["blocked", "awaiting_user", "ready"].includes(d.status) && (
+              <DemandSource key={d.revision} current={d.state.tech_doc_url} pmo={d.pmo} branch={d.branch}
+                questionId={d.state.question_id} submit={input => send("decision", input)} />
+            )}
             {allowed && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
             {d.state.acceptance_result === "passed" && <p>{d.state.commit || t($ => $.demand.empty)}</p>}
           </>

@@ -65,6 +65,9 @@ export const demandSchema = z.object({
   state: z.object({
     manual: manualSchema.optional(),
     question: text,
+    question_id: text,
+    tech_doc_url: text,
+    source_revision: z.number().int().nonnegative().default(0),
     diff: text,
     old_issue: text,
     old_run: text,
@@ -80,7 +83,7 @@ export type Demand = z.infer<typeof demandSchema>;
 export type DemandOperation = "start" | "decision" | "resume" | "cancel";
 export type DemandInput = Record<
   string,
-  string | string[] | number | boolean | { pmo: string; branch: string }
+  string | string[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
 >;
 
 export function parseDemand(

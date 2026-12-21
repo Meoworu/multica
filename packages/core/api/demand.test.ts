@@ -22,3 +22,9 @@ it("refuses misrouted responses", () => {
   expect(() => parseDemand({}, id, id)).toThrow();
   expect(parseDemand(null, id, id)).toBeNull();
 });
+
+it("preserves an active question and its explicitly bound source", () => {
+  const state = { question: "UI?", question_id: id, tech_doc_url: "https://demo.feishu.cn/docx/a", source_revision: 3 };
+  expect(parseDemand({ ...raw, state }, id, id)?.state).toMatchObject(state);
+  expect(() => parseDemand({ ...raw, state: { ...state, source_revision: -1 } }, id, id)).toThrow();
+});

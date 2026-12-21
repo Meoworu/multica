@@ -1,5 +1,9 @@
 {
   "demand": {
+    "replyHere": "在此答复并继续",
+    "techDoc": "技术文档链接（选填）",
+    "replaceTechDoc": "更换技术文档",
+    "withdrawTechDoc": "撤回技术文档，使用 PRD",
     "attachment": "附件链接（可选）",
     "startTest": "进入人工验证流程（确认后端已经发布测试环境）",
     "later": "稍后测试",

@@ -21,6 +21,9 @@ type demandIdentity struct {
 type demandWorkspace struct {
 	demandIdentity
 	Materials                  map[string]string
+	UI                         materialUI
+	MaterialDigest, TechDocURL string
+	SourceRevision             int64
 	BaseSHA, RunID, FeatureRel string
 }
 

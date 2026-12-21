@@ -6,14 +6,16 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"slices"
-	"strings"
 )
 
 func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) {
 	s := &d.State
 	m := s.Manual
+	if r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc" {
+		return d.changeTechnicalSource(actor, r)
+	}
 	if r.Choice == "answer" {
-		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || (d.Phase != "product" && d.Phase != "planning") || strings.TrimSpace(r.Note) == "" || len(r.Note) > 8192 || strings.ContainsRune(r.Note, 0) {
+		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || !questionPhase(d.Phase) || s.QuestionID == "" || r.QuestionID != s.QuestionID || !safeDemandText(r.Note) || r.Development != nil {
 			return false, ErrDemandInvalid
 		}
 		s.Answer = r.Note
@@ -132,7 +134,7 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			}
 			d.Phase = "deliver"
 			d.Status = "delivering"
-			s.Approval = &protocol.DemandApproval{ActorID: util.UUIDToString(actor), Choice: "approve", CandidateTree: r.CandidateTree, Head: r.Head, Acceptance: "manual", ReportDigest: m.ReportDigest, SpecDigest: s.Review.SpecDigest, BaselineDigest: s.Review.BaselineDigest}
+			s.Approval = &protocol.DemandApproval{ActorID: util.UUIDToString(actor), Choice: "approve", CandidateTree: r.CandidateTree, Head: r.Head, Acceptance: "manual", ReportDigest: m.ReportDigest, SpecDigest: s.Review.SpecDigest, BaselineDigest: s.Review.BaselineDigest, DesignDigest: s.Review.DesignDigest}
 			return true, nil
 		}
 	}

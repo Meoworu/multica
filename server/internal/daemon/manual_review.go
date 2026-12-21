@@ -63,7 +63,7 @@ func (w *demandWorkspace) manualEvidence(c *protocol.DemandContext, ev map[strin
 		return errRun
 	}
 	if c.RoleKey == "manual-test" {
-		if !w.reviewedInputs(c.ReviewedSpec, c.ReviewedBaseline) {
+		if !w.reviewedInputs(c.ReviewedSpec, c.ReviewedBaseline) || !w.designUnchanged(c.ReviewedDesign) {
 			return errCandidate
 		}
 		var plan protocol.ManualPlan
@@ -125,6 +125,10 @@ func (w *demandWorkspace) manualEvidence(c *protocol.DemandContext, ev map[strin
 	switch lines[len(lines)-1] {
 	case "GATE: PASS":
 		if err := w.reviewCriteria(spec, &r); err != nil {
+			return err
+		}
+		r.DesignDigest, err = w.designEvidence(c, nil)
+		if err != nil {
 			return err
 		}
 		r.Verdict = "PASS"

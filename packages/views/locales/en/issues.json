@@ -1,5 +1,9 @@
 {
   "demand": {
+    "replyHere": "Submit answer and resume",
+    "techDoc": "Technical document URL (optional)",
+    "replaceTechDoc": "Replace document",
+    "withdrawTechDoc": "Remove document and use PRD",
     "attachment": "Attachment link (optional)",
     "startTest": "Start manual verification (confirm backend deployment to test)",
     "later": "Test later",

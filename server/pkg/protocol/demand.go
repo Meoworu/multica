@@ -11,10 +11,15 @@ const (
 
 // DemandContext is server issued. The daemon resolves paths from the original grant.
 type Development struct {
-	PMO    string `json:"pmo"`
-	Branch string `json:"branch"`
+	TechDocURL string `json:"tech_doc_url,omitempty"`
+	PMO        string `json:"pmo"`
+	Branch     string `json:"branch"`
 }
 type DemandContext struct {
+	TechDocURL       string `json:"tech_doc_url,omitempty"`
+	SourceRevision   int64  `json:"source_revision,omitempty"`
+	QuestionID       string `json:"question_id,omitempty"`
+	ReviewedDesign   string `json:"reviewed_design,omitempty"`
 	ReviewedSpec     string `json:"reviewed_spec,omitempty"`
 	ReviewedBaseline string `json:"reviewed_baseline,omitempty"`
 	Answer           string `json:"answer,omitempty"`
@@ -54,6 +59,7 @@ type DemandContext struct {
 }
 
 type DemandApproval struct {
+	DesignDigest   string `json:"design_digest,omitempty"`
 	BaselineDigest string `json:"baseline_digest,omitempty"`
 	ReportDigest   string `json:"report_digest,omitempty"`
 	SpecDigest     string `json:"spec_digest,omitempty"`
@@ -84,12 +90,13 @@ type DemandReport struct {
 }
 
 type DirectEvidence struct {
-	Question string         `json:"question,omitempty"`
-	Review   *ReviewReceipt `json:"review,omitempty"`
-	Plan     *ManualPlan    `json:"plan,omitempty"`
-	Tree     string         `json:"tree,omitempty"`
-	Diff     string         `json:"diff,omitempty"`
-	Commit   string         `json:"commit,omitempty"`
-	OldIssue string         `json:"old_issue,omitempty"`
-	OldRun   string         `json:"old_run,omitempty"`
+	MaterialAttempt string         `json:"material_attempt,omitempty"`
+	Question        string         `json:"question,omitempty"`
+	Review          *ReviewReceipt `json:"review,omitempty"`
+	Plan            *ManualPlan    `json:"plan,omitempty"`
+	Tree            string         `json:"tree,omitempty"`
+	Diff            string         `json:"diff,omitempty"`
+	Commit          string         `json:"commit,omitempty"`
+	OldIssue        string         `json:"old_issue,omitempty"`
+	OldRun          string         `json:"old_run,omitempty"`
 }
