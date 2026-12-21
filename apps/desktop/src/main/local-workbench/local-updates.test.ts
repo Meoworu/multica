@@ -10,9 +10,9 @@ import type { CheckResult } from "./local-releases";
 const version = "0.16.0-local.100";
 const url = `https://github.com/Meoworu/multica/releases/download/local-v${version}/multica-local-${version}-mac-arm64.dmg`;
 const available: CheckResult = { kind: "available", candidate: { version, url, summary: "https://example.org" } };
-function setup(state: UpdateState = { onboardingDone: true }) {
+function setup(state: UpdateState = { onboardingDone: true }, now = 1000) {
   const options = {
-    version: "0.16.0-local.99", zh: true, now: () => 1000,
+    version: "0.16.0-local.99", zh: true, now: () => now,
     check: vi.fn(async (): Promise<CheckResult> => available),
     prompt: vi.fn(async (): Promise<number> => 2),
     enable: vi.fn(async () => {}), save: vi.fn(async (_state: UpdateState) => {}),
@@ -59,9 +59,9 @@ it("snoozes per version until the exact deadline, except for manual checks", asy
   const a = setup();
   a.prompt.mockResolvedValueOnce(1);
   await a.updates.start(true);
-  expect(a.save).toHaveBeenCalledWith({ onboardingDone: true, snoozeVersion: version, snoozeUntilMs: 86401000 });
+  expect(a.save).toHaveBeenCalledWith({ onboardingDone: true, snoozedUntil: { [version]: 86401000 } });
   for (const [target, until, calls] of [[version, 1001, 0], [version, 1000, 1], ["0.16.0-local.99", 1001, 1]] as const) {
-    const b = setup({ onboardingDone: true, snoozeVersion: target, snoozeUntilMs: until });
+    const b = setup({ onboardingDone: true, snoozedUntil: { [target]: until } });
     await b.updates.start(true);
     expect(b.prompt).toHaveBeenCalledTimes(calls);
     await b.updates.manual();
@@ -81,7 +81,7 @@ it("validates persisted state and ignores broken pairs", async () => {
   try {
     await writeFile(join(root, "update-state.json"), "{");
     expect(await readUpdateState(root)).toEqual({});
-    await saveUpdateState(root, { onboardingDone: true, snoozeVersion: "bad", snoozeUntilMs: 999 });
+    await saveUpdateState(root, { onboardingDone: true, snoozedUntil: { bad: Date.now() + 99999, [version]: 999 } });
     expect(await readUpdateState(root)).toEqual({ onboardingDone: true });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -143,4 +143,25 @@ it("keeps snooze in memory when the disk write fails", async () => {
   await a.updates.start(true);
   expect(a.prompt).toHaveBeenCalledTimes(2);
   expect(a.open).not.toHaveBeenCalled();
+});
+
+it("retains independent deadlines across restarts, including a withdrawn newer release", async () => {
+  const root = await mkdtemp(join(tmpdir(), "updates-"));
+  const now = Date.now();
+  try {
+    await writeFile(join(root, "update-state.json"), JSON.stringify({
+      onboardingDone: true, snoozeVersion: version, snoozeUntilMs: now + 3600000,
+    }));
+    const newer = "0.16.0-local.101";
+    for (const [target, expected] of [[version, 0], [newer, 1], [version, 0], [newer, 0]] as const) {
+      const a = setup(await readUpdateState(root), now);
+      a.check.mockResolvedValue({ kind: "available", candidate: { version: target, url: "", summary: "" } });
+      a.prompt.mockResolvedValueOnce(1);
+      a.save.mockImplementation(state => saveUpdateState(root, state));
+      await a.updates.start(true);
+      expect(a.prompt).toHaveBeenCalledTimes(expected);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

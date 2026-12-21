@@ -55,7 +55,7 @@ vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
 vi.mock("./config", async (original) => ({ ...await original<object>(), loadInstance: vi.fn() }));
 vi.mock("./bootstrap", () => ({Bootstrap: class { get installationId() { return shell.installationId; } start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = shell.legacy; pendingRemoval = vi.fn(); }}));
 vi.mock("./initialize", () => ({ initializeBlankWorkspace: vi.fn() }));
-vi.mock("./online", () => ({ saveOnlinePreferences: vi.fn(), readUpdateState: vi.fn(async () => ({ onboardingDone: true })), onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
+vi.mock("./online", () => ({ saveOnlinePreferences: vi.fn(), saveUpdateState: vi.fn(), readUpdateState: vi.fn(async () => ({ onboardingDone: true })), onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
 vi.mock("./backup", () => ({ backup: vi.fn() }));
 vi.mock("./restore", () => ({ restore: vi.fn(), stopPendingImport: vi.fn() }));
 vi.mock("./upgrade", () => ({ upgrade: vi.fn() }));
@@ -572,6 +572,27 @@ it("keeps the previous native choice when the replacement dialog is cancelled", 
 });
 
 describe("bundled service revision at startup", () => {
+  it.each(["onboarding", "available"])("opens the workspace before waiting for %s", async mode => {
+    shell.installationId = "a".repeat(16);
+    const { loadInstance } = await import("./config");
+    vi.mocked(loadInstance).mockResolvedValue(newInstance({ ...release, head: "d".repeat(40) }));
+    const online = await import("./online");
+    vi.mocked(online.onlinePreferences).mockResolvedValueOnce({ updateChecks: mode === "available", resourceDownloads: false });
+    vi.mocked(online.readUpdateState).mockResolvedValueOnce({ onboardingDone: mode === "available" });
+    const check = vi.spyOn(await import("./local-releases"), "checkReleases").mockResolvedValue({
+      kind: "available", candidate: { version: "0.16.0-local.100", summary: "", url: "" },
+    });
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    shell.messageDialog.mockResolvedValueOnce({ response: 1 });
+    await import("./index");
+    await vi.waitFor(() => expect(shell.messageDialog).toHaveBeenCalledTimes(2));
+    expect(shell.messageDialog).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: "Upgrade local services?" }));
+    expect(shell.loadURL.mock.invocationCallOrder[0]).toBeLessThan(shell.messageDialog.mock.invocationCallOrder[1]);
+    if (mode === "available") expect(check).toHaveBeenCalledBefore(shell.vmStart);
+  });
+
   it.each(["matching", "later", "upgrade", "failure", "incompatible", "unresolved", "shutdown"])("handles %s", async mode => {
     shell.installationId = "a".repeat(16);
     const { loadInstance } = await import("./config");

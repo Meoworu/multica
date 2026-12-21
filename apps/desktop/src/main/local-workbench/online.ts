@@ -57,11 +57,18 @@ export async function readUpdateState(root: string): Promise<UpdateState> {
     if (!value || typeof value !== "object") return {};
     const state: UpdateState = {};
     if ("onboardingDone" in value && value.onboardingDone === true) state.onboardingDone = true;
-    if ("snoozeVersion" in value && typeof value.snoozeVersion === "string" && parseLocalVersion(value.snoozeVersion)
-      && "snoozeUntilMs" in value && typeof value.snoozeUntilMs === "number" && Number.isSafeInteger(value.snoozeUntilMs)
-      && value.snoozeUntilMs > Date.now()) {
-      state.snoozeVersion = value.snoozeVersion;
-      state.snoozeUntilMs = value.snoozeUntilMs;
+    const now = Date.now();
+    const retain = (version: string, until: unknown) => {
+      if (parseLocalVersion(version) && typeof until === "number" && Number.isSafeInteger(until) && until > now) {
+        (state.snoozedUntil ??= {})[version] = until;
+      }
+    };
+    // Migrate the previous single-version reminder on the next save.
+    if ("snoozeVersion" in value && typeof value.snoozeVersion === "string" && "snoozeUntilMs" in value) {
+      retain(value.snoozeVersion, value.snoozeUntilMs);
+    }
+    if ("snoozedUntil" in value && value.snoozedUntil && typeof value.snoozedUntil === "object") {
+      for (const [version, until] of Object.entries(value.snoozedUntil)) retain(version, until);
     }
     return state;
   } catch { return {}; }

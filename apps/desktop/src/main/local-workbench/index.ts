@@ -315,7 +315,7 @@ async function offerServiceUpgrade(current: LocalManager, signal: AbortSignal) {
     !supports(active,release,"resourceProtocol") && (zh ? "资源订阅" : "Resource subscriptions"),
   ].filter(Boolean).join(" · ");
   const versions = [active, release].map(r => r.version + " (" + r.head.slice(0, 8) + ")").join(" → ");
-  const { response } = await queuedMessage({
+  const { response } = await dialog.showMessageBox({
     type: "question",
     message: zh ? "升级本地服务？" : "Upgrade local services?",
     detail: versions + "\n" + (disabled ? (zh ? "选择稍后将停用 " : "Unavailable if postponed · ") + disabled
@@ -391,7 +391,9 @@ function changePreferences(change: Partial<typeof preferences>) {
 }
 
 let dialogs = Promise.resolve();
-function queuedMessage(options: Electron.MessageBoxOptions) {
+async function queuedMessage(options: Electron.MessageBoxOptions) {
+  // Keep the network check independent, but give startup dialogs priority even on failure.
+  await starting?.catch(() => undefined);
   const result = dialogs.then(() => {
     if (options.signal?.aborted || exiting) return { response: options.cancelId ?? -1, checkboxChecked: false };
     return options.signal && window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);

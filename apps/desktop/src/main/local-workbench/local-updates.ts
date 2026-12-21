@@ -13,8 +13,7 @@ interface UpdateOptions {
 }
 export interface UpdateState {
   onboardingDone?: boolean;
-  snoozeVersion?: string;
-  snoozeUntilMs?: number;
+  snoozedUntil?: Record<string, number>;
 }
 
 export class LocalUpdates {
@@ -107,7 +106,7 @@ export class LocalUpdates {
       if (signal.aborted) return;
       if (result.kind === "available") {
         const item = result.candidate;
-        if (!active.manual && this.state.snoozeVersion === item.version && (this.state.snoozeUntilMs ?? 0) > now()) return;
+        if (!active.manual && (this.state.snoozedUntil?.[item.version] ?? 0) > now()) return;
         const choice = await prompt({
           message: `Multica Local · ${version} → ${item.version}`,
           detail: repository + "\n\n" + (item.summary || this.text("暂无发布说明", "No release notes.")),
@@ -115,7 +114,11 @@ export class LocalUpdates {
           defaultId: 2, cancelId: 2,
         }, signal);
         if (signal.aborted) return;
-        if (choice === 1) await this.persist({ snoozeVersion: item.version, snoozeUntilMs: now() + 86_400_000 }, signal);
+        if (choice === 1) {
+          const time = now();
+          const deadlines = Object.entries(this.state.snoozedUntil ?? {}).filter(([, until]) => until > time);
+          await this.persist({ snoozedUntil: { ...Object.fromEntries(deadlines), [item.version]: time + 86_400_000 } }, signal);
+        }
         if (choice === 0 && parseLocalVersion(item.version) && item.url === downloadUrl(item.version)) {
           try {
             await this.options.open(item.url);
