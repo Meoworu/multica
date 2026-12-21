@@ -256,6 +256,10 @@ A versão de teste interno requer um Mac com Apple silicon e macOS 13 ou posteri
 
 O menu **Multica Local** permite iniciar/parar serviços, consultar status/diagnósticos, fazer backup, restaurar, atualizar para a versão incluída ou excluir dados locais. Os backups são pastas privadas `.multicabackup` e devem ficar fora do diretório de dados do aplicativo. A restauração e a atualização validam uma instância temporária e mantêm os dados anteriores. As verificações de atualização e os downloads opcionais ficam desativados por padrão. Os contêineres não têm rota externa. A página local só se conecta a serviços de loopback. Com sua autorização, o Git no Mac pode baixar [pacotes de recursos](/skills#git-resource-packs). Validações off-line, de rede, recuperação e instalação assinada ainda são necessárias antes da distribuição.
 
+Instale manualmente a primeira versão compatível. **Check for Updates at Startup** consulta Meoworu/multica no GitHub a cada inicialização, sem autenticação nem envio de dados de tarefas ou espaços de trabalho. **Remind Me Later** silencia os avisos dessa versão por 24 horas. Use **Check for Updates** a qualquer momento, inclusive se o link expirar, sem alterar a preferência.
+
+**Download Update** abre o link do DMG no navegador padrão. Aguarde o fim das tarefas, encerre o aplicativo, abra o DMG, arraste o aplicativo para Aplicativos e escolha Substituir. Reabra o aplicativo, confira a versão em Status e siga as instruções para fazer backup e atualizar os serviços. Para restaurar, use Restore Backup…
+
 A edição local abre o espaço automaticamente e recupera sessões expiradas sem login manual. Após uma restauração interrompida, interrompe a instância não selecionada antes de reabrir o espaço; a parada dos serviços verifica as duas instâncias registradas.
 
 A recuperação da sessão mantém o espaço atual quando ele continua acessível. Stop Services e o encerramento do aplicativo cancelam a recuperação automática; selecione Start / Retry para iniciar os serviços novamente.

@@ -11,7 +11,7 @@ const shell = vi.hoisted(() => ({
   currentURL: "",
   installationId: undefined as string | undefined,
   events: new Map<string, (event: { preventDefault: () => void }) => void>(),
-  vmStart: vi.fn(), vmStop: vi.fn(), vmCancel: vi.fn(),
+  legacy: vi.fn(), vmStart: vi.fn(), vmStop: vi.fn(), vmCancel: vi.fn(),
   exit: vi.fn(),
   loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
   saveDialog: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   app: {
     setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, setPath: vi.fn(),
-    getLocale: () => "en", getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
+    getVersion: () => "0.16.0-local.99", getLocale: () => "en", getPath: () => "/synthetic-local-app", getAppPath: () => "/synthetic-local-resources",
     requestSingleInstanceLock: () => true,
     on: (name: string, handler: (event: { preventDefault: () => void }) => void) => { shell.events.set(name, handler); },
     whenReady: async () => {}, exit: shell.exit,
@@ -53,9 +53,9 @@ vi.mock("electron", () => ({
 }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: vi.fn() }));
 vi.mock("./config", async (original) => ({ ...await original<object>(), loadInstance: vi.fn() }));
-vi.mock("./bootstrap", () => ({Bootstrap: class { get installationId() { return shell.installationId; } start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = vi.fn(); pendingRemoval = vi.fn(); }}));
+vi.mock("./bootstrap", () => ({Bootstrap: class { get installationId() { return shell.installationId; } start = shell.vmStart; stop = shell.vmStop; cancel = shell.vmCancel; legacy = shell.legacy; pendingRemoval = vi.fn(); }}));
 vi.mock("./initialize", () => ({ initializeBlankWorkspace: vi.fn() }));
-vi.mock("./online", () => ({ onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
+vi.mock("./online", () => ({ saveOnlinePreferences: vi.fn(), saveUpdateState: vi.fn(), readUpdateState: vi.fn(async () => ({ onboardingDone: true })), onlinePreferences: vi.fn(async () => ({})), offlineDefaults: {} }));
 vi.mock("./backup", () => ({ backup: vi.fn() }));
 vi.mock("./restore", () => ({ restore: vi.fn(), stopPendingImport: vi.fn() }));
 vi.mock("./upgrade", () => ({ upgrade: vi.fn() }));
@@ -452,16 +452,24 @@ it("checks the machine on quit even if resumed engine validation is cancelled", 
 it("offers a local retry after a broken image and ignores startup links after sign-in", async () => {
   const { LocalManager: Manager } = await import("./manager");
   const { startupURL } = await import("./startup-page");
+  const { onlinePreferences } = await import("./online");
+  vi.mocked(onlinePreferences).mockResolvedValueOnce({ updateChecks: true, resourceDownloads: false });
+  const releases = await import("./local-releases");
+  const check = vi.spyOn(releases, "checkReleases").mockResolvedValue({ kind: "current" });
   shell.vmStart.mockRejectedValueOnce(new Error("Reinstall the complete package"));
   vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
   vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
   await import("./index");
   await vi.waitFor(() => expect(shell.showErrorBox).toHaveBeenCalledOnce());
   expect(shell.currentURL).toBe(startupURL);
+  expect(check).toHaveBeenCalledOnce();
   const event = { preventDefault: vi.fn() };
   shell.navigate!(event, "multica-local:retry");
   await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
   expect(shell.vmStart).toHaveBeenCalledTimes(2);
+  expect(check).toHaveBeenCalledOnce();
+  click("Check for Updates");
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
   const calls = shell.vmStop.mock.calls.length;
   shell.navigate!(event, "multica-local:cancel");
   await settle();
@@ -564,6 +572,27 @@ it("keeps the previous native choice when the replacement dialog is cancelled", 
 });
 
 describe("bundled service revision at startup", () => {
+  it.each(["onboarding", "available"])("opens the workspace before waiting for %s", async mode => {
+    shell.installationId = "a".repeat(16);
+    const { loadInstance } = await import("./config");
+    vi.mocked(loadInstance).mockResolvedValue(newInstance({ ...release, head: "d".repeat(40) }));
+    const online = await import("./online");
+    vi.mocked(online.onlinePreferences).mockResolvedValueOnce({ updateChecks: mode === "available", resourceDownloads: false });
+    vi.mocked(online.readUpdateState).mockResolvedValueOnce({ onboardingDone: mode === "available" });
+    const check = vi.spyOn(await import("./local-releases"), "checkReleases").mockResolvedValue({
+      kind: "available", candidate: { version: "0.16.0-local.100", summary: "", url: "" },
+    });
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function(this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    shell.messageDialog.mockResolvedValueOnce({ response: 1 });
+    await import("./index");
+    await vi.waitFor(() => expect(shell.messageDialog).toHaveBeenCalledTimes(2));
+    expect(shell.messageDialog).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: "Upgrade local services?" }));
+    expect(shell.loadURL.mock.invocationCallOrder[0]).toBeLessThan(shell.messageDialog.mock.invocationCallOrder[1]);
+    if (mode === "available") expect(check).toHaveBeenCalledBefore(shell.vmStart);
+  });
+
   it.each(["matching", "later", "upgrade", "failure", "incompatible", "unresolved", "shutdown"])("handles %s", async mode => {
     shell.installationId = "a".repeat(16);
     const { loadInstance } = await import("./config");
@@ -669,4 +698,29 @@ it("checks local protocols independently of database migration eligibility", asy
   expect(supports(old,bundled,"daemonProtocol")).toBe(false);
   expect(supports({...old,daemonProtocol:1},bundled,"daemonProtocol")).toBe(true);
   expect(supports({...old,daemonProtocol:1,resourceProtocol:2},bundled,"resourceProtocol")).toBe(false);
+});
+
+it.each([true, false])("uses legacy consent only after confirming migration (%s)", async confirmed => {
+  const online = await import("./online");
+  const installation = await import("./installation");
+  const releases = await import("./local-releases");
+  const previous = { updateChecks: true, resourceDownloads: true };
+  vi.spyOn(installation, "exists").mockResolvedValue(false);
+  const check = vi.spyOn(releases, "checkReleases").mockResolvedValue({ kind: "current" });
+  shell.legacy.mockResolvedValueOnce(true);
+  shell.messageDialog.mockResolvedValueOnce({ response: confirmed ? 2 : 0 });
+  if (confirmed) {
+    vi.mocked(online.onlinePreferences).mockResolvedValueOnce({ updateChecks: false, resourceDownloads: false }).mockResolvedValueOnce(previous);
+    shell.vmStart.mockRejectedValueOnce(new Error("service unavailable"));
+  }
+  await import("./index");
+  await vi.waitFor(() => expect(shell.messageDialog).toHaveBeenCalledOnce());
+  if (confirmed) {
+    await vi.waitFor(() => expect(shell.showErrorBox).toHaveBeenCalledOnce());
+    expect(online.saveOnlinePreferences).toHaveBeenCalledWith(expect.stringContaining("workbench-colima"), previous);
+    expect(check).toHaveBeenCalledBefore(shell.vmStart);
+  } else {
+    expect(online.saveOnlinePreferences).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+  }
 });

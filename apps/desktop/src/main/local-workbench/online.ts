@@ -1,3 +1,5 @@
+import { parseLocalVersion } from "./local-releases";
+import type { UpdateState } from "./local-updates";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,4 +49,31 @@ export async function checkPublisherSource(root: string, kind: "update" | "resou
     await writeFile(join(root, "downloads", entry.sha256), bytes, { mode: 0o600 });
   }
   return "Publisher-pinned metadata/resource downloaded and verified. No update was installed automatically.";
+}
+
+export async function readUpdateState(root: string): Promise<UpdateState> {
+  try {
+    const value: unknown = JSON.parse(await readFile(join(root, "update-state.json"), "utf8"));
+    if (!value || typeof value !== "object") return {};
+    const state: UpdateState = {};
+    if ("onboardingDone" in value && value.onboardingDone === true) state.onboardingDone = true;
+    const now = Date.now();
+    const retain = (version: string, until: unknown) => {
+      if (parseLocalVersion(version) && typeof until === "number" && Number.isSafeInteger(until) && until > now) {
+        (state.snoozedUntil ??= {})[version] = until;
+      }
+    };
+    // Migrate the previous single-version reminder on the next save.
+    if ("snoozeVersion" in value && typeof value.snoozeVersion === "string" && "snoozeUntilMs" in value) {
+      retain(value.snoozeVersion, value.snoozeUntilMs);
+    }
+    if ("snoozedUntil" in value && value.snoozedUntil && typeof value.snoozedUntil === "object") {
+      for (const [version, until] of Object.entries(value.snoozedUntil)) retain(version, until);
+    }
+    return state;
+  } catch { return {}; }
+}
+
+export function saveUpdateState(root: string, state: UpdateState) {
+  return writePrivateJSON(join(root, "update-state.json"), state);
 }

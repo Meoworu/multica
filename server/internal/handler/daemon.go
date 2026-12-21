@@ -5006,7 +5006,7 @@ var errResourceDaemon = errors.New("upgrade your Local daemon to use isolated su
 
 func (h *Handler) resourcesForDelivery(r *http.Request, runtime db.AgentRuntime, task db.AgentTaskQueue) (service.TaskResources, error) {
 	resources, err := h.TaskService.TaskResources(r.Context(), runtime.WorkspaceID, task)
-	if err != nil || (resources.Agent == nil && resources.Squad == nil && len(resources.Skills) == 0) {
+	if err != nil || (!resources.ManagedQuickCreate && resources.Agent == nil && resources.Squad == nil && len(resources.Skills) == 0) {
 		return resources, err
 	}
 	if !requestHasClientCapability(r, protocol.DaemonCapabilityResourceSnapshotsV1) || runtime.RuntimeMode != "local" || (runtime.Provider != "codex" && runtime.Provider != "claude") {
