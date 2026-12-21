@@ -91,6 +91,7 @@ type demandState struct {
 	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
 	SourceRevision  int64                    `json:"source_revision,omitempty"`
 	QuestionID      string                   `json:"question_id,omitempty"`
+	FeishuQuestion  bool                     `json:"feishu_question,omitempty"`
 	MaterialAttempt string                   `json:"material_attempt,omitempty"`
 	Question        string                   `json:"question,omitempty"`
 	Answer          string                   `json:"answer,omitempty"`

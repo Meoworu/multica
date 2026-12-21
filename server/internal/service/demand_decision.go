@@ -6,6 +6,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"slices"
+	"strings"
 )
 
 func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) {
@@ -16,6 +17,9 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 	}
 	if r.Choice == "answer" {
 		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || !questionPhase(d.Phase) || s.QuestionID == "" || r.QuestionID != s.QuestionID || !safeDemandText(r.Note) || r.Development != nil {
+			return false, ErrDemandInvalid
+		}
+		if s.FeishuQuestion && !protocol.ValidFeishuUser(strings.TrimSpace(r.Note)) {
 			return false, ErrDemandInvalid
 		}
 		s.Answer = r.Note

@@ -117,6 +117,11 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	env["QSPEC_TECH_DOC_URL"] = ""
 	if c.RoleKey == "materials" {
 		env["QSPEC_TECH_DOC_URL"] = c.TechDocURL
+		user, e := d.materialAccount(ctx, c)
+		if e != nil {
+			return res, e
+		}
+		env["QSPEC_FEISHU_USER"] = user
 		if c.SourceRevision > 0 {
 			env["QSPEC_SOURCE_REVISION"] = fmt.Sprint(c.SourceRevision)
 		}
@@ -134,7 +139,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			return res, errRun
 		}
 		env["QSPEC_QUESTION_FILE"] = path
-		if c.Answer != "" {
+		if c.Answer != "" && !c.FeishuAccountReply {
 			env["QSPEC_USER_ANSWER"] = c.Answer
 		}
 	}
@@ -174,9 +179,15 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 				if c.Phase != "materials" || (c.PreviousTree == "" && evidence["diff"] != "") || (c.PreviousTree != "" && evidence["tree"] != c.PreviousTree) {
 					return res, errCandidate
 				}
-				digest, e := w.waitingMaterial(string(b))
+				digest, account, e := w.waitingMaterial(string(b))
 				if e != nil {
 					return res, e
+				}
+				if account {
+					if env["QSPEC_FEISHU_USER"] != "" {
+						return res, errRun
+					}
+					evidence["feishu_account"] = true
 				}
 				evidence["material_attempt"] = digest
 				evidence["question"] = string(b)

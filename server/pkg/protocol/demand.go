@@ -1,6 +1,14 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"regexp"
+)
+
+var feishuUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@[A-Za-z0-9.-]+)?$`)
+
+// Display names with spaces and free-form replies are not account identifiers.
+func ValidFeishuUser(name string) bool { return feishuUserPattern.MatchString(name) }
 
 const (
 	DemandVersion     = 1
@@ -17,10 +25,12 @@ type Development struct {
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
-	General           bool   `json:"general,omitempty"`
-	GeneralCapability string `json:"general_capability,omitempty"`
-	DecisionID        string `json:"decision_id,omitempty"`
-	PreviousInputs    string `json:"previous_inputs,omitempty"`
+	FeishuOwner        string `json:"feishu_owner,omitempty"`
+	FeishuAccountReply bool   `json:"feishu_account_reply,omitempty"`
+	General            bool   `json:"general,omitempty"`
+	GeneralCapability  string `json:"general_capability,omitempty"`
+	DecisionID         string `json:"decision_id,omitempty"`
+	PreviousInputs     string `json:"previous_inputs,omitempty"`
 
 	TechDocURL       string `json:"tech_doc_url,omitempty"`
 	SourceRevision   int64  `json:"source_revision,omitempty"`
@@ -96,6 +106,7 @@ type DemandReport struct {
 }
 
 type DirectEvidence struct {
+	FeishuAccount   bool           `json:"feishu_account,omitempty"`
 	MaterialAttempt string         `json:"material_attempt,omitempty"`
 	Question        string         `json:"question,omitempty"`
 	Review          *ReviewReceipt `json:"review,omitempty"`

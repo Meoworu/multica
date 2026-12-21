@@ -217,6 +217,7 @@ func TestDirectFlow(t *testing.T) {
 					if err := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: materials.DemandID, TaskID: qid, Epoch: materials.Epoch, Phase: materials.Phase, RunID: run, BaseSHA: head, Outcome: "completed", Evidence: malformed, ResultDigest: resourceBlobDigest(malformed)}); err != ErrDemandInvalid {
 						t.Fatal("missing attempt accepted", err)
 					}
+					question.FeishuAccount = step == 1
 					question.MaterialAttempt = strings.Repeat("d", 64)
 					report(materials, question)
 					d := read()
@@ -236,6 +237,12 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("stale question accepted")
 					}
 					r.QuestionID = qid
+					if step == 1 {
+						if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != ErrDemandInvalid {
+							t.Fatal("accepted free text as account", err)
+						}
+						r.Note = "alice.test"
+					}
 					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil {
 						t.Fatal(err)
 					}
@@ -244,7 +251,7 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("reply not idempotent", err)
 					}
 					materials = claim()
-					if materials.Answer != r.Note || materials.QuestionID != qid || task.AgentID != original || materials.RunID != run || materials.RoleKey != "materials" {
+					if materials.FeishuOwner != util.UUIDToString(actor) || materials.FeishuAccountReply != (step == 1) || materials.Answer != r.Note || materials.QuestionID != qid || task.AgentID != original || materials.RunID != run || materials.RoleKey != "materials" {
 						t.Fatal(materials)
 					}
 				}

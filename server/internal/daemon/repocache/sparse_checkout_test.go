@@ -43,7 +43,8 @@ func createMonorepoFixture(t *testing.T) string {
 		}
 	}
 	mustGit("add", ".")
-	mustGit("commit", "-m", "initial monorepo")
+	// The local clone immediately walks objects, including temporary maintenance files.
+	mustGit("-c", "maintenance.auto=false", "commit", "-m", "initial monorepo")
 	return src
 }
 

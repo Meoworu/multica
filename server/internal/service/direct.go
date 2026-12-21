@@ -233,6 +233,10 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	c.SourceRevision = d.State.SourceRevision
 	c.QuestionID = d.State.QuestionID
 	c.Answer = d.State.Answer
+	if role == "materials" {
+		c.FeishuOwner = util.UUIDToString(d.ActorID)
+		c.FeishuAccountReply = d.State.FeishuQuestion && c.QuestionID != "" && c.Answer != ""
+	}
 	if m := d.State.Manual; m != nil && m.Repairing {
 		c.Feedback = m.Feedback
 	}
@@ -263,6 +267,9 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	var questionEvent *events.Event
 	var ev protocol.DirectEvidence
 	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
+		return ErrDemandInvalid
+	}
+	if ev.FeishuAccount && ev.MaterialAttempt == "" {
 		return ErrDemandInvalid
 	}
 	if ev.MaterialAttempt != "" && (r.Outcome != "completed" || ev.Question == "" || d.Phase != "materials") || ev.Question != "" && (r.Outcome != "completed" || !questionPhase(d.Phase)) {
@@ -361,6 +368,7 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 			} else {
 				d.State.QuestionID = ""
 				d.State.MaterialAttempt = ""
+				d.State.FeishuQuestion = false
 				switch d.Phase {
 				case "review":
 					if err := d.finishReview(ev.Review, task); err != nil {

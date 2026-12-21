@@ -44,7 +44,7 @@ func TestDirectHandoff(t *testing.T) {
 			t.Setenv("MULTICA_WORKBENCH_CONTROL", "1")
 			t.Setenv("MULTICA_WORKBENCH_BIN", bin)
 			ref, _ := json.Marshal(localDirectoryRef{LocalPath: root, DaemonID: "mac", ExecutionMode: "in_place"})
-			c := &protocol.DemandContext{Direct: true, Version: protocol.DemandVersion, Phase: "materials", RoleKey: "materials", Command: protocol.DemandExecute, Branch: branch, PMO: "FD-7", Epoch: 1, Revision: 1, TaskID: "task", WorkspaceID: "ws", ProjectID: "project", IssueID: fixtureIssue, DaemonID: "mac", ResourceID: "resource"}
+			c := &protocol.DemandContext{FeishuOwner: fixtureIssue, Direct: true, Version: protocol.DemandVersion, Phase: "materials", RoleKey: "materials", Command: protocol.DemandExecute, Branch: branch, PMO: "FD-7", Epoch: 1, Revision: 1, TaskID: "task", WorkspaceID: "ws", ProjectID: "project", IssueID: fixtureIssue, DaemonID: "mac", ResourceID: "resource"}
 			task := Task{DispatchedAt: "generation", ID: "task", WorkspaceID: "ws", ProjectID: "project", IssueID: fixtureIssue, RuntimeID: "rt", Agent: &AgentData{Name: "fixture"}, Demand: c, ProjectResources: []ProjectResourceData{{ID: "resource", ResourceType: "local_directory", ResourceRef: ref}}}
 			var ran int
 			for _, role := range []string{"denied", "materials", "product", "planning", "developer", "developer"} {

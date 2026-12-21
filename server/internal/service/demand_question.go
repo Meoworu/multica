@@ -63,6 +63,7 @@ func (d *demandRecord) changeTechnicalSource(actor pgtype.UUID, r DemandRequest)
 	if s.TechDocURL == next {
 		return false, ErrDemandConflict
 	}
+	s.FeishuQuestion = false
 	s.TechDocURL = next
 	s.SourceRevision++
 	s.Question, s.Answer, s.QuestionID, s.MaterialAttempt = "", "", "", ""
@@ -88,7 +89,11 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 		return nil, ErrDemandInvalid
 	}
 	d.Status = "awaiting_user"
+	d.State.FeishuQuestion = ev.FeishuAccount
 	d.State.Question = ev.Question
+	if ev.FeishuAccount {
+		d.State.Question = "未获取到飞书账号。请仅填写飞书用户名，提交即确认在本机保存并复用。请勿填写密码或验证码。"
+	}
 	d.State.QuestionID = util.UUIDToString(task)
 	d.State.MaterialAttempt = ev.MaterialAttempt
 	q := db.New(tx)

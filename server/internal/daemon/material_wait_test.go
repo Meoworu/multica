@@ -31,7 +31,7 @@ func materialJSON(t *testing.T, path string, v any) string {
 }
 func TestMaterialWait(t *testing.T) {
 	w := materialFixture(t)
-	for _, kind := range []string{"ui-link", "feishu-auth", "network"} {
+	for _, kind := range []string{"feishu-account", "ui-link", "feishu-auth", "network"} {
 		id := w.PMO
 		if kind == "feishu-auth" {
 			id = demandDigest([]byte("doc"))
@@ -39,6 +39,10 @@ func TestMaterialWait(t *testing.T) {
 		b := []map[string]string{{"kind": kind, "question": "please confirm", "sourceId": id}}
 		src := w.FeatureRel + "/materials/" + fixtureIssue + "/manifest.json"
 		data := map[string]any{"pmo": w.PMO, "runId": w.RunID, "revision": fixtureIssue, "blockers": b, "ui": map[string]string{"state": "needs-link"}, "materials": []any{map[string]string{"source": "doc", "status": "denied", "errorCode": "feishu-auth"}}}
+		if kind == "feishu-account" {
+			data["ui"] = map[string]string{"state": "needs-account"}
+			data["materials"] = []any{}
+		}
 		sum := materialJSON(t, filepath.Join(w.Tree, src), data)
 		data["manifestDigest"] = sum
 		data["sourceManifestPath"] = src
@@ -46,20 +50,20 @@ func TestMaterialWait(t *testing.T) {
 		materialJSON(t, filepath.Join(w.runDir(), "materials-attempt.json"), data)
 		latest := filepath.Join(w.Tree, w.FeatureRel, "materials/latest-attempt.json")
 		materialJSON(t, latest, data)
-		if _, e := w.waitingMaterial("different"); e == nil {
+		if _, _, e := w.waitingMaterial("different"); e == nil {
 			t.Fatal("accepted substituted question")
 		}
-		got, e := w.waitingMaterial("please confirm")
+		got, account, e := w.waitingMaterial("please confirm")
 		if kind == "network" {
 			if e == nil {
 				t.Fatal("network failure is not human input")
 			}
-		} else if got != sum || e != nil {
+		} else if got != sum || e != nil || account != (kind == "feishu-account") {
 			t.Fatal(got, e)
 		}
 		data["manifestDigest"] = "wrong"
 		materialJSON(t, latest, data)
-		if _, e := w.waitingMaterial("please confirm"); e == nil {
+		if _, _, e := w.waitingMaterial("please confirm"); e == nil {
 			t.Fatal("accepted stale attempt")
 		}
 	}
