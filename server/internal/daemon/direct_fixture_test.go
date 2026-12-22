@@ -1,9 +1,15 @@
 package daemon
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func directRepo(t *testing.T) string {
@@ -95,5 +101,106 @@ func TestDirectBranch(t *testing.T) {
 	fakeDirectMember(t, r, "button", "mine")
 	if _, e := prepareDirect(t.Context(), r, "feature", ""); e == nil {
 		t.Fatal("dirty")
+	}
+}
+
+func TestConfirmationFiles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "result.json")
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{"", false}, {`{"version":1,"kind":"ask","kind":"complete"}`, false},
+		{`{"version":1,"kind":"ask"}`, true}, {`{"version":1,"kind":"complete","next":"developer"}`, false},
+	} {
+		fakeDirectMember(t, dir, "result.json", tc.body)
+		_, err := readConfirmation(path, "product", "question", nil)
+		if (err == nil) != tc.valid {
+			t.Fatalf("body %q: %v", tc.body, err)
+		}
+	}
+}
+
+func TestConfirmationReceiptRetry(t *testing.T) {
+	var attempts atomic.Int32
+	bodies := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if n := attempts.Add(1); n <= 2 {
+			bodies <- string(body)
+			if n == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	d := Daemon{client: NewClient(srv.URL)}
+	d.client.SetToken("fixture")
+	task := Task{ID: "task", Demand: &protocol.DemandContext{ConfirmVersion: 1, RunID: "run", Phase: "product", Epoch: 2, Revision: 7}}
+	if e := d.demandReport(t.Context(), task, nil, "failed", "member_failed", map[string]string{}); e != nil {
+		t.Fatal(e)
+	}
+	if attempts.Load() != 2 || <-bodies != <-bodies {
+		t.Fatal("terminal retry must replay the same report once")
+	}
+}
+
+func TestConfirmationChangedBasis(t *testing.T) {
+	root, e := filepath.EvalSymlinks(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	w := demandWorkspace{demandIdentity: demandIdentity{Tree: root}}
+	for _, name := range []string{"spec.md", "plan.md", "tasks.md"} {
+		fakeDirectMember(t, root, name, "initial")
+	}
+	digest, e := w.analysisDigest()
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := protocol.DemandContext{TaskID: "task", Confirmation: &protocol.Confirmation{Analysis: &protocol.Analysis{ArtifactDigest: digest}}, Decisions: map[string]string{"A": "fix"}}
+	fakeDirectMember(t, root, "tasks.md", "changed")
+	env := map[string]string{"QSPEC_QUESTION_FILE": filepath.Join(root, "question.txt"), "QSPEC_USER_ANSWER": "old"}
+	if e = w.confirmationEnv(&c, env); e != nil || env["QSPEC_REANALYZE"] != "1" || env["QSPEC_USER_ANSWER"] != "" || env["QSPEC_DECISIONS"] != "" {
+		t.Fatalf("prior authorization survived change: %v", e)
+	}
+}
+
+func TestPlanningHandoffCriteria(t *testing.T) {
+	root := directRepo(t)
+	w := demandWorkspace{demandIdentity: demandIdentity{Tree: root}, MaterialDigest: "basis"}
+	w.UI.State = "ready"
+	w.UI.Modules = []materialModule{{ModuleID: "M"}}
+	path := filepath.Join(root, "acceptance-items.json")
+	if err := os.WriteFile(path, []byte(`{"manifestDigest":"basis","items":[{"id":"A","moduleIds":["M"]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := filepath.Join(root, "result.json")
+	if err := os.WriteFile(result, []byte(`{"version":1,"kind":"complete","next":"product"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := readConfirmation(result, "planning", "", &w)
+	if err != nil || w.checkHandoffCriteria(r) != nil {
+		t.Fatal("clarification rejected", err)
+	}
+	r.Next = "developer"
+	if w.checkHandoffCriteria(r) == nil || w.checkHandoffCriteria(nil) == nil {
+		t.Fatal("missing targets accepted")
+	}
+	if err := os.WriteFile(path, []byte(`{"manifestDigest":"basis","items":[{"id":"A","moduleIds":["M"],"targets":["view.ts"]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.checkHandoffCriteria(r); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"QSPEC_QUESTION_FILE": filepath.Join(root, "question")}
+	if err := w.confirmationEnv(&protocol.DemandContext{TaskID: "agent", Opinion: "context"}, env); err != nil || env["QSPEC_OPINION"] != "context" || env["QSPEC_USER_ANSWER"] != "" {
+		t.Fatal(err)
 	}
 }

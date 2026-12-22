@@ -15,9 +15,9 @@ export function demandEntryOptions(workspaceId: string, issueId: string, squadId
   });
 }
 
-export function demandOptions(workspaceId: string, issueId: string) {
+export function demandOptions(workspaceId: string, issueId: string,userId?:string) {
   return queryOptions({
-    queryKey: ["workspace", workspaceId, "issue", issueId, "demand"],
+    queryKey: ["workspace", workspaceId, "issue", issueId, "demand",userId],gcTime:0,
     queryFn: () => api.issueDemand(workspaceId, issueId),
     structuralSharing: (previous, incoming) => {
       const old = demandSchema.safeParse(previous);
@@ -25,7 +25,7 @@ export function demandOptions(workspaceId: string, issueId: string) {
       return old.success && next.success && old.data.id === next.data.id &&
         old.data.revision > next.data.revision ? previous : incoming;
     },
-    enabled: !!workspaceId && !!issueId,
+    enabled: !!workspaceId && !!issueId && !!userId,
     retry: false,
     refetchInterval: query => {
       const item = query.state.data;
@@ -46,3 +46,6 @@ export function useChangeDemand(workspaceId: string, issueId: string) {
     },
   });
 }
+
+export const confirmationHistory=(ws:string,issue:string,before?:number)=>api.confirmationHistory(ws,issue,before)
+export const reportConfirmationAccess=(ws:string,issue:string,reason:string,id:string)=>api.confirmationAccess(ws,issue,reason,id)

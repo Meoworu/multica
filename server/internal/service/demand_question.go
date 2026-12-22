@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -98,8 +99,20 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 	if ev.FeishuAccount && d.State.Materials == nil {
 		d.State.Question = "未获取到飞书账号。请仅填写飞书用户名，提交即确认在本机保存并复用。请勿填写密码或验证码。"
 	}
+	if d.confirmationStage() {
+		d.State.WaitSince = time.Now().Unix()
+		if ev.Confirmation.QuestionID != "" {
+			return nil, nil
+		}
+		d.State.QuestionID = util.UUIDToString(task)
+		_, err := tx.Exec(ctx, `INSERT INTO confirmation_notice(workspace_id,issue_id,demand_id,run_id,question_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, task)
+		return nil, err
+	}
 	d.State.QuestionID = util.UUIDToString(task)
 	d.State.MaterialAttempt = ev.MaterialAttempt
+	return d.postQuestion(ctx, tx, task, dbid.NewV7())
+}
+func (d *demandRecord) postQuestion(ctx context.Context, tx pgx.Tx, task, id pgtype.UUID) (*events.Event, error) {
 	q := db.New(tx)
 	issue, err := q.GetIssue(ctx, d.IssueID)
 	if err != nil {
@@ -109,7 +122,7 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 		return nil, ErrDemandForbidden
 	}
 	notice, err := q.CreateComment(ctx, db.CreateCommentParams{
-		ID: dbid.NewV7(), IssueID: d.IssueID, WorkspaceID: d.WorkspaceID, AuthorType: "agent", AuthorID: d.State.Agent, Type: "comment", SourceTaskID: task,
+		ID: id, IssueID: d.IssueID, WorkspaceID: d.WorkspaceID, AuthorType: "agent", AuthorID: d.State.Agent, Type: "comment", SourceTaskID: task,
 		Content: fmt.Sprintf("[@发起人](mention://member/%s) 请在本任务的[待确认问题卡片](#demand-question)中答复。", util.UUIDToString(d.ActorID)),
 	})
 	if err != nil {

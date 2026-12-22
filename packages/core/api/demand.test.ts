@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { parseDemand, parseDemandEntry } from "./demand";
+import { parseDemand, parseDemandEntry, parseConfirmationHistory } from "./demand";
 
 const id = "0541e714-e4ef-4e84-b583-708b194677cb";
 const sha = "b".repeat(40);
@@ -40,4 +40,16 @@ it("validates squad entry and keeps general runs distinct", () => {
   expect(item?.state.general).toMatchObject(general);
   expect(item?.workflow_version).toBe("general-v1");
   expect(() => parseDemand({...raw,state:{general:{history:42}}},id,id)).toThrow();
+});
+
+it("keeps permission hints and strips non-diagnostic fields from history", () => {
+  const denied = parseDemand({ ...raw, state: {}, can_answer: false, access_reason: "initiator_only" }, id, id);
+  expect(denied?.can_answer).toBe(false);
+  expect(denied?.access_reason).toBe("initiator_only");
+  const history = parseConfirmationHistory([{
+    seq: 1, at: "2026-12-22T00:00:00Z", question: "private",
+    detail: { event: "daemon", epoch: 1, attempt: 1, result: "completed", note: "private", path: "/private" },
+  }]);
+  expect(history).toHaveLength(1);
+  expect(JSON.stringify(history)).not.toContain("private");
 });

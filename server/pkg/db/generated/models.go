@@ -840,6 +840,42 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type ConfirmationDecision struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	DemandID    pgtype.UUID        `json:"demand_id"`
+	RunID       pgtype.UUID        `json:"run_id"`
+	QuestionID  pgtype.UUID        `json:"question_id"`
+	Version     string             `json:"version"`
+	FindingID   string             `json:"finding_id"`
+	ActorID     pgtype.UUID        `json:"actor_id"`
+	Action      string             `json:"action"`
+	Risk        string             `json:"risk"`
+	DecidedAt   pgtype.Timestamptz `json:"decided_at"`
+}
+
+type ConfirmationEvent struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	DemandID    pgtype.UUID        `json:"demand_id"`
+	Seq         int64              `json:"seq"`
+	EventKey    string             `json:"event_key"`
+	Digest      string             `json:"digest"`
+	Detail      []byte             `json:"detail"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ConfirmationNotice struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	DemandID    pgtype.UUID        `json:"demand_id"`
+	RunID       pgtype.UUID        `json:"run_id"`
+	QuestionID  pgtype.UUID        `json:"question_id"`
+	Attempts    int32              `json:"attempts"`
+	DueAt       pgtype.Timestamptz `json:"due_at"`
+	CommentID   pgtype.UUID        `json:"comment_id"`
+}
+
 type ContactSalesInquiry struct {
 	ID              pgtype.UUID        `json:"id"`
 	FirstName       string             `json:"first_name"`

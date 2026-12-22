@@ -13,6 +13,7 @@ import { useT } from "../../i18n";
 import { useLocalDaemonStatus } from "../../platform";
 import { DemandQuestion, DemandSource } from "./demand-question";
 import { DemandMaterials } from "./demand-materials";
+import { DemandHistory } from "./demand-history";
 import { DemandApproval } from "./demand-approval";
 
 interface Props {
@@ -25,22 +26,23 @@ interface Props {
 
 export function DemandPanel(props: Props) {
   const { daemonId } = useLocalDaemonStatus();
-  const { data = [] } = useQuery({
+  const { data = [],isLoading:resourcesLoading,isError:resourcesError,refetch:refreshResources } = useQuery({
     ...projectResourcesOptions(props.wsId, props.projectId),
     enabled: Boolean(daemonId && props.projectId),
   });
-  if (!daemonId) return null;
+
+  if(!daemonId && (typeof window==="undefined"||!("daemonAPI" in window)))return null;
   const targets = data.filter((x): x is ProjectResource & { resource_ref: LocalDirectoryResourceRef } => x.resource_type === "local_directory").filter(x =>
     x.resource_ref.daemon_id === daemonId && x.resource_ref.execution_mode !== "worktree");
-  if (!targets.length) return null;
-  return <DemandForm key={[props.wsId, props.issueId, props.squadId, daemonId].join("/")} {...props} daemon={daemonId} targets={targets.map(x => ({
+
+  return <DemandForm key={[props.wsId, props.issueId, props.squadId,props.userId, daemonId].join("/")} {...props} resourcesLoading={resourcesLoading} resourcesError={resourcesError} retryResources={refreshResources} daemon={daemonId??""} targets={targets.map(x => ({
     id: x.id, label: x.label || String(x.resource_ref.local_path),
   }))} />;
 }
 
-function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props & {
+function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resourcesLoading,resourcesError,retryResources }: Props & {
   targets: { id: string; label: string }[];
-  daemon: string;
+  daemon: string;resourcesLoading:boolean;resourcesError:boolean;retryResources:()=>void;
 }) {
   const { t } = useT("issues");
   const [techDoc, setTechDoc] = useState("");
@@ -48,20 +50,26 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
   const [branch, setBranch] = useState("");
   const [requirement, setRequirement] = useState("");
 
-  const [resource, setResource] = useState(targets[0]?.id ?? "");
-  const query = useQuery(demandOptions(wsId, issueId));
+  const [chosen, setResource] = useState("");
+  const resource=targets.find(x=>x.id===chosen)?.id??targets[0]?.id??"";
+  const query = useQuery(demandOptions(wsId, issueId,userId));
   const d = query.data;
   const entry = useQuery({
     ...demandEntryOptions(wsId, issueId, squadId ?? ""),
-    enabled: d === null && !!squadId,
+    enabled: !!daemon && targets.length>0 && d === null && !!squadId,
   });
   const change = useChangeDemand(wsId, issueId);
-  if (query.isError || (!d && squadId && entry.isError)) {
-    return <Button size="sm" variant="outline" onClick={() => void (query.isError ? query.refetch() : entry.refetch())}>
+  if(resourcesLoading||!userId)return null;
+  if(resourcesError||query.isError || (!d && squadId && entry.isError)) {
+    return <><DemandHistory user={userId} ws={wsId} issue={issueId} reason="load_failed"/><Button size="sm" variant="outline" onClick={() => void (resourcesError?retryResources():query.isError ? query.refetch() : entry.refetch())}>
       {t($ => $.demand.retry)}
-    </Button>;
+    </Button></>;
   }
-  if (d === undefined || (d && d.daemon_id !== daemon)) return null;
+  if (!d && (!daemon||!targets.length)) return null;
+  if (d === undefined) return null;
+  const unavailable=d&&(!daemon||d.daemon_id!==daemon||!targets.some(x=>x.id===d.resource_id))
+  const history=d?.state.confirm_version===1?<DemandHistory user={userId} ws={wsId} issue={issueId} reason={!daemon?"no_device":unavailable?"device_mismatch":undefined}/>:null
+  if(d&&unavailable&&d.resource_id)return d.workflow_version==="direct"?<>{t($=>$.demand.confirmDevice)}{history}</>:null;
   if (!d && squadId && (!entry.data || !entry.data.entry)) return null;
   if (!d && squadId && !entry.data?.available) return (
     <div>{t($ => $.demand.unavailable)} <Button size="sm" onClick={() => void entry.refetch()}>{t($ => $.demand.retry)}</Button></div>
@@ -75,7 +83,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
       ...(d && { revision: d.revision, demand_id: d.id, run_id: d.run_id }),
     } });
   };
-  const allowed = !!userId && d?.actor_id === userId && !query.isError && !d?.active_task_id;
+  const allowed = !!userId && d?.actor_id === userId && (d.status !== "awaiting_user" || d.can_answer !== false) && !query.isError && !d?.active_task_id;
   return (
     <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d || general}>
       <summary className="cursor-pointer font-medium">{general ? t($ => $.demand.general) : t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
@@ -107,6 +115,10 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
             <p className="break-all">{d.phase === "materials" && d.state.materials && d.status !== "blocked"
               ? d.status === "awaiting_user" ? t($ => $.demand.materialWaiting) : t($ => $.demand.materialCollecting)
               : <>{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</>}</p>
+            {history}
+            {d.receipt_pending && <p role="status">{t($ => $.demand.confirmChecking)}</p>}
+            {!allowed&&d.status==="awaiting_user"&&userId!==d.actor_id&&<p>{t($=>$.demand.confirmOwner)}</p>}
+            {d.status==="blocked"&&d.state.confirm_version===1&&["product","planning"].includes(d.phase)&&<p>{t($=>$.demand.confirmError)}</p>}
             {allowed && d.status === "materials_conflict" && <>
               <p>{t($ => $.demand.previous)} {d.state.old_issue} / {d.state.old_run}</p>
               <Button size="sm" onClick={() => send("resume", {choice:"reuse"})}>{t($ => $.demand.reuse)}</Button>
@@ -116,7 +128,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
             {allowed && d.status === "blocked" && d.phase !== "deliver" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
             {allowed && d.status === "awaiting_user" && d.state.question && (
               d.phase === "materials" && d.state.materials && !d.state.materials.handed_off ? <DemandMaterials key={d.state.question_id} state={d.state.materials} submit={input => send("decision", input)} /> :
-                <DemandQuestion questionId={d.state.question_id} question={d.state.question} submit={input => send("decision", input)} />
+                <DemandQuestion state={d.state} cancel={d.state.confirm_version===1&&["product","planning"].includes(d.phase)?()=>send("cancel",{question_id:d.state.question_id}):undefined} questionId={d.state.question_id} question={d.state.question} submit={input => send("decision", input)} />
             )}
             {allowed && !d.state.materials && d.run_id && d.phase === "materials" && ["blocked", "awaiting_user", "ready"].includes(d.status) && (
               <DemandSource key={d.revision} current={d.state.tech_doc_url} pmo={d.pmo} branch={d.branch}
@@ -126,6 +138,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
             {d.state.acceptance_result === "passed" && <p>{d.state.commit || t($ => $.demand.empty)}</p>}
           </>
         )}
+        {change.isSuccess&&change.variables?.input&&"choice" in change.variables.input&&change.variables.input.choice==="feedback"&&<p role="status">{t($=>$.demand.confirmFeedbackSaved)}</p>}
         {change.isError && <p role="alert">{change.error.message}</p>}
       </fieldset>
     </details>

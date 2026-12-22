@@ -11,8 +11,9 @@ var feishuUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@
 func ValidFeishuUser(name string) bool { return feishuUserPattern.MatchString(name) }
 
 const (
-	DemandVersion     = 1
-	GeneralCapability = "general_v1"
+	ConfirmationCapability = "frontend_confirmation_v1"
+	DemandVersion          = 1
+	GeneralCapability      = "general_v1"
 
 	DemandExecute = "execute"
 	DemandDeliver = "deliver"
@@ -25,13 +26,17 @@ type Development struct {
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
-	Materials          *MaterialState `json:"materials,omitempty"`
-	FeishuOwner        string         `json:"feishu_owner,omitempty"`
-	FeishuAccountReply bool           `json:"feishu_account_reply,omitempty"`
-	General            bool           `json:"general,omitempty"`
-	GeneralCapability  string         `json:"general_capability,omitempty"`
-	DecisionID         string         `json:"decision_id,omitempty"`
-	PreviousInputs     string         `json:"previous_inputs,omitempty"`
+	Opinion            string            `json:"opinion,omitempty"`
+	Decisions          map[string]string `json:"decisions,omitempty"`
+	ConfirmVersion     int               `json:"confirm_version,omitempty"`
+	Confirmation       *Confirmation     `json:"confirmation,omitempty"`
+	Materials          *MaterialState    `json:"materials,omitempty"`
+	FeishuOwner        string            `json:"feishu_owner,omitempty"`
+	FeishuAccountReply bool              `json:"feishu_account_reply,omitempty"`
+	General            bool              `json:"general,omitempty"`
+	GeneralCapability  string            `json:"general_capability,omitempty"`
+	DecisionID         string            `json:"decision_id,omitempty"`
+	PreviousInputs     string            `json:"previous_inputs,omitempty"`
 
 	TechDocURL       string `json:"tech_doc_url,omitempty"`
 	SourceRevision   int64  `json:"source_revision,omitempty"`
@@ -91,23 +96,47 @@ type DemandApproval struct {
 }
 
 type DemandReport struct {
-	DemandID     string          `json:"demand_id,omitempty"`
-	TaskID       string          `json:"task_id,omitempty"`
-	Epoch        int64           `json:"epoch,omitempty"`
-	Revision     int64           `json:"revision,omitempty"`
-	Phase        string          `json:"phase,omitempty"`
-	Round        int             `json:"round,omitempty"`
-	Attempt      int             `json:"attempt,omitempty"`
-	Outcome      string          `json:"outcome,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	RunID        string          `json:"run_id,omitempty"`
-	FeatureRel   string          `json:"feature_rel,omitempty"`
-	BaseSHA      string          `json:"base_sha,omitempty"`
-	ResultDigest string          `json:"result_digest,omitempty"`
-	Evidence     json.RawMessage `json:"evidence,omitempty"`
+	AppVersion    string          `json:"-"`
+	DaemonVersion string          `json:"-"`
+	DemandID      string          `json:"demand_id,omitempty"`
+	TaskID        string          `json:"task_id,omitempty"`
+	Epoch         int64           `json:"epoch,omitempty"`
+	Revision      int64           `json:"revision,omitempty"`
+	Phase         string          `json:"phase,omitempty"`
+	Round         int             `json:"round,omitempty"`
+	Attempt       int             `json:"attempt,omitempty"`
+	Outcome       string          `json:"outcome,omitempty"`
+	Reason        string          `json:"reason,omitempty"`
+	RunID         string          `json:"run_id,omitempty"`
+	FeatureRel    string          `json:"feature_rel,omitempty"`
+	BaseSHA       string          `json:"base_sha,omitempty"`
+	ResultDigest  string          `json:"result_digest,omitempty"`
+	Evidence      json.RawMessage `json:"evidence,omitempty"`
 }
 
+type Finding struct {
+	ID         string `json:"id"`
+	Level      string `json:"level"`
+	Location   string `json:"location"`
+	Impact     string `json:"impact"`
+	Suggestion string `json:"suggestion"`
+}
+type Analysis struct {
+	Findings       []Finding `json:"findings"`
+	GateReason     string    `json:"gate_reason,omitempty"`
+	GatePassed     bool      `json:"gate_passed"`
+	ArtifactDigest string    `json:"artifact_digest"`
+	FindingsDigest string    `json:"findings_digest,omitempty"`
+}
+type Confirmation struct {
+	Version    int       `json:"version"`
+	Kind       string    `json:"kind"`
+	Next       string    `json:"next,omitempty"`
+	QuestionID string    `json:"question_id,omitempty"`
+	Analysis   *Analysis `json:"analysis,omitempty"`
+}
 type DirectEvidence struct {
+	Confirmation     *Confirmation     `json:"confirmation,omitempty"`
 	MaterialBasis    *RequirementBasis `json:"material_basis,omitempty"`
 	MaterialQuestion *MaterialQuestion `json:"material_question,omitempty"`
 	MaterialWait     *MaterialWait     `json:"material_wait,omitempty"`

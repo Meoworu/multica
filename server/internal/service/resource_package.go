@@ -3,9 +3,9 @@ package service
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
+
 	"fmt"
-	"io"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"strings"
 	"unicode/utf8"
 
@@ -41,53 +41,7 @@ type ResourcePathError string
 func (e ResourcePathError) Error() string { return "invalid resource file: " + string(e) }
 
 // JSON object keys must be unique before decoding into maps or structs.
-func uniqueJSON(raw []byte, target any) bool {
-	if !utf8.Valid(raw) || !json.Valid(raw) {
-		return false
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var value func(int) bool
-	value = func(depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		tok, err := d.Token()
-		if err != nil {
-			return false
-		}
-		if _, ok := tok.(json.Delim); !ok {
-			return true
-		}
-		keys := map[string]bool{}
-		for d.More() {
-			if tok == json.Delim('{') {
-				k, err := d.Token()
-				if err != nil {
-					return false
-				}
-				key, ok := k.(string)
-				if !ok || keys[key] {
-					return false
-				}
-				keys[key] = true
-			}
-			if !value(depth + 1) {
-				return false
-			}
-		}
-		_, err = d.Token()
-		return err == nil
-	}
-	if !value(0) {
-		return false
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return false
-	}
-	return json.Unmarshal(raw, target) == nil
-}
-
+func uniqueJSON(raw []byte, target any) bool { return protocol.UniqueJSON(raw, target) }
 func ParseResourcePackage(raw []byte, files []ResourceFile) (*ResourcePackage, error) {
 	p := &ResourcePackage{Files: map[string][]byte{}, Skills: map[string]string{}, Workflows: map[string]ResourceWorkflow{}}
 	const manifest = ResourcePathError("manifest.json")
@@ -137,5 +91,25 @@ func ParseResourcePackage(raw []byte, files []ResourceFile) (*ResourcePackage, e
 			}
 		}
 	}
-	return p, p.resolveBindings()
+	if err := p.resolveBindings(); err != nil {
+		return p, err
+	}
+	markers := 0
+	for _, agent := range p.Agents {
+		if (agent.Key == "planning" || agent.Key == "product") && strings.Contains(agent.Instructions, protocol.ConfirmationCapability) {
+			markers++
+		}
+	}
+	if markers > 0 {
+		if markers != 2 {
+			return nil, ResourcePathError("agents.json")
+		}
+		for _, name := range []string{"clarify", "fe-flash-clarify", "analyze"} {
+			path := "skills/gflight-speckit-" + name + "/SKILL.md"
+			if !bytes.Contains(p.Files[path], []byte(protocol.ConfirmationCapability)) {
+				return nil, ResourcePathError(path)
+			}
+		}
+	}
+	return p, nil
 }

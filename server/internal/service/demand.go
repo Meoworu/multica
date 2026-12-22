@@ -23,7 +23,15 @@ var (
 	demandSHA          = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 )
 
+type FindingDecision struct {
+	ID     string `json:"finding_id"`
+	Action string `json:"action"`
+}
 type DemandRequest struct {
+	Decisions              []FindingDecision         `json:"decisions,omitempty"`
+	Bulk                   string                    `json:"bulk,omitempty"`
+	ArtifactDigest         string                    `json:"artifact_digest,omitempty"`
+	FindingsDigest         string                    `json:"findings_digest,omitempty"`
 	ExpectedSourceRevision int64                     `json:"expected_source_revision,omitempty"`
 	BasisDigest            string                    `json:"basis_digest,omitempty"`
 	RequirementText        *string                   `json:"requirement_text,omitempty"`
@@ -61,39 +69,54 @@ type DemandRequest struct {
 }
 
 type demandRecord struct {
-	ID              pgtype.UUID `json:"id"`
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	IssueID         pgtype.UUID `json:"issue_id"`
-	ProjectID       pgtype.UUID `json:"project_id"`
-	ActorID         pgtype.UUID `json:"actor_id"`
-	CycleID         pgtype.UUID `json:"cycle_id"`
-	ResourceID      pgtype.UUID `json:"resource_id"`
-	DaemonID        string      `json:"daemon_id"`
-	SubscriptionID  pgtype.UUID `json:"subscription_id"`
-	SnapshotID      pgtype.UUID `json:"snapshot_id"`
-	WorkflowVersion string      `json:"workflow_version"`
-	Preview         bool        `json:"preview"`
-	PMO             string      `json:"pmo"`
-	RequestedBranch string      `json:"requested_branch"`
-	Branch          string      `json:"branch"`
-	Remote          string      `json:"remote"`
-	BaseSHA         string      `json:"base_sha"`
-	RunID           pgtype.UUID `json:"run_id"`
-	FeatureRel      string      `json:"feature_rel"`
-	Phase           string      `json:"phase"`
-	Owner           string      `json:"owner"`
-	Status          string      `json:"status"`
-	Revision        int64       `json:"revision"`
-	TaskID          pgtype.UUID `json:"active_task_id"`
-	Epoch           int64       `json:"lease_epoch"`
-	BlockedReason   string      `json:"blocked_reason"`
-	ResumeStatus    string      `json:"resume_status"`
-	Round           int         `json:"round"`
-	Attempt         int         `json:"attempt"`
-	State           demandState `json:"state"`
+	ReceiptPending     bool        `json:"receipt_pending,omitempty"`
+	CanAnswer          *bool       `json:"can_answer,omitempty"`
+	AccessReason       string      `json:"access_reason,omitempty"`
+	NotificationStatus string      `json:"notification_status,omitempty"`
+	ID                 pgtype.UUID `json:"id"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	ProjectID          pgtype.UUID `json:"project_id"`
+	ActorID            pgtype.UUID `json:"actor_id"`
+	CycleID            pgtype.UUID `json:"cycle_id"`
+	ResourceID         pgtype.UUID `json:"resource_id"`
+	DaemonID           string      `json:"daemon_id"`
+	SubscriptionID     pgtype.UUID `json:"subscription_id"`
+	SnapshotID         pgtype.UUID `json:"snapshot_id"`
+	WorkflowVersion    string      `json:"workflow_version"`
+	Preview            bool        `json:"preview"`
+	PMO                string      `json:"pmo"`
+	RequestedBranch    string      `json:"requested_branch"`
+	Branch             string      `json:"branch"`
+	Remote             string      `json:"remote"`
+	BaseSHA            string      `json:"base_sha"`
+	RunID              pgtype.UUID `json:"run_id"`
+	FeatureRel         string      `json:"feature_rel"`
+	Phase              string      `json:"phase"`
+	Owner              string      `json:"owner"`
+	Status             string      `json:"status"`
+	Revision           int64       `json:"revision"`
+	TaskID             pgtype.UUID `json:"active_task_id"`
+	Epoch              int64       `json:"lease_epoch"`
+	BlockedReason      string      `json:"blocked_reason"`
+	ResumeStatus       string      `json:"resume_status"`
+	Round              int         `json:"round"`
+	Attempt            int         `json:"attempt"`
+	State              demandState `json:"state"`
 }
 
 type demandState struct {
+	AppVersion      string                   `json:"app_version,omitempty"`
+	DaemonVersion   string                   `json:"daemon_version,omitempty"`
+	ConfirmVersion  int                      `json:"confirm_version,omitempty"`
+	Release         string                   `json:"release,omitempty"`
+	Confirmation    *protocol.Confirmation   `json:"confirmation,omitempty"`
+	Decisions       map[string]string        `json:"decisions,omitempty"`
+	Opinion         string                   `json:"opinion,omitempty"`
+	Planner         pgtype.UUID              `json:"planner"`
+	WaitSince       int64                    `json:"wait_since,omitempty"`
+	WaitSeconds     int64                    `json:"wait_seconds,omitempty"`
+	ClaimRevision   int64                    `json:"claim_revision,omitempty"`
 	Materials       *protocol.MaterialState  `json:"materials,omitempty"`
 	General         *generalState            `json:"general,omitempty"`
 	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
@@ -135,6 +158,7 @@ func (d *demandRecord) view() (json.RawMessage, error) {
 	copy := *d
 	copy.State.Approval = nil
 	copy.State.Answer = ""
+	copy.State.Opinion = ""
 	if g := copy.State.General; g != nil {
 		v := *g
 		v.Pending = nil
@@ -174,7 +198,7 @@ func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID) (json.RawMessage, error) {
+func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, viewer ...pgtype.UUID) (json.RawMessage, error) {
 	if s.TxStarter == nil || os.Getenv("MULTICA_LOCAL_MODE") != "1" {
 		return nil, ErrDemandForbidden
 	}
@@ -194,7 +218,9 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID) (jso
 		if e != nil {
 			return nil, e
 		}
-		if task.CompletedAt.Valid {
+		if d.confirmationStage() {
+			d.ReceiptPending = task.CompletedAt.Valid
+		} else if task.CompletedAt.Valid {
 			d.TaskID = pgtype.UUID{}
 			d.blockDirect("missing_receipt")
 			if e = d.save(ctx, tx); e != nil {
@@ -204,6 +230,22 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID) (jso
 				return nil, e
 			}
 		}
+	}
+	if len(viewer) > 0 && d.confirmationStage() {
+		permitted := viewer[0] == d.ActorID && d.Status == "awaiting_user" && !d.TaskID.Valid
+		d.CanAnswer = &permitted
+		if viewer[0] != d.ActorID {
+			d.AccessReason = "initiator_only"
+		}
+		if permitted && d.State.QuestionID != "" {
+			err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT CASE WHEN comment_id IS NOT NULL AND due_at IS NULL THEN 'sent' WHEN due_at IS NULL THEN 'cancelled' WHEN attempts>0 THEN 'retrying' ELSE 'pending' END FROM confirmation_notice WHERE workspace_id=$1 AND demand_id=$2 AND run_id=$3 AND question_id=$4::text::uuid),'unknown')`, ws, d.ID, d.RunID, d.State.QuestionID).Scan(&d.NotificationStatus)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(viewer) > 0 && viewer[0] != d.ActorID && d.WorkflowVersion == "direct" {
+		d.State = demandState{ConfirmVersion: d.State.ConfirmVersion}
 	}
 	return d.view()
 }

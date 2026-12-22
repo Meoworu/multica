@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -306,7 +307,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
+		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, tx, q, params)
 		if innerErr != nil {
 			return innerErr
 		}
@@ -334,14 +335,33 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 	return current, nil
 }
 
+type confirmationActorKey struct{}
+
+func withConfirmationActor(r *http.Request) *http.Request {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" || isMachineCredentialActor(r) || isTaskTokenRequest(r) || middleware.IsPersonalAccessToken(r.Context()) || r.Header.Get("X-Agent-ID") != "" {
+		return r
+	}
+	actor, err := util.ParseUUID(requestUserID(r))
+	if err != nil {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), confirmationActorKey{}, actor))
+}
+
 // updateIssueStoppingWakeups writes params and, when the write moves the issue
 // into a done/closed status, ends its wakeups with the same queries. Callers
 // run it inside the status write's transaction and broadcast the returned runs
 // after commit.
-func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+func updateIssueStoppingWakeups(ctx context.Context, tx pgx.Tx, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
+	}
+	if issue.Status == issuestatus.Cancelled && os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+		id, _ := ctx.Value(confirmationActorKey{}).(pgtype.UUID)
+		if err := service.CancelIssueConfirmation(ctx, tx, issue, id); err != nil {
+			return db.Issue{}, nil, err
+		}
 	}
 	cancelled, err := service.StopClosedIssueWakeups(ctx, q, issue)
 	if err != nil {
@@ -359,6 +379,14 @@ func (h *Handler) broadcastCancelledWakeups(ctx context.Context, workspaceID pgt
 // writeIssueStatusRaceError renders errIssueStatusArchivedRace as a 409 and
 // reports whether it handled the error.
 func writeIssueStatusRaceError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, service.ErrDemandForbidden) {
+		writeError(w, http.StatusForbidden, "only the initiator can cancel this confirmation")
+		return true
+	}
+	if errors.Is(err, service.ErrDemandConflict) {
+		writeError(w, http.StatusConflict, "confirmation changed")
+		return true
+	}
 	if errors.Is(err, errIssueStatusArchivedRace) {
 		writeError(w, http.StatusConflict,
 			"the target status was archived while this request was in flight; reload the status list and retry")
@@ -4177,7 +4205,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
+	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, tx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4271,7 +4299,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
-	r = h.withWakeupActor(r)
+	r = withConfirmationActor(h.withWakeupActor(r))
 	id := chi.URLParam(r, "id")
 	prevIssue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
@@ -4368,6 +4396,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// guard treats as nothing to protect.
 	statusKeyForGuard := ""
 	if req.Status != nil {
+		if os.Getenv("MULTICA_LOCAL_MODE") == "1" && (isTaskTokenRequest(r) || r.Header.Get("X-Agent-ID") != "" || isMachineCredentialActor(r)) {
+			managed, e := h.TaskService.ConfirmationManaged(r.Context(), prevIssue.WorkspaceID, prevIssue.ID, "status_denied")
+			if e != nil || managed {
+				writeError(w, 409, "status managed by demand")
+				return
+			}
+		}
 		statusKey, _, ok := h.resolveIssueStatusKeyKind(w, r, prevIssue.WorkspaceID, *req.Status)
 		if !ok {
 			return
@@ -5123,6 +5158,11 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
+		if _, err := tx.Exec(ctx, `WITH purge_events AS (DELETE FROM confirmation_event WHERE workspace_id=$1 AND issue_id=$2),
+ purge_notices AS (DELETE FROM confirmation_notice WHERE workspace_id=$1 AND issue_id=$2)
+ DELETE FROM confirmation_decision WHERE workspace_id=$1 AND issue_id=$2`, issue.WorkspaceID, issue.ID); err != nil {
+			return issueDeleteResult{}, err
+		}
 		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
 		}
@@ -5175,7 +5215,7 @@ type BatchUpdateIssuesRequest struct {
 
 func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
-	r = h.withWakeupActor(r)
+	r = withConfirmationActor(h.withWakeupActor(r))
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read request body")

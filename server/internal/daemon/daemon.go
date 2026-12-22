@@ -9056,13 +9056,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Repos are passed as metadata only — the agent checks them out on demand
 	// via `multica repo checkout <url>`.
 	taskCtx := execenv.TaskContextForEnv{
-		IssueID:             task.IssueID,
-		TriggerCommentID:    task.TriggerCommentID,
-		TriggerThreadID:     task.TriggerThreadID,
-		CommentReplyTargets: commentReplyThreads(task),
-		NewCommentCount:     task.NewCommentCount,
-		NewCommentsSince:    task.NewCommentsSince,
-		PriorSessionResumed: task.PriorSessionID != "",
+		PlatformConfirmation: task.Demand != nil && task.Demand.Direct && (task.Demand.ConfirmVersion == 1 || task.Demand.RoleKey == "materials" && task.Demand.Materials != nil),
+		IssueID:              task.IssueID,
+		TriggerCommentID:     task.TriggerCommentID,
+		TriggerThreadID:      task.TriggerThreadID,
+		CommentReplyTargets:  commentReplyThreads(task),
+		NewCommentCount:      task.NewCommentCount,
+		NewCommentsSince:     task.NewCommentsSince,
+		PriorSessionResumed:  task.PriorSessionID != "",
 		// MUL-5305: the server sets this when a more recent Codex session was
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or
 		// absent). Seed the brief's continuity disclosure from it; the local

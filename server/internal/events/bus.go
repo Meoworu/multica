@@ -98,16 +98,22 @@ func (b *Bus) SubscribeAll(h Handler) {
 // Type-specific handlers run first, then global (SubscribeAll) handlers.
 // Each handler is called synchronously. Panics in individual handlers are
 // recovered so one failing handler does not prevent others from executing.
-func (b *Bus) Publish(e Event) {
+func (b *Bus) Publish(e Event) { b.TryPublish(e) }
+
+// TryPublish reports whether listeners were present and all returned normally.
+// It cannot acknowledge delivery to individual clients.
+func (b *Bus) TryPublish(e Event) bool {
 	b.mu.RLock()
 	handlers := b.listeners[e.Type]
 	globals := b.globalHandlers
 	b.mu.RUnlock()
 
+	ok := len(handlers)+len(globals) > 0
 	for _, h := range handlers {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
+					ok = false
 					slog.Error("panic in event listener", "event_type", e.Type, "recovered", r)
 				}
 			}()
@@ -119,10 +125,12 @@ func (b *Bus) Publish(e Event) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
+					ok = false
 					slog.Error("panic in global event listener", "event_type", e.Type, "recovered", r)
 				}
 			}()
 			h(e)
 		}()
 	}
+	return ok
 }

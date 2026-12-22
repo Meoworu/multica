@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useState } from "react";
-import type { DemandInput } from "@multica/core/issues";
+import type { DemandInput,Demand } from "@multica/core/issues";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
@@ -11,6 +11,8 @@ interface QuestionProps {
   question: string;
   submit: (input: DemandInput) => void;
   nested?: boolean;
+  state?: Pick<Demand["state"],"confirmation"|"decisions">;
+  cancel?:()=>void;
 }
 
 export function DemandQuestion(props: QuestionProps) {
@@ -37,24 +39,51 @@ export function QuestionText({ text }: { text: string }) {
     ));
 }
 
-function Answer({ questionId, question, submit, nested }: QuestionProps) {
+function Answer({ questionId, question, submit, nested,state,cancel }: QuestionProps) {
   const { t } = useT("issues");
+  const analysis=state?.confirmation?.analysis;
+  const pending=analysis?.findings.filter(f=>!state?.decisions?.[f.id])??[]
+  const needsFix = analysis?.gate_passed === false && !analysis.findings.some(f => state?.decisions?.[f.id] === "fix")
+  const decide=(action:string,id?:string)=>{
+    if(!analysis)return
+    submit({choice:"resolve_analysis",question_id:questionId,artifact_digest:analysis.artifact_digest,findings_digest:analysis.findings_digest,reply_id:crypto.randomUUID(),...(id?{decisions:[{finding_id:id,action}]}:{bulk:action})})
+  }
   const [draft, setDraft] = useState({ note: "", id: "" });
   return (
     <div className="space-y-2" id={nested ? undefined : "demand-question"}>
       <div className="whitespace-pre-wrap break-words" id="demand-question-text">
         <QuestionText text={question} />
       </div>
+      {analysis&&<>
+        {analysis.gate_passed === false && <p role="alert" className="break-words">{analysis.gate_reason} {t($=>$.demand.confirmGateFailed)}</p>}
+        <p>{t($=>$.demand.confirmPending,{count:pending.length})}</p>
+        {analysis.findings.map(f=><div key={f.id} className="space-y-1 break-words">
+          <strong>{f.id} · {f.level} · {f.location}</strong>
+          <p>{f.impact}</p><p>{f.suggestion}</p>
+          {state?.decisions?.[f.id] ? <p>{state.decisions[f.id]==="fix"?t($=>$.demand.confirmFix):t($=>$.demand.confirmIgnore)}</p>:
+          <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={()=>decide("fix",f.id)}>{t($=>$.demand.confirmFix)}</Button>
+          <Button size="sm" variant="outline" disabled={needsFix && pending.length === 1} onClick={()=>decide("ignore",f.id)}>{t($=>$.demand.confirmIgnore)}</Button></div>}
+        </div>)}
+        {pending.length>1&&<div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={()=>decide("fix")}>{t($=>$.demand.confirmAllFix)}</Button>
+          <Button size="sm" variant="outline" disabled={needsFix} onClick={()=>decide("ignore")}>{t($=>$.demand.confirmAllIgnore)}</Button>
+        </div>}
+      </>}
       <Input
         aria-labelledby="demand-question-text"
         value={draft.note}
         maxLength={8192}
         onChange={e => setDraft({ note: e.target.value, id: crypto.randomUUID() })}
       />
-      <Button size="sm" disabled={!draft.note.trim() || !questionId}
+      {!analysis&&<Button size="sm" disabled={!draft.note.trim() || !questionId}
         onClick={() => submit({ choice: "answer", note: draft.note.trim(), question_id: questionId, reply_id: draft.id })}>
         {t($ => $.demand.replyHere)}
-      </Button>
+      </Button>}
+      {cancel&&<>
+        <Button size="sm" variant="outline" onClick={()=>submit({choice:"feedback",question_id:questionId,note:draft.note.trim()})}>{t($=>$.demand.confirmFeedback)}</Button>
+        <Button size="sm" variant="outline" onClick={()=>{if(window.confirm(t($=>$.demand.confirmCancel)))cancel()}}>{t($=>$.demand.cancel)}</Button>
+      </>}
     </div>
   );
 }

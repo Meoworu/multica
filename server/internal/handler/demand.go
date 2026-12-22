@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -64,6 +65,36 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	op := path.Base(r.URL.Path)
+	if op == "history" || op == "access-event" {
+		cursor := int64(0)
+		var input struct {
+			Reason string `json:"reason"`
+			ID     string `json:"id"`
+		}
+		if op == "access-event" {
+			if !decodeDemand(w, r, &input) {
+				return
+			}
+			if input.Reason == "" {
+				demandFailure(w, service.ErrDemandInvalid)
+				return
+			}
+		} else if raw := r.URL.Query().Get("before"); raw != "" {
+			n, e := strconv.ParseInt(raw, 10, 64)
+			if e != nil || n < 1 {
+				demandFailure(w, service.ErrDemandInvalid)
+				return
+			}
+			cursor = n
+		}
+		items, e := h.TaskService.ConfirmationHistory(ctx, ws, issue.ID, member.UserID, roleAllowed(member.Role, "owner", "admin"), cursor, input.Reason, input.ID)
+		if e != nil {
+			demandFailure(w, e)
+			return
+		}
+		writeJSON(w, 200, items)
+		return
+	}
 	if r.Method == http.MethodGet {
 		if op == "entry" {
 			data, err := h.TaskService.GeneralEntry(ctx, issue, member.UserID)
@@ -74,7 +105,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, data)
 			return
 		}
-		data, err := h.TaskService.GetDemand(ctx, ws, issue.ID)
+		data, err := h.TaskService.GetDemand(ctx, ws, issue.ID, member.UserID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, 200, nil)
 			return
@@ -133,6 +164,8 @@ func (h *Handler) ReportDemand(w http.ResponseWriter, r *http.Request) {
 		demandFailure(w, service.ErrDemandForbidden)
 		return
 	}
+	report.AppVersion = h.cfg.ServerVersion
+	report.DaemonVersion = r.Header.Get("X-Client-Version")
 	if err = h.TaskService.ReportDemand(r.Context(), rt.WorkspaceID, rt.DaemonID.String, report); err != nil {
 		demandFailure(w, err)
 		return

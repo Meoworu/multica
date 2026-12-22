@@ -51,3 +51,20 @@ it("offers a copy action when the local shell denies external navigation", () =>
     vi.unstubAllGlobals();
   }
 });
+
+it("submits only one decision with the analysis version",()=>{
+ const submit=vi.fn()
+ const findings=["HIGH","LOW"].map((level,i)=>({id:"A"+i,level,location:"spec.md",impact:"missing step",suggestion:"clarify"}))
+ renderWithI18n(<DemandQuestion questionId="q" question="Choose" submit={submit} state={{confirmation:{analysis:{findings,artifact_digest:"abc",findings_digest:"def"}}}}/>)
+ fireEvent.click(screen.getAllByRole("button",{name:"Approve fix"})[0]!)
+ expect(submit).toHaveBeenCalledWith(expect.objectContaining({choice:"resolve_analysis",artifact_digest:"abc",findings_digest:"def",decisions:[{finding_id:"A0",action:"fix"}]}))
+})
+
+it.each([false,true])("keeps a fix available when a required check fails (partial=%s)", partial => {
+ const findings=["HIGH","LOW"].map(level=>({id:level,level,location:"spec.md",impact:"risk",suggestion:"fix"}))
+ const analysis={findings,artifact_digest:"abc",findings_digest:"def",gate_passed:false,gate_reason:"Missing coverage"}
+ renderWithI18n(<DemandQuestion questionId="q" question="Choose" submit={vi.fn()} state={{confirmation:{analysis},decisions:partial?{HIGH:"ignore"}:{}}}/>)
+ expect(screen.getByRole("alert")).toHaveTextContent("Missing coverage")
+ expect(screen.getByRole("button",{name:partial?"Ignore finding":"Ignore all remaining"})).toBeDisabled()
+ expect(screen.getAllByRole("button",{name:"Approve fix"})[0]).toBeEnabled()
+})

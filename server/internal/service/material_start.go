@@ -70,7 +70,7 @@ func (d *demandRecord) pinMaterialInput(ctx context.Context, tx pgx.Tx, task db.
 	if d.CycleID.Valid && (d.CycleID != cycle || d.SnapshotID != snapshot) {
 		return ErrDemandConflict
 	}
-	_, raw, err := LoadResourceSnapshot(ctx, db.New(tx), d.WorkspaceID, snapshot)
+	files, raw, err := LoadResourceSnapshot(ctx, db.New(tx), d.WorkspaceID, snapshot)
 	if err != nil {
 		return err
 	}
@@ -78,6 +78,33 @@ func (d *demandRecord) pinMaterialInput(ctx context.Context, tx pgx.Tx, task db.
 		return ErrDemandConflict
 	}
 	if !d.CycleID.Valid {
+		var objects []ResourceObject
+		if json.Unmarshal(raw, &objects) != nil {
+			return ErrDemandConflict
+		}
+		enabled := map[string]bool{}
+		for _, obj := range objects {
+			if obj.Kind == "agent" && (obj.Key == "product" || obj.Key == "planning") {
+				var role ResourceAgent
+				if json.Unmarshal(obj.Value, &role) == nil && strings.Contains(role.Instructions, protocol.ConfirmationCapability) {
+					enabled[obj.Key] = true
+				}
+			}
+		}
+		if len(enabled) > 0 {
+			if len(enabled) != 2 {
+				return ErrDemandConflict
+			}
+			for _, name := range []string{"clarify", "fe-flash-clarify", "analyze"} {
+				if !strings.Contains(string(files["skills/gflight-speckit-"+name+"/SKILL.md"]), protocol.ConfirmationCapability) {
+					return ErrDemandConflict
+				}
+			}
+			d.State.ConfirmVersion = 1
+			if err = tx.QueryRow(ctx, "SELECT COALESCE(i.manifest_sha256,p.effective_sha256) FROM resource_pin p JOIN resource_snapshot s ON s.id=p.snapshot_id AND s.workspace_id=p.workspace_id LEFT JOIN resource_install i ON i.id=s.base_install_id AND i.workspace_id=p.workspace_id WHERE p.workspace_id=$1 AND p.cycle_id=$2 AND p.subscription_id=$3", d.WorkspaceID, cycle, d.SubscriptionID).Scan(&d.State.Release); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec(ctx, `UPDATE demand_workspace SET cycle_id=$3,snapshot_id=$4 WHERE workspace_id=$1 AND id=$2`, d.WorkspaceID, d.ID, cycle, snapshot); err != nil {
 			return err
 		}

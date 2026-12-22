@@ -84,6 +84,9 @@ func (d *demandRecord) projectStatus(ctx context.Context, tx pgx.Tx) error {
 	case "blocked":
 		status = "blocked"
 	case "released":
+		if d.State.AcceptanceResult == "cancelled" {
+			status = "cancelled"
+		}
 		if d.State.AcceptanceResult == "passed" {
 			status = "done"
 		}

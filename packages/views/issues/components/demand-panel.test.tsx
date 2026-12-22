@@ -5,6 +5,7 @@ import { DemandPanel } from "./demand-panel";
 
 const state = vi.hoisted(() => ({
   mutate: vi.fn(),
+  access: vi.fn(async () => {}),
   demand: null as unknown,
   entry: "general",
 }));
@@ -14,6 +15,7 @@ vi.mock("@multica/core/projects", () => ({ projectResourcesOptions: () => ({
   data: [{id:"repo",resource_type:"local_directory",resource_ref:{daemon_id:"local"}}],
 }) }));
 vi.mock("@multica/core/issues", () => ({
+  reportConfirmationAccess: state.access,
   demandOptions: () => ({data:state.demand}),
   demandEntryOptions: () => ({data:{entry:state.entry,available:true}}),
   useChangeDemand: () => ({mutate:state.mutate}),
@@ -109,4 +111,27 @@ it("explains a changed candidate and metric recovery without allowing acceptance
   expect(screen.getByText(/研发工程师将重新验证/)).toBeVisible();
   expect(screen.getByText("耗时统计不完整")).toBeVisible();
   expect(screen.queryByRole("button",{name:"自测通过，确认交付"})).toBeNull();
+});
+
+it("shows the initiator hint without exposing the question to a different user",()=>{
+ state.demand={workflow_version:"direct",daemon_id:"local",actor_id:"other",status:"awaiting_user",phase:"planning",state:{question:"private text"}}
+ renderWithI18n(panel)
+ expect(screen.queryByText("private text")).toBeNull()
+ expect(screen.getByText("Use the initiating account to answer.")).toBeVisible()
+})
+
+it("shows a pending receipt without offering a retry", () => {
+  state.demand = { workflow_version: "direct", daemon_id: "local", actor_id: "u", status: "active",
+    phase: "product", resource_id: "repo", active_task_id: "task", receipt_pending: true, state: { confirm_version: 1 } };
+  renderWithI18n(panel);
+  expect(screen.getByText(/Checking the agent’s result/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("reports only the device mismatch and hides the answer on another device", () => {
+  state.demand = { workflow_version: "direct", daemon_id: "other", resource_id: "repo", actor_id: "u",
+    phase: "product", status: "awaiting_user", state: { confirm_version: 1, question: "private question" } };
+  renderWithI18n(panel);
+  expect(screen.queryByText("private question")).toBeNull();
+  expect(state.access).toHaveBeenCalledWith("w", "i", "device_mismatch", expect.any(String));
 });

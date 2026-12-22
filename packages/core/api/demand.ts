@@ -78,9 +78,24 @@ const generalSchema = z.object({
   })).nullish().transform(rows => rows ?? []),
 });
 
+const analysisSchema=z.object({
+ gate_passed:z.boolean().optional(), gate_reason:z.string().optional(),
+ artifact_digest:z.string(), findings_digest:z.string(),
+ findings:z.array(z.object({id:z.string(),level:z.string(),location:z.string(),impact:z.string(),suggestion:z.string()}))
+})
+const historySchema=z.array(z.object({seq:z.number(),at:z.string(),detail:z.object({
+ app_version:text,daemon_version:text,event:z.string(),stage:text,result:text,before:text,after:text,role:text,release:text,run:text,task:text,question_id:text,attempt:z.number(),epoch:z.number()
+})}))
+export function parseConfirmationHistory(raw:unknown){
+ return parseWithFallback<z.infer<typeof historySchema>>(raw,historySchema,[],{endpoint:"issues/demand/history"})
+}
 export const demandSchema = z.object({
   id: z.string().uuid(),
   actor_id: text,
+  can_answer: z.boolean().optional(),
+  receipt_pending: z.boolean().optional(),
+  access_reason: z.string().optional(),
+  notification_status: z.string().optional(),
   workflow_version: z.string().optional(),
   issue_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
@@ -97,6 +112,9 @@ export const demandSchema = z.object({
   owner: text,
   active_task_id: text,
   state: z.object({
+    confirm_version:z.number().optional(),
+    confirmation:z.object({analysis:analysisSchema.optional()}).optional(),
+    decisions:z.record(z.string(),z.enum(["fix","ignore"])).optional(),
     materials: materialStateSchema.optional().catch(undefined),
     general: generalSchema.optional(),
     manual: manualSchema.optional(),
@@ -123,7 +141,7 @@ export type GeneralDecision =
 export type DemandOperation = "start" | "decision" | "resume" | "cancel";
 export type DemandInput = MaterialChange | Record<
   string,
-  string | string[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
+  string | string[] | {finding_id:string;action:string}[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
 >;
 
 export function parseDemand(

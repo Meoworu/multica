@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -29,6 +30,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		if err != nil || res.Status == "failed" || res.Status == "cancelled" {
 			status, reason = "failed", "member_failed"
 			delete(evidence, "question")
+			delete(evidence, "confirmation")
 			delete(evidence, "material_attempt")
 			if err != nil && demandRemoteName.MatchString(err.Error()) {
 				reason = err.Error()
@@ -182,6 +184,14 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		env["QSPEC_REPAIR_FEEDBACK"] = c.Feedback
 	}
 	env["QSPEC_REVIEW_BLOCKS"] = fmt.Sprint(c.BlockedCount)
+	if c.ConfirmVersion == 1 {
+		for _, key := range []string{"QSPEC_CONFIRMATION", "QSPEC_DECISIONS", "QSPEC_REANALYZE"} {
+			env[key] = ""
+		}
+		if e = w.confirmationEnv(c, env); e != nil {
+			return res, e
+		}
+	}
 	t.directEnv = env
 	res, err = d.runner.run(ctx, t, provider, slot, log)
 	if err != nil || res.Status != "completed" {
@@ -212,9 +222,13 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			if err != nil || !demandClean(path) {
 				return res, errRun
 			}
+			st, err := os.Stat(path)
+			if err != nil || !st.Mode().IsRegular() || st.Size() > 8192 {
+				return res, errors.New("question_invalid")
+			}
 			b, err := os.ReadFile(path)
-			if err != nil || len(b) > 8192 || strings.TrimSpace(string(b)) == "" {
-				return res, errRun
+			if err != nil || len(b) > 8192 || !utf8.Valid(b) || strings.TrimSpace(string(b)) == "" {
+				return res, errors.New("question_invalid")
 			}
 			if c.RoleKey == "materials" {
 				if c.Phase != "materials" || (c.PreviousTree == "" && evidence["diff"] != "") || (c.PreviousTree != "" && evidence["tree"] != c.PreviousTree) {
@@ -237,11 +251,20 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			evidence["question"] = string(b)
 		}
 	}
+	if c.ConfirmVersion == 1 {
+		question, _ := evidence["question"].(string)
+		result, err := readConfirmation(env["QSPEC_RESULT_FILE"], c.RoleKey, question, w)
+		if err != nil {
+			return res, err
+		}
+		evidence["confirmation"] = result
+	}
 	previousManifest := w.MaterialDigest
 	if w.materials() != nil || c.RoleKey != "materials" && previousManifest != w.MaterialDigest {
 		return res, errRun
 	}
-	if c.RoleKey == "planning" && evidence["question"] == nil && w.checkCriteria() != nil {
+	result, _ := evidence["confirmation"].(*protocol.Confirmation)
+	if c.RoleKey == "planning" && evidence["question"] == nil && w.checkHandoffCriteria(result) != nil {
 		return res, errCandidate
 	}
 	if originalCriteria != "" {
@@ -266,4 +289,11 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 }
 func (w *demandWorkspace) directEnv(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (map[string]string, error) {
 	return w.prepareMaterials(ctx, c, ev)
+}
+
+func (w *demandWorkspace) checkHandoffCriteria(result *protocol.Confirmation) error {
+	if result != nil && result.Next == "product" {
+		return nil
+	}
+	return w.checkCriteria()
 }

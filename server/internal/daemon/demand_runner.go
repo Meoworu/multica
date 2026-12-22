@@ -43,6 +43,9 @@ func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, o
 		return e
 	}
 	r := protocol.DemandReport{DemandID: c.DemandID, TaskID: t.ID, Epoch: c.Epoch, Revision: c.Revision, Round: c.Round, Attempt: c.Attempt, Phase: c.Phase, Outcome: outcome, Reason: reason, Evidence: body, ResultDigest: demandDigest(body)}
+	if c.ConfirmVersion == 1 {
+		r.RunID = c.RunID
+	}
 	if w != nil {
 		r.RunID = w.RunID
 		r.FeatureRel = w.FeatureRel
@@ -59,5 +62,10 @@ func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, o
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return d.client.postJSON(ctx, "/api/daemon/tasks/"+url.PathEscape(t.ID)+"/demand", r, nil)
+	path := "/api/daemon/tasks/" + url.PathEscape(t.ID) + "/demand"
+	err := d.client.postJSON(ctx, path, r, nil)
+	if err != nil && c.ConfirmVersion == 1 && outcome != "prepared" && ctx.Err() == nil {
+		return d.client.postJSON(ctx, path, r, nil)
+	}
+	return err
 }

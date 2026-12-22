@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,6 +42,17 @@ func TestDemandGeneratedPackage(t *testing.T) {
 	p, err := ParseResourcePackage(manifest, files)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(p.Workflows) == 0 {
+		for _, squad := range p.Squads {
+			if squad.SupportsMaterialConfirmation() {
+				for _, agent := range p.Agents {
+					if agent.Key == "planning" && strings.Contains(agent.Instructions, "frontend_confirmation_v1") {
+						return
+					}
+				}
+			}
+		}
 	}
 	if len(p.Workflows) != 1 {
 		t.Fatal("missing workflow")

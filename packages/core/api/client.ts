@@ -1,4 +1,4 @@
-import { parseDemandEntry, parseDemand, type DemandInput, type DemandOperation } from "./demand";
+import { parseConfirmationHistory, parseDemandEntry, parseDemand, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2075,6 +2075,12 @@ export class ApiClient {
     return parseDemandEntry(raw, squadId);
   }
 
+  async confirmationHistory(workspaceId:string,issueId:string,before=0) {
+    return parseConfirmationHistory(await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/history${before?"?before="+before:""}`,{headers:workspaceHeader({workspaceId})}))
+  }
+  async confirmationAccess(workspaceId:string,issueId:string,reason:string,id:string) {
+    await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/access-event`,{method:"POST",headers:workspaceHeader({workspaceId}),body:JSON.stringify({reason,id})})
+  }
   async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {
     const raw = await this.fetch<unknown>(
       `/api/issues/${encodeURIComponent(issueId)}/demand${change ? "/" + change.op : ""}`,
