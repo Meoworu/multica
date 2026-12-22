@@ -89,6 +89,9 @@ var agentGitExcludePatterns = []string{
 const repoCacheGitTimeout = 10 * time.Minute
 
 func newGitCommand(args ...string) *exec.Cmd {
+	// Keep automatic maintenance inside the caller's repository lock.
+	// Detached GC can otherwise keep writing after the operation returns.
+	args = append([]string{"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"}, args...)
 	cmd := exec.Command("git", args...)
 	// A daemon can outlive the checkout it was launched from. Run Git from the
 	// filesystem root instead of inheriting a cwd that may have been deleted.
