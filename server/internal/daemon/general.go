@@ -176,6 +176,7 @@ func (d *Daemon) runGeneral(ctx context.Context, t Task, provider string, slot i
 	}
 	output := filepath.Join(dir, "result.json")
 	env := map[string]string{"QSPEC_AGENT_ROLE": c.RoleKey, "QSPEC_AGENT_TASK": t.ID, "QSPEC_RESULT_FILE": output, "QSPEC_MULTICA_BRANCH": c.Branch, "QSPEC_MULTICA_ISSUE": c.IssueID, "QSPEC_MULTICA_RUN": c.RunID, "RUN_ID": c.RunID, "QSPEC_USER_ANSWER": c.Answer, "QSPEC_REPAIR_FEEDBACK": c.Feedback}
+	env["QSPEC_REQUIREMENT_TEXT"] = c.RequirementText
 	agent := *t.Agent
 	agent.Instructions += "\nRead prior RUN_DIR/handoff-<phase>-<taskID>.json files for validation history. Do not modify handoff files. Include remaining risks in risks and unverified items in unverified (both strings) in QSPEC_RESULT_FILE."
 	t.Agent = &agent

@@ -25,12 +25,13 @@ type Development struct {
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
-	FeishuOwner        string `json:"feishu_owner,omitempty"`
-	FeishuAccountReply bool   `json:"feishu_account_reply,omitempty"`
-	General            bool   `json:"general,omitempty"`
-	GeneralCapability  string `json:"general_capability,omitempty"`
-	DecisionID         string `json:"decision_id,omitempty"`
-	PreviousInputs     string `json:"previous_inputs,omitempty"`
+	Materials          *MaterialState `json:"materials,omitempty"`
+	FeishuOwner        string         `json:"feishu_owner,omitempty"`
+	FeishuAccountReply bool           `json:"feishu_account_reply,omitempty"`
+	General            bool           `json:"general,omitempty"`
+	GeneralCapability  string         `json:"general_capability,omitempty"`
+	DecisionID         string         `json:"decision_id,omitempty"`
+	PreviousInputs     string         `json:"previous_inputs,omitempty"`
 
 	TechDocURL       string `json:"tech_doc_url,omitempty"`
 	SourceRevision   int64  `json:"source_revision,omitempty"`
@@ -40,6 +41,7 @@ type DemandContext struct {
 	ReviewedBaseline string `json:"reviewed_baseline,omitempty"`
 	Answer           string `json:"answer,omitempty"`
 	Feedback         string `json:"feedback,omitempty"`
+	RequirementText  string `json:"requirement_text,omitempty"`
 	BlockedCount     int    `json:"blocked_count,omitempty"`
 	RecoverWrites    bool   `json:"recover_writes,omitempty"`
 	OldIssue         string `json:"old_issue,omitempty"`
@@ -106,16 +108,19 @@ type DemandReport struct {
 }
 
 type DirectEvidence struct {
-	FeishuAccount   bool           `json:"feishu_account,omitempty"`
-	MaterialAttempt string         `json:"material_attempt,omitempty"`
-	Question        string         `json:"question,omitempty"`
-	Review          *ReviewReceipt `json:"review,omitempty"`
-	Plan            *ManualPlan    `json:"plan,omitempty"`
-	Tree            string         `json:"tree,omitempty"`
-	Diff            string         `json:"diff,omitempty"`
-	Commit          string         `json:"commit,omitempty"`
-	OldIssue        string         `json:"old_issue,omitempty"`
-	OldRun          string         `json:"old_run,omitempty"`
+	MaterialBasis    *RequirementBasis `json:"material_basis,omitempty"`
+	MaterialQuestion *MaterialQuestion `json:"material_question,omitempty"`
+	MaterialWait     *MaterialWait     `json:"material_wait,omitempty"`
+	FeishuAccount    bool              `json:"feishu_account,omitempty"`
+	MaterialAttempt  string            `json:"material_attempt,omitempty"`
+	Question         string            `json:"question,omitempty"`
+	Review           *ReviewReceipt    `json:"review,omitempty"`
+	Plan             *ManualPlan       `json:"plan,omitempty"`
+	Tree             string            `json:"tree,omitempty"`
+	Diff             string            `json:"diff,omitempty"`
+	Commit           string            `json:"commit,omitempty"`
+	OldIssue         string            `json:"old_issue,omitempty"`
+	OldRun           string            `json:"old_run,omitempty"`
 }
 
 type GeneralDocs struct {

@@ -80,7 +80,24 @@
     "ui": "UI 验收",
     "repair": "退回修复",
     "history": "同时发布以上历史提交",
-    "publish": "确认提交并推送至"
+    "publish": "确认提交并推送至",
+    "materialWaitingAuth": "等待飞书授权",
+    "materialWaitingUI": "等待保存 UI 物料",
+    "materialWaitingConflict": "等待核实物料目录",
+    "materialCollecting": "正在获取物料",
+    "materialConfirm": "确认进入下一环节",
+    "materialSupplement": "补充物料或需求",
+    "materialResendAuth": "重新发起授权",
+    "materialAuthorized": "已授权，重新检查",
+    "materialSaved": "已保存，重新检查",
+    "materialRecheck": "核实后复查",
+    "materialRequirement": "具体需求内容",
+    "materialLink": "物料链接",
+    "materialAccount": "飞书用户名",
+    "materialWaiting": "等待用户确认或操作",
+    "materialReplace": "替换此物料",
+    "materialRemove": "移除此物料",
+    "materialReplaceText": "替换已有需求内容（留空则清除）"
   },
   "web": {
     "open_in_desktop": "在桌面端打开"

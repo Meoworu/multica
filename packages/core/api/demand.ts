@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { parseWithFallback } from "./schema";
+import { materialStateSchema } from "./demand-materials";
+import type { MaterialChange } from "./demand-materials";
 
 const text = z
   .string()
@@ -95,6 +97,7 @@ export const demandSchema = z.object({
   owner: text,
   active_task_id: text,
   state: z.object({
+    materials: materialStateSchema.optional().catch(undefined),
     general: generalSchema.optional(),
     manual: manualSchema.optional(),
     question: text,
@@ -118,7 +121,7 @@ export type GeneralDecision =
   | { choice: "revise"; revision_kind: "requirement" | "defect"; note: string };
 
 export type DemandOperation = "start" | "decision" | "resume" | "cancel";
-export type DemandInput = Record<
+export type DemandInput = MaterialChange | Record<
   string,
   string | string[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
 >;

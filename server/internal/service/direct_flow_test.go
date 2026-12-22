@@ -15,11 +15,11 @@ import (
 )
 
 func TestDirectFlow(t *testing.T) {
-	for _, name := range []string{"single", "squad", "delegated"} {
+	for _, name := range []string{"single", "squad", "delegated", "material-v2"} {
 		squadMode := name != "single"
 		t.Run(name, func(t *testing.T) {
 
-			names := []string{"materials", "developer", "review", "manual-test", "senior"}
+			names := []string{"materials", "developer", "review", "manual-test", "senior", "product"}
 			ctx := t.Context()
 			tx, err := sharedTestPool(t).Begin(ctx)
 			if err != nil {
@@ -44,7 +44,8 @@ func TestDirectFlow(t *testing.T) {
 			exec(`INSERT INTO project_resource(workspace_id,project_id,resource_type,resource_ref) VALUES($1,$2,'local_directory','{"daemon_id":"local-fixture","local_path":"/tmp/fixture","execution_mode":"in_place"}')`, ws, project)
 			exec(`INSERT INTO issue(id,workspace_id,project_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,$3,'preview','in_progress','none',$4,'member',3,1)`, issueID, ws, project, actor)
 			exec(`INSERT INTO agent_runtime(id,workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES($1,$2,'local-fixture','fixture','local','codex','online','test','{}',now(),'private',$3)`, runtime, ws, actor)
-			objects := []ResourceObject{{ID: squad, Key: "gflight-international-frontend", Kind: "squad", Value: json.RawMessage(`{"handoff_mode":"direct"}`)}, {ID: dbid.NewV7(), Key: "coordinator", Kind: "agent"}}
+			exec(`UPDATE agent_runtime SET metadata='{"capabilities":["materials_confirmation_v2"]}' WHERE id=$1`, runtime)
+			objects := []ResourceObject{{ID: squad, Key: "gflight-international-frontend", Kind: "squad", Value: json.RawMessage(`{"key":"gflight-international-frontend","handoff_mode":"direct","material_input_version":2,"required_capabilities":["materials_confirmation_v2"]}`)}, {ID: dbid.NewV7(), Key: "coordinator", Kind: "agent"}}
 			for _, name := range names {
 				id := dbid.NewV7()
 				objects = append(objects, ResourceObject{ID: id, Key: name, Kind: "agent", Name: name})
@@ -58,6 +59,8 @@ func TestDirectFlow(t *testing.T) {
 				exec(`INSERT INTO resource_binding(workspace_id,subscription_id,kind,package_key,object_id,upstream)VALUES($1,$2,$3,$4,$5,'{}')`, ws, sub, o.Kind, o.Key, o.ID)
 			}
 			raw, _ := json.Marshal(objects)
+			upstream, _ := json.Marshal(objects[0])
+			exec(`UPDATE resource_binding SET upstream=$3 WHERE workspace_id=$1 AND object_id=$2`, ws, squad, upstream)
 			snap, err := SaveResourceSnapshot(ctx, q, ws, sub, dbid.NewV7(), map[string][]byte{"README.md": []byte("fixture")}, raw)
 			if err != nil {
 				t.Fatal(err)
@@ -113,6 +116,74 @@ func TestDirectFlow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if name == "material-v2" {
+				readNew := func() *demandRecord {
+					d, e := demandRead(ctx, tx, ws, issueID, true, false)
+					if e != nil {
+						t.Fatal(e)
+					}
+					return d
+				}
+				claimNew := func() *protocol.DemandContext {
+					d := readNew()
+					pending, e := q.GetAgentTask(ctx, d.TaskID)
+					if e != nil {
+						t.Fatal(e)
+					}
+					exec(`INSERT INTO resource_execution(workspace_id,task_id,cycle_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, ws, pending.ID, cycle)
+					c, e := svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.MaterialsCapability)
+					if e != nil {
+						t.Fatal(e)
+					}
+					return c
+				}
+				c := claimNew()
+				m := c.Materials
+				if c.Version != 2 || m == nil || m.Approval != nil {
+					t.Fatal("new flow not selected")
+				}
+				b := &protocol.RequirementBasis{Version: 2, TaskID: m.Input.TaskID, RunID: m.Input.RunID, PMO: m.Input.PMO, SourceRevision: 1, Revision: strings.Repeat("a", 64), BasisDigest: strings.Repeat("a", 64), RequirementText: m.Input.RequirementText, HasBasis: true}
+				question := &protocol.MaterialQuestion{Kind: "materials-review", QuestionID: c.TaskID, TaskID: b.TaskID, RunID: b.RunID, SourceRevision: 1, BasisDigest: b.BasisDigest, AvailableActions: []string{"confirm_materials", "supplement_materials"}, Display: "Confirm current materials"}
+				reportNew := func(c *protocol.DemandContext, ev protocol.DirectEvidence) {
+					raw, _ := json.Marshal(ev)
+					if e := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("b", 40), Outcome: "completed", Evidence: raw, ResultDigest: resourceBlobDigest(raw)}); e != nil {
+						t.Fatal(e)
+					}
+				}
+				reportNew(c, protocol.DirectEvidence{Tree: strings.Repeat("c", 40), MaterialBasis: b, MaterialQuestion: question, Question: question.Display})
+				d := readNew()
+				if d.Status != "awaiting_user" || d.State.Materials.HandedOff {
+					t.Fatal("did not wait")
+				}
+				wait, e := svc.MaterialCompletionWait(ctx, ws, util.MustParseUUID(c.TaskID))
+				if e != nil || wait == nil || wait.Reason != "materials-review" {
+					t.Fatal(wait, e)
+				}
+				exec(`UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, c.TaskID)
+				r := DemandRequest{Choice: "confirm_materials", QuestionID: question.QuestionID, ReplyID: "material-confirm", ExpectedSourceRevision: 1, BasisDigest: b.BasisDigest, DemandID: c.DemandID, RunID: c.RunID, Revision: d.Revision, RequestID: "confirm"}
+				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+					t.Fatal(e)
+				}
+				once := readNew().TaskID
+				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+					t.Fatal(e)
+				}
+				if readNew().TaskID != once {
+					t.Fatal("confirmation replay queued twice")
+				}
+				c = claimNew()
+				if c.Materials.Approval == nil || c.Materials.HandedOff {
+					t.Fatal("approval not reverified")
+				}
+				reportNew(c, protocol.DirectEvidence{Tree: strings.Repeat("c", 40), MaterialBasis: b})
+				d = readNew()
+				if !d.State.Materials.HandedOff || !d.TaskID.Valid || d.State.Agent != objects[len(objects)-1].ID {
+					t.Fatal("product not queued")
+				}
+				return
+			}
+			// The remainder is the historical v1 recovery regression, not a new-mode run.
+			exec(`UPDATE demand_workspace SET state=state-'materials',run_id=NULL WHERE workspace_id=$1 AND issue_id=$2`, ws, issueID)
 			read := func() *demandRecord {
 				d, e := demandRead(ctx, tx, ws, issueID, true, false)
 				if e != nil {
@@ -163,7 +234,30 @@ func TestDirectFlow(t *testing.T) {
 				}
 				return claim()
 			}
+			// A runtime downgrade cannot turn new material input into legacy execution.
+			before := read()
+			newInput, _ := json.Marshal(protocol.MaterialState{Version: protocol.MaterialsInputVersion})
+			exec("UPDATE demand_workspace SET state=jsonb_set(state,'{materials}',$2::jsonb) WHERE id=$1", before.ID, newInput)
+			pending, err := q.GetAgentTask(ctx, before.TaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec(`INSERT INTO resource_execution(workspace_id,task_id,cycle_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, ws, pending.ID, cycle)
+			if _, err := svc.ClaimDemand(ctx, ws, pending, "local-fixture"); err == nil || !strings.Contains(err.Error(), protocol.MaterialsCapability) {
+				t.Fatal("capability-blind runtime accepted new input", err)
+			}
+			if after := read(); after.Epoch != before.Epoch || after.Status != before.Status {
+				t.Fatal("rejected claim mutated the run")
+			}
+			versioned, err := svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.MaterialsCapability)
+			if err != nil || versioned == nil || versioned.Version != 2 || versioned.Materials == nil {
+				t.Fatal(versioned, err)
+			}
+			exec("UPDATE demand_workspace SET state=state-'materials' WHERE id=$1", before.ID)
 			materials := claim()
+			if materials.Version != 1 || materials.Materials != nil {
+				t.Fatal("legacy run upgraded implicitly")
+			}
 			if c, e := svc.ClaimDemand(ctx, ws, ordinary, "local-fixture"); e != nil || c != nil {
 				t.Fatal("discussion inherited active binding", e)
 			}

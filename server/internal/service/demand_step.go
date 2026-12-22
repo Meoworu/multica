@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -12,7 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.AgentTaskQueue, daemonID string) (*protocol.DemandContext, error) {
+func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.AgentTaskQueue, daemonID string, capabilities ...string) (*protocol.DemandContext, error) {
 	if !task.IssueID.Valid || os.Getenv("MULTICA_LOCAL_MODE") != "1" {
 		return nil, nil
 	}
@@ -30,6 +32,9 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 	}
 	if err != nil {
 		return nil, err
+	}
+	if d.State.Materials != nil && (!slices.Contains(capabilities, protocol.MaterialsCapability) || d.State.Materials.Version != protocol.MaterialsInputVersion) {
+		return nil, fmt.Errorf("%w: materials_confirmation_v2 requires an updated execution runtime", ErrDemandConflict)
 	}
 	if d.WorkflowVersion == generalVersion {
 		if task.ID != d.TaskID && (task.ChatSessionID.Valid || task.IsLeaderTask) {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -130,11 +131,21 @@ func (s *TaskService) GeneralEntry(ctx context.Context, i db.Issue, actor pgtype
 
 func startGeneral(ctx context.Context, tx pgx.Tx, i db.Issue, actor pgtype.UUID, r DemandRequest) (*demandRecord, error) {
 	sid := assignedSquad(i)
-	if !sid.Valid || r.SquadID != util.UUIDToString(sid) || !i.ProjectID.Valid || r.Development != nil || strings.TrimSpace(i.Title+i.Description.String) == "" {
+	if !sid.Valid || r.SquadID != util.UUIDToString(sid) || !i.ProjectID.Valid || r.Development != nil || !demandPMO.MatchString(strings.TrimSpace(r.PMO)) {
 		return nil, ErrDemandInvalid
 	}
+	requirement := materialRequirement(i.Title, i.Description.String)
+	if r.RequirementText != nil && strings.TrimSpace(*r.RequirementText) != "" {
+		if !safeDemandText(*r.RequirementText) {
+			return nil, ErrDemandInvalid
+		}
+		requirement = strings.TrimSpace(requirement + "\n\n" + *r.RequirementText)
+	}
+	if requirement == "" || !materialRequirementText(requirement) {
+		return nil, fmt.Errorf("%w: 请在任务描述或需求内容中填写具体要实现的需求", ErrDemandInvalid)
+	}
 	d := &demandRecord{ID: dbid.NewV7(), WorkspaceID: i.WorkspaceID, IssueID: i.ID, ProjectID: i.ProjectID, ActorID: actor, RunID: dbid.NewV7(), PMO: strings.TrimSpace(r.PMO), RequestedBranch: strings.TrimSpace(r.Branch), Owner: "squad", WorkflowVersion: generalVersion, Round: 1, Revision: 1, FeatureRel: "specs/general-" + util.UUIDToString(i.ID)}
-	d.State.General = &generalState{}
+	d.State.General = &generalState{RequirementText: requirement}
 	d.State.Squad = sid
 	d.generalNext("product")
 	var e error

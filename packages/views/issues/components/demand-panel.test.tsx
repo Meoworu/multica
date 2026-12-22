@@ -22,11 +22,11 @@ vi.mock("@tanstack/react-query", () => ({useQuery: (options: unknown) => options
 
 const panel = <DemandPanel wsId="w" projectId="p" issueId="i" squadId="s" userId="u" />;
 
-it.each([["",""],["FD-4",""],["","a"],["FD-4","a"]])("starts with optional inputs %s %s",(pmo,branch) => {
+it.each([["FD-4",""],["FD-4","a"]])("starts with required PMO and optional branch %s %s",(pmo,branch) => {
   state.demand=null;
   state.entry="general";
   renderWithI18n(panel);
-  expect(screen.getAllByRole("textbox")).toHaveLength(2);
+  expect(screen.getAllByRole("textbox")).toHaveLength(3);
   fireEvent.change(screen.getByLabelText(/PMO/), {target:{value:pmo}});
   fireEvent.change(screen.getByLabelText(/Branch/), {target:{value:branch}});
   fireEvent.click(screen.getByRole("button"));
@@ -35,6 +35,33 @@ it.each([["",""],["FD-4",""],["","a"],["FD-4","a"]])("starts with optional input
     input:{entry:"general",squad_id:"s",resource_id:"repo",request_id:expect.any(String),
       ...(pmo && {pmo}),...(branch && {branch})},
   });
+});
+
+it.each(["general", "direct"])("requires a PMO for new %s tasks", entry => {
+  state.demand=null;
+  state.entry=entry;
+  renderWithI18n(panel);
+  expect(screen.getByRole("button",{hidden:true})).toBeDisabled();
+});
+
+it("starts general work with manually supplied requirements and no material source", () => {
+  state.demand=null;
+  state.entry="general";
+  renderWithI18n(panel);
+  fireEvent.change(screen.getByLabelText("PMO"), {target:{value:"FD-404"}});
+  fireEvent.change(screen.getByLabelText("Requirement details"), {target:{value:"Add a date filter"}});
+  fireEvent.click(screen.getByRole("button"));
+  expect(state.mutate).toHaveBeenLastCalledWith({op:"start",input:{entry:"general",squad_id:"s",resource_id:"repo",pmo:"FD-404",requirement_text:"Add a date filter",request_id:expect.any(String)}});
+  expect(screen.queryByText("Technical document URL (optional)")).toBeNull();
+});
+
+it("keeps product clarification available after materials handoff", () => {
+  state.demand={id:"id",workflow_version:"direct",daemon_id:"local",actor_id:"u",
+    status:"awaiting_user",phase:"product",revision:3,run_id:"run",
+    state:{question_id:"product-question",question:"Which filter should be selected by default?",materials:{version:2,handed_off:true}}};
+  renderWithI18n(panel);
+  expect(screen.getByText("Which filter should be selected by default?")).toBeVisible();
+  expect(screen.getByRole("textbox")).toBeVisible();
 });
 
 it("keeps direct PMO required",()=>{

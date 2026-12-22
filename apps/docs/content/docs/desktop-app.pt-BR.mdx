@@ -14,7 +14,11 @@ O Multica Desktop está disponível para macOS, Windows e Linux. Ele usa a mesma
 
 Novas pastas usam edição direta por padrão. Também é possível escolher um worktree separado. Para o desenvolvimento frontend QSpec, informe o número PMO e uma branch opcional. O padrão é o número completo. O desenvolvimento em master ou main é bloqueado.
 
-Atribua a tarefa à equipe de desenvolvimento geral, descreva o trabalho e inicie. Branch e PMO são opcionais. Na ausência da branch, usa-se o PMO completo ou `general/<ID>`. Após a revisão, teste e aceite ou devolva por erro de código ou alteração de requisitos. As métricas são congeladas no primeiro teste pendente. Sem PMO, traceId evita duplicatas. Falhas de consulta adiam a gravação.
+Atribua a tarefa à equipe de desenvolvimento geral e informe PMO e requisitos concretos. O formato do PMO deve ser válido, mas o identificador não precisa existir. A branch é opcional e usa o PMO completo por padrão. PRD/UI não são obtidos. Tarefas antigas sem PMO mantêm a recuperação anterior. Após a revisão, teste na tarefa original e aceite ou devolva os problemas. As métricas são fixadas na primeira espera por teste manual.
+
+Novas tarefas frontend exibem materiais obtidos, fontes ausentes e requisitos para confirmação explícita. Materiais parciais permitem continuar. Sem base, adicione documento técnico, PRD, URL Zhuque ou requisitos concretos. A autorização Feishu e o salvamento de UI aguardam ação e nova verificação; não são falhas do Agent nem aprovação. Só adicione materiais antes da transferência; mudanças posteriores de fontes ou escopo exigem nova demanda. A limpeza segura remove apenas `specs/<PMO>/materials/`, preservando especificações, planos e execuções antigas. Ocupação desconhecida aguarda verificação. Atualize App/daemon antes dos recursos; execuções antigas mantêm o protocolo anterior.
+
+Se a mensagem não chegar, solicite a autorização novamente. Verificar o estado não reenvia a mensagem. A conta Feishu pode ser informada mesmo sem link UI.
 
 Os membros compartilham `specs/` localmente. Confira a branch e as diferenças na tarefa. Após aprovação manual, apenas as alterações de negócio entram no commit local. Sem alterações, a tarefa termina sem commit. Não há push automático.
 

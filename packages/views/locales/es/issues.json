@@ -80,7 +80,24 @@
     "ui": "Aceptación de UI",
     "repair": "Solicitar cambios",
     "history": "Publicar también los commits anteriores",
-    "publish": "Confirmar y enviar a"
+    "publish": "Confirmar y enviar a",
+    "materialWaitingAuth": "Esperando autorización de Feishu",
+    "materialWaitingUI": "Esperando que se guarde la UI",
+    "materialWaitingConflict": "Esperando verificación del directorio",
+    "materialCollecting": "Obteniendo materiales",
+    "materialConfirm": "Confirmar y continuar",
+    "materialSupplement": "Añadir materiales o requisitos",
+    "materialResendAuth": "Solicitar autorización de nuevo",
+    "materialAuthorized": "Autorizado, comprobar de nuevo",
+    "materialSaved": "Guardado, comprobar de nuevo",
+    "materialRecheck": "Comprobar de nuevo",
+    "materialRequirement": "Detalles del requisito",
+    "materialLink": "URL del material",
+    "materialAccount": "Usuario de Feishu",
+    "materialWaiting": "Esperando confirmación o acción del usuario",
+    "materialReplace": "Reemplazar fuente",
+    "materialRemove": "Eliminar fuente",
+    "materialReplaceText": "Reemplazar los requisitos existentes (vacío los elimina)"
   },
   "web": {
     "open_in_desktop": "Abrir en la aplicación de escritorio"

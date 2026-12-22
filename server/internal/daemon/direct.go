@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -47,6 +48,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		return res, e
 	}
 	w = &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch, PMO: c.PMO, Issue: c.IssueID}, RunID: c.RunID, TechDocURL: c.TechDocURL, SourceRevision: c.SourceRevision}
+	w.MaterialState = c.Materials
 	if c.Command == protocol.DemandDeliver {
 		if _, e = d.startTaskWithIntent(ctx, t); e != nil {
 			return res, e
@@ -62,11 +64,34 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	}
 	w.BaseSHA = head
 	env, e := w.directEnv(ctx, c, evidence)
+	if errors.Is(e, errMaterialOccupied) && c.Materials != nil {
+		if e = w.memberCandidate(ctx, c, evidence); e != nil {
+			return res, e
+		}
+		message := "旧物料目录可能仍被使用，或暂时无法核实目录安全。请关闭相关取料操作并核实目录后复查。"
+		q := &protocol.MaterialQuestion{Kind: "materials-conflict", QuestionID: c.TaskID, TaskID: c.IssueID, RunID: c.RunID, SourceRevision: c.Materials.Input.SourceRevision, AvailableActions: []string{"recheck_conflict"}, Display: message}
+		evidence["material_question"], evidence["question"] = q, message
+		evidence["material_wait"] = &protocol.MaterialWait{Reason: q.Kind, Message: message, Actions: q.AvailableActions, TaskID: c.IssueID, QuestionID: c.TaskID, Revision: q.SourceRevision}
+		return TaskResult{Status: "completed", BranchName: w.Branch}, nil
+	}
 	if e != nil {
 		return res, e
 	}
 	if e = d.demandReport(ctx, t, w, "prepared", "", map[string]any{}); e != nil {
 		return res, e
+	}
+	if c.Materials != nil && c.RoleKey == "materials" && c.Materials.Approval != nil {
+		if _, e = d.startTaskWithIntent(ctx, t); e != nil {
+			return res, e
+		}
+		if e = w.memberCandidate(ctx, c, evidence); e != nil {
+			return res, e
+		}
+		if _, e = w.verifyMaterialBasis(c.Materials, true); e == nil {
+			evidence["material_basis"] = c.Materials.Basis
+			return TaskResult{Status: "completed", BranchName: w.Branch}, nil
+		}
+		c.Materials.Approval = nil
 	}
 	if (c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review") && !demandHex.MatchString(c.PreviousTree) {
 		return res, errCandidate
@@ -115,6 +140,16 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	env["QSPEC_QUESTION_ID"] = c.QuestionID
 	env["QSPEC_USER_ANSWER"] = ""
 	env["QSPEC_TECH_DOC_URL"] = ""
+	if c.Materials != nil {
+		input, e := json.Marshal(c.Materials.Input)
+		if e != nil {
+			return res, e
+		}
+		env["QSPEC_MATERIAL_INPUT"] = string(input)
+		if c.Materials.Basis != nil {
+			env["QSPEC_REQUIREMENT_BASIS"] = filepath.Join(w.runDir(), "requirement-basis", c.Materials.Basis.Revision+".json")
+		}
+	}
 	if c.RoleKey == "materials" {
 		env["QSPEC_TECH_DOC_URL"] = c.TechDocURL
 		user, e := d.materialAccount(ctx, c)
@@ -165,6 +200,12 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 
 	if e = w.memberCandidate(ctx, c, evidence); e != nil {
 		return res, e
+	}
+	if c.Materials != nil && c.RoleKey == "materials" {
+		if evidence["diff"] != "" {
+			return res, errCandidate
+		}
+		return res, w.materialReview(c, evidence)
 	}
 	if path := env["QSPEC_QUESTION_FILE"]; path != "" {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {

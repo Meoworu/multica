@@ -14,7 +14,11 @@ Multica Desktop is available for macOS, Windows, and Linux. It uses the same acc
 
 New local folders default to in-place editing. You can still select a separate worktree. Enter a PMO ID and an optional branch for QSpec frontend development. The full ID is the default branch. Development on master or main is blocked.
 
-Assign the issue to the general development squad, describe the work and start. Both branch and PMO are optional. The branch defaults to the full PMO ID, then `general/<issue ID>`. After review, test on the original issue and accept or return a code defect or requirement change. Reporting freezes at the first pending self-test. General tasks without PMO use traceId for deduplication. Failed lookups defer writes.
+Assign the issue to the general development squad, enter a PMO ID and concrete requirements, then start. A valid PMO format is required; the ID need not exist. The branch is optional and defaults to the full PMO ID. General tasks do not fetch PRD or UI. Historical tasks without PMO keep their existing recovery and reporting behavior. After review, test on the original issue and accept or return a code defect or requirement change. Reporting freezes at the first pending self-test.
+
+For new frontend tasks, review the acquired materials, missing sources and requirement text before continuing. Partial materials are sufficient after explicit confirmation. With no basis, add a technical document, PRD, Zhuque URL or concrete requirement text. Authorization and UI-save requests wait for user action and recheck; they do not count as Agent failures or approval. Only supplement materials before handoff; later source or scope changes require a new demand. A safe directory reset deletes only `specs/<PMO>/materials/`, preserving specifications, plans and old runs. Unknown occupancy waits for a recheck. Upgrade the App/daemon before updating the resource subscription; historical runs retain their previous protocol.
+
+Use “Request authorization again” to explicitly resend a missing authorization message; checking authorization does not resend it. The Feishu account prompt remains available when no UI link exists.
 
 Members share `specs/` locally. Review the branch and diff in the issue. After manual acceptance, Multica commits only business changes locally. An empty diff completes without a commit. Multica never pushes automatically.
 

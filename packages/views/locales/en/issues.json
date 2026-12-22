@@ -80,7 +80,24 @@
     "ui": "UI acceptance",
     "repair": "Request fixes",
     "history": "Also publish the commits above",
-    "publish": "Commit and push to"
+    "publish": "Commit and push to",
+    "materialWaitingAuth": "Waiting for Feishu authorization",
+    "materialWaitingUI": "Waiting for UI to be saved",
+    "materialWaitingConflict": "Waiting for directory verification",
+    "materialCollecting": "Collecting materials",
+    "materialConfirm": "Confirm and continue",
+    "materialSupplement": "Add materials or requirements",
+    "materialResendAuth": "Request authorization again",
+    "materialAuthorized": "Authorized, check again",
+    "materialSaved": "Saved, check again",
+    "materialRecheck": "Check again",
+    "materialRequirement": "Requirement details",
+    "materialLink": "Material URL",
+    "materialAccount": "Feishu username",
+    "materialWaiting": "Waiting for user confirmation or action",
+    "materialReplace": "Replace source",
+    "materialRemove": "Remove source",
+    "materialReplaceText": "Replace existing requirement text (empty clears it)"
   },
   "web": {
     "open_in_desktop": "Open in Desktop"

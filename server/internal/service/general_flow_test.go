@@ -23,12 +23,19 @@ func TestGeneralFlow(t *testing.T) {
 		{"描述含 FD-42", "", "dev/example", "dev/example"},
 		{"外部完成", "", "", ""}, {"取消澄清", "", "", ""}, {"取消执行", "", "", ""}, {"取消自测", "", "", ""}, {"等待期间变化", "", "", ""}, {"计时缺失", "", "", ""}, {"关闭采集", "", "", ""},
 		{"显式分支", "FD-42", "dev/manual", "dev/manual"},
+		{"历史无PMO恢复", "FD-404", "", "FD-404"},
 	} {
 		t.Run(c.title, func(t *testing.T) { testGeneralFlow(t, c.title, c.pmo, c.branch, c.want) })
 	}
 }
 
 func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
+	if pmo == "" {
+		pmo = "FD-404"
+		if branch == "" {
+			want = pmo
+		}
+	}
 	names := []string{"general-coordinator", "general-product", "general-planning", "general-developer", "general-review"}
 	ctx := t.Context()
 	tx, err := sharedTestPool(t).Begin(ctx)
@@ -106,6 +113,18 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		t.Fatal(entry, err)
 	}
 	start := DemandRequest{Entry: "general", RequestID: "start", PMO: pmo, Branch: branch, SquadID: util.UUIDToString(squad)}
+	missingPMO := start
+	missingPMO.PMO = ""
+	if _, err := svc.ChangeDemand(ctx, issue, actor, "start", missingPMO); err == nil {
+		t.Fatal("new general demand accepted an empty PMO")
+	}
+	exec("UPDATE issue SET title='FD-404',description='' WHERE id=$1", issueID)
+	if _, err := svc.ChangeDemand(ctx, issue, actor, "start", start); err == nil {
+		t.Fatal("new general demand accepted only an identifier")
+	}
+	exec("UPDATE issue SET title=$2 WHERE id=$1", issueID, title)
+	requirement := "Add a date filter with a clear button"
+	start.RequirementText = &requirement
 	for range 2 {
 		if _, err = svc.ChangeDemand(ctx, issue, actor, "start", start); err != nil {
 			t.Fatal("start", err)
@@ -117,6 +136,13 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 			t.Fatal(e)
 		}
 		return d
+	}
+	if title == "历史无PMO恢复" {
+		// Recreate the persisted shape of a pre-upgrade run, then resume with a new service instance.
+		pmo, requirement = "", ""
+		want = "general/" + util.UUIDToString(issueID)
+		exec(`UPDATE demand_workspace SET pmo='',branch=$2,state=state #- '{general,requirement_text}' WHERE issue_id=$1`, issueID, want)
+		svc = NewTaskService(q, tx, nil, events.New())
 	}
 	if want == "" {
 		want = "general/" + util.UUIDToString(issueID)
@@ -155,6 +181,9 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		c, e := svc.ClaimDemand(ctx, ws, task, "local-fixture")
 		if e != nil || !c.General {
 			t.Fatal("claim", e)
+		}
+		if (requirement != "" && !strings.Contains(c.RequirementText, requirement)) || (title == "历史无PMO恢复" && (c.PMO != "" || c.RequirementText != "")) || c.Materials != nil {
+			t.Fatal("general input must contain the requirement without frontend intake", c)
 		}
 		if _, e = svc.ClaimDemand(ctx, ws, task, "local-fixture"); e != ErrDemandConflict {
 			t.Fatal("duplicate claim", e)

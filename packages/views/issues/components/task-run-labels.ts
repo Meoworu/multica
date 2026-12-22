@@ -1,4 +1,5 @@
 import type { AgentTask } from "@multica/core/types";
+import { materialWaitReason } from "@multica/core/issues";
 import { providerDisplayName } from "@multica/core/runtimes";
 import { useT } from "../../i18n";
 import { formatSpend, type TaskUsageSummary } from "../../runtimes/utils";
@@ -87,8 +88,13 @@ export function plainTriggerSummary(raw: string, imageLabel: string): string {
     .trim();
 }
 
-export function useStatusLabel(status: AgentTask["status"]): string {
+export function useStatusLabel(status: AgentTask["status"], task?: AgentTask): string {
   const { t } = useT("issues");
+  const wait = task && materialWaitReason(task);
+  if (wait === "feishu-auth" || wait === "feishu-permission") return t($ => $.demand.materialWaitingAuth);
+  if (wait === "ui-save") return t($ => $.demand.materialWaitingUI);
+  if (wait === "materials-conflict") return t($ => $.demand.materialWaitingConflict);
+  if (wait) return t($ => $.demand.materialWaiting);
   switch (status) {
     case "queued": return t(($) => $.execution_log.status_queued);
     case "dispatched": return t(($) => $.execution_log.status_dispatched);

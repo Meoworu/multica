@@ -5,6 +5,7 @@ import { demandSchema } from "../api/demand";
 import type { DemandInput, DemandOperation } from "../api/demand";
 
 export { type Demand, type DemandInput, type GeneralDecision } from "../api/demand";
+export type { MaterialChange, MaterialSource, MaterialState } from "../api/demand-materials";
 
 export function demandEntryOptions(workspaceId: string, issueId: string, squadId: string) {
   return queryOptions({

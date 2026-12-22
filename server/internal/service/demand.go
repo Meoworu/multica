@@ -24,24 +24,31 @@ var (
 )
 
 type DemandRequest struct {
-	SquadID      string                `json:"squad_id,omitempty"`
-	Branch       string                `json:"branch,omitempty"`
-	RevisionKind string                `json:"revision_kind,omitempty"`
-	QuestionID   string                `json:"question_id,omitempty"`
-	Attachment   string                `json:"attachment"`
-	ReplyID      string                `json:"reply_id"`
-	PathID       string                `json:"path_id"`
-	Selected     []string              `json:"selected"`
-	Note         string                `json:"note"`
-	Digest       string                `json:"digest"`
-	ReportDigest string                `json:"report_digest"`
-	Development  *protocol.Development `json:"development,omitempty"`
-	RequestID    string                `json:"request_id"`
-	Revision     int64                 `json:"revision"`
-	DemandID     string                `json:"demand_id"`
-	ResourceID   string                `json:"resource_id"`
-	RunID        string                `json:"run_id"`
-	PMO          string                `json:"pmo"`
+	ExpectedSourceRevision int64                     `json:"expected_source_revision,omitempty"`
+	BasisDigest            string                    `json:"basis_digest,omitempty"`
+	RequirementText        *string                   `json:"requirement_text,omitempty"`
+	TextOperation          string                    `json:"text_operation,omitempty"`
+	Sources                []protocol.MaterialSource `json:"sources,omitempty"`
+	SourceOperation        string                    `json:"source_operation,omitempty"`
+	SourceIDs              []string                  `json:"source_ids,omitempty"`
+	SquadID                string                    `json:"squad_id,omitempty"`
+	Branch                 string                    `json:"branch,omitempty"`
+	RevisionKind           string                    `json:"revision_kind,omitempty"`
+	QuestionID             string                    `json:"question_id,omitempty"`
+	Attachment             string                    `json:"attachment"`
+	ReplyID                string                    `json:"reply_id"`
+	PathID                 string                    `json:"path_id"`
+	Selected               []string                  `json:"selected"`
+	Note                   string                    `json:"note"`
+	Digest                 string                    `json:"digest"`
+	ReportDigest           string                    `json:"report_digest"`
+	Development            *protocol.Development     `json:"development,omitempty"`
+	RequestID              string                    `json:"request_id"`
+	Revision               int64                     `json:"revision"`
+	DemandID               string                    `json:"demand_id"`
+	ResourceID             string                    `json:"resource_id"`
+	RunID                  string                    `json:"run_id"`
+	PMO                    string                    `json:"pmo"`
 
 	Entry         string `json:"entry"`
 	Remote        string `json:"remote"`
@@ -87,6 +94,7 @@ type demandRecord struct {
 }
 
 type demandState struct {
+	Materials       *protocol.MaterialState  `json:"materials,omitempty"`
 	General         *generalState            `json:"general,omitempty"`
 	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
 	SourceRevision  int64                    `json:"source_revision,omitempty"`

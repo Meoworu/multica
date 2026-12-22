@@ -82,7 +82,11 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 		return nil, ErrDemandInvalid
 	}
 	if d.Phase == "materials" {
-		if len(ev.MaterialAttempt) != 64 || !demandSHA.MatchString(ev.MaterialAttempt) || ev.Review != nil || ev.Plan != nil || ev.Commit != "" {
+		if d.State.Materials != nil {
+			if err := d.acceptMaterialQuestion(ev); err != nil {
+				return nil, err
+			}
+		} else if len(ev.MaterialAttempt) != 64 || !demandSHA.MatchString(ev.MaterialAttempt) || ev.Review != nil || ev.Plan != nil || ev.Commit != "" {
 			return nil, ErrDemandInvalid
 		}
 	} else if ev.MaterialAttempt != "" {
@@ -91,7 +95,7 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 	d.Status = "awaiting_user"
 	d.State.FeishuQuestion = ev.FeishuAccount
 	d.State.Question = ev.Question
-	if ev.FeishuAccount {
+	if ev.FeishuAccount && d.State.Materials == nil {
 		d.State.Question = "未获取到飞书账号。请仅填写飞书用户名，提交即确认在本机保存并复用。请勿填写密码或验证码。"
 	}
 	d.State.QuestionID = util.UUIDToString(task)

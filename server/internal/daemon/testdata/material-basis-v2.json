@@ -1,0 +1,572 @@
+{
+  "version": 2,
+  "cases": [
+    {
+      "name": "complete",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "prd",
+            "type": "prd",
+            "url": "https://example.feishu.cn/docx/prd"
+          },
+          {
+            "id": "ui",
+            "type": "ui",
+            "url": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "source_pmo": "FD-9",
+            "figma_key": "fixture"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/prd.md",
+            "sha256": "0147d083302fac768272388685fad32440d7eda13913ddaa8ff0218dd5f1d5a6"
+          },
+          {
+            "source_id": "ui",
+            "type": "ui",
+            "source": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/ui.md",
+            "sha256": "cc91409c149547ec1f4cce0cbf6f19bd182c0c9a48f8f1d577d67a53812d9666"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "c314fe10fa24037d1840aec7a0c0b679d6483e1b96c97795b4105976ef7e7540",
+        "basis_digest": "c314fe10fa24037d1840aec7a0c0b679d6483e1b96c97795b4105976ef7e7540"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/prd.md": "Fixture prd content\n",
+        "specs/FD-7/materials/fixture/ui.md": "Fixture ui content\n"
+      },
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "prd-only",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "prd",
+            "type": "prd",
+            "url": "https://example.feishu.cn/docx/prd"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/prd.md",
+            "sha256": "0147d083302fac768272388685fad32440d7eda13913ddaa8ff0218dd5f1d5a6"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/prd.md": "Fixture prd content\n"
+      },
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "ui-only",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "ui",
+            "type": "ui",
+            "url": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "source_pmo": "FD-9",
+            "figma_key": "fixture"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "ui",
+            "type": "ui",
+            "source": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/ui.md",
+            "sha256": "cc91409c149547ec1f4cce0cbf6f19bd182c0c9a48f8f1d577d67a53812d9666"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "d703fa3f6616f36c146bd34b1b80c37bb691041e3c2286c29471222cfc70873a",
+        "basis_digest": "d703fa3f6616f36c146bd34b1b80c37bb691041e3c2286c29471222cfc70873a"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/ui.md": "Fixture ui content\n"
+      },
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "tech-only",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "tech-doc",
+            "type": "tech-doc",
+            "url": "https://example.feishu.cn/docx/tech-doc"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "tech-doc",
+            "type": "tech-doc",
+            "source": "https://example.feishu.cn/docx/tech-doc",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/tech-doc.md",
+            "sha256": "81e92d2fa4bd8f588e2dfcb0f38db3b50d454a5d9013b114ae65203cb96262e0"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "577bfc783570a9d37a9b364ad4b2c329d285f15e61dfa95b35a09c868d02724c",
+        "basis_digest": "577bfc783570a9d37a9b364ad4b2c329d285f15e61dfa95b35a09c868d02724c"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/tech-doc.md": "Fixture tech-doc content\n"
+      },
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "text-only",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "Add a departure date filter to search.",
+        "sources": []
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [],
+        "missing": [],
+        "requirement_text": "Add a departure date filter to search.",
+        "has_basis": true,
+        "revision": "b88bf8867f0f1be5af732fb90d4206798f94b0342e940bb655d140e912597569",
+        "basis_digest": "b88bf8867f0f1be5af732fb90d4206798f94b0342e940bb655d140e912597569"
+      },
+      "files": {},
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "empty",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": []
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": false,
+        "revision": "6761309f4faead32614bb204e72f786530d0a8db7da22adf7879d2be7328a532",
+        "basis_digest": "6761309f4faead32614bb204e72f786530d0a8db7da22adf7879d2be7328a532"
+      },
+      "files": {},
+      "approval": null,
+      "expected": {
+        "has_basis": false,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "denied-with-text",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "Add a departure date filter to search.",
+        "sources": []
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [],
+        "missing": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/denied",
+            "status": "denied",
+            "reason": "Access denied"
+          }
+        ],
+        "requirement_text": "Add a departure date filter to search.",
+        "has_basis": true,
+        "revision": "f2030e912abbc2986d4c3bd0123cc148be3124fc20526a14dcdb79113fdfd3ca",
+        "basis_digest": "f2030e912abbc2986d4c3bd0123cc148be3124fc20526a14dcdb79113fdfd3ca"
+      },
+      "files": {},
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "source-pmo-differs",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "ui",
+            "type": "ui",
+            "url": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "source_pmo": "FD-9",
+            "figma_key": "fixture"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "ui",
+            "type": "ui",
+            "source": "https://example.test/design?pmoId=FD-9&figmaKey=fixture",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/ui.md",
+            "sha256": "cc91409c149547ec1f4cce0cbf6f19bd182c0c9a48f8f1d577d67a53812d9666"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "d703fa3f6616f36c146bd34b1b80c37bb691041e3c2286c29471222cfc70873a",
+        "basis_digest": "d703fa3f6616f36c146bd34b1b80c37bb691041e3c2286c29471222cfc70873a"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/ui.md": "Fixture ui content\n"
+      },
+      "approval": null,
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "stale-confirmation",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "prd",
+            "type": "prd",
+            "url": "https://example.feishu.cn/docx/prd"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/prd.md",
+            "sha256": "0147d083302fac768272388685fad32440d7eda13913ddaa8ff0218dd5f1d5a6"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/prd.md": "Fixture prd content\n"
+      },
+      "approval": {
+        "decision_id": "00000000-0000-4000-8000-000000000003",
+        "question_id": "00000000-0000-4000-8000-000000000004",
+        "actor_id": "00000000-0000-4000-8000-000000000005",
+        "confirmed_at": "2026-01-01T00:00:00Z",
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "source_revision": 0,
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "decision": "confirmed"
+      },
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "duplicate-confirmation",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "prd",
+            "type": "prd",
+            "url": "https://example.feishu.cn/docx/prd"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/prd.md",
+            "sha256": "0147d083302fac768272388685fad32440d7eda13913ddaa8ff0218dd5f1d5a6"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/prd.md": "Fixture prd content\n"
+      },
+      "approval": {
+        "decision_id": "00000000-0000-4000-8000-000000000003",
+        "question_id": "00000000-0000-4000-8000-000000000004",
+        "actor_id": "00000000-0000-4000-8000-000000000005",
+        "confirmed_at": "2026-01-01T00:00:00Z",
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "source_revision": 1,
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "decision": "confirmed"
+      },
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": true,
+        "approval_valid": true,
+        "dispatch_count": 1
+      }
+    },
+    {
+      "name": "corrupted-content",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "prd",
+            "type": "prd",
+            "url": "https://example.feishu.cn/docx/prd"
+          }
+        ]
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "path": "specs/FD-7/materials/fixture/prd.md",
+            "sha256": "0147d083302fac768272388685fad32440d7eda13913ddaa8ff0218dd5f1d5a6"
+          }
+        ],
+        "missing": [],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc"
+      },
+      "files": {
+        "specs/FD-7/materials/fixture/prd.md": "Changed after review\n"
+      },
+      "approval": {
+        "decision_id": "00000000-0000-4000-8000-000000000003",
+        "question_id": "00000000-0000-4000-8000-000000000004",
+        "actor_id": "00000000-0000-4000-8000-000000000005",
+        "confirmed_at": "2026-01-01T00:00:00Z",
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "source_revision": 1,
+        "basis_digest": "956b00eaa9ec08073b410869bb07fd608d6bc2f6418512f43c34a453eeb214cc",
+        "decision": "confirmed"
+      },
+      "expected": {
+        "has_basis": true,
+        "integrity_valid": false,
+        "approval_valid": false,
+        "dispatch_count": 0
+      }
+    },
+    {
+      "name": "legacy-run",
+      "context": {
+        "version": 1,
+        "direct": true
+      },
+      "expected": {
+        "material_input_absent": true
+      }
+    }
+  ]
+}

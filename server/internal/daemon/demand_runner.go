@@ -12,7 +12,7 @@ import (
 
 func (d *Daemon) demandSource(t Task) (string, error) {
 	c := t.Demand
-	if c == nil || !d.cfg.LocalControl || t.ChatSessionID != "" || t.IsLeaderTask || c.Version != protocol.DemandVersion || c.Epoch < 1 || c.Revision < 1 || c.TaskID != t.ID || c.WorkspaceID != t.WorkspaceID || c.IssueID != t.IssueID || c.ProjectID != t.ProjectID || c.DaemonID != d.cfg.DaemonID || c.ResourceID == "" {
+	if !c.ValidExecutionVersion() || !d.cfg.LocalControl || t.ChatSessionID != "" || t.IsLeaderTask || c.Epoch < 1 || c.Revision < 1 || c.TaskID != t.ID || c.WorkspaceID != t.WorkspaceID || c.IssueID != t.IssueID || c.ProjectID != t.ProjectID || c.DaemonID != d.cfg.DaemonID || c.ResourceID == "" {
 		return "", errOwnership
 	}
 	if c.General {

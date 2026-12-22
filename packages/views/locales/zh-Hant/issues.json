@@ -80,7 +80,24 @@
     "ui": "UI 驗收",
     "repair": "退回修復",
     "history": "同時發佈以上歷史提交",
-    "publish": "確認提交並推送至"
+    "publish": "確認提交並推送至",
+    "materialWaitingAuth": "等待飛書授權",
+    "materialWaitingUI": "等待儲存 UI 物料",
+    "materialWaitingConflict": "等待核實物料目錄",
+    "materialCollecting": "正在取得物料",
+    "materialConfirm": "確認進入下一環節",
+    "materialSupplement": "補充物料或需求",
+    "materialResendAuth": "重新發起授權",
+    "materialAuthorized": "已授權，重新檢查",
+    "materialSaved": "已儲存，重新檢查",
+    "materialRecheck": "核實後複查",
+    "materialRequirement": "具體需求內容",
+    "materialLink": "物料連結",
+    "materialAccount": "飛書使用者名稱",
+    "materialWaiting": "等待使用者確認或操作",
+    "materialReplace": "替換此物料",
+    "materialRemove": "移除此物料",
+    "materialReplaceText": "替換已有需求內容（留空則清除）"
   },
   "web": {
     "open_in_desktop": "在桌面版開啟"

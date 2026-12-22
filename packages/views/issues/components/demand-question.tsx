@@ -10,13 +10,14 @@ interface QuestionProps {
   questionId: string;
   question: string;
   submit: (input: DemandInput) => void;
+  nested?: boolean;
 }
 
 export function DemandQuestion(props: QuestionProps) {
   return <Answer key={props.questionId} {...props} />;
 }
 
-function QuestionText({ text }: { text: string }) {
+export function QuestionText({ text }: { text: string }) {
   const { t } = useT("issues");
   // Local workbench blocks new windows and exposes no external navigation IPC.
   const desktop = (window as Window & { desktopAPI?: { openExternal?: unknown } }).desktopAPI;
@@ -36,11 +37,11 @@ function QuestionText({ text }: { text: string }) {
     ));
 }
 
-function Answer({ questionId, question, submit }: QuestionProps) {
+function Answer({ questionId, question, submit, nested }: QuestionProps) {
   const { t } = useT("issues");
   const [draft, setDraft] = useState({ note: "", id: "" });
   return (
-    <div className="space-y-2" id="demand-question">
+    <div className="space-y-2" id={nested ? undefined : "demand-question"}>
       <div className="whitespace-pre-wrap break-words" id="demand-question-text">
         <QuestionText text={question} />
       </div>

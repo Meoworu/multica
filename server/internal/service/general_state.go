@@ -23,6 +23,7 @@ type generalEvidenceRow struct {
 	Detail string `json:"detail"`
 }
 type generalState struct {
+	RequirementText  string                    `json:"requirement_text,omitempty"`
 	Cancelling       bool                      `json:"cancelling,omitempty"`
 	Docs             protocol.GeneralDocs      `json:"docs"`
 	ClaimRevision    int64                     `json:"claim_revision"`

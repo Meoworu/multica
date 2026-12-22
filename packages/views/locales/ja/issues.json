@@ -80,7 +80,24 @@
     "ui": "UI 検証",
     "repair": "修正を依頼",
     "history": "上記のコミットも公開する",
-    "publish": "コミットしてプッシュ"
+    "publish": "コミットしてプッシュ",
+    "materialWaitingAuth": "Feishu の承認待ち",
+    "materialWaitingUI": "UI 資料の保存待ち",
+    "materialWaitingConflict": "資料ディレクトリの確認待ち",
+    "materialCollecting": "資料を取得中",
+    "materialConfirm": "確認して続行",
+    "materialSupplement": "資料または要件を追加",
+    "materialResendAuth": "認証を再リクエスト",
+    "materialAuthorized": "承認済み、再確認",
+    "materialSaved": "保存済み、再確認",
+    "materialRecheck": "再確認",
+    "materialRequirement": "要件の詳細",
+    "materialLink": "資料の URL",
+    "materialAccount": "Feishu ユーザー名",
+    "materialWaiting": "ユーザーの確認または操作待ち",
+    "materialReplace": "参照元を置換",
+    "materialRemove": "参照元を削除",
+    "materialReplaceText": "既存の要件を置換（空欄で削除）"
   },
   "web": {
     "open_in_desktop": "デスクトップで開く"

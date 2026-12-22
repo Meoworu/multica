@@ -138,8 +138,20 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	if !actor.Valid {
 		return ErrDemandForbidden
 	}
-	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, demandState{Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1})
+	if e = checkMaterialStart(ctx, tx, i.WorkspaceID, sub, p.RuntimeID); e != nil {
+		return e
+	}
+	run := dbid.NewV7()
+	input := protocol.MaterialInput{TaskID: util.UUIDToString(i.ID), RunID: util.UUIDToString(run), PMO: v.PMO, SquadKind: "frontend", RequirementText: materialRequirement(i.Title, i.Description.String), Sources: []protocol.MaterialSource{}, SourceRevision: 1}
+	if input.RequirementText != "" && !safeDemandText(input.RequirementText) {
+		return ErrDemandInvalid
+	}
+	if v.TechDocURL != "" {
+		input.Sources = append(input.Sources, protocol.MaterialSource{ID: "initial-tech-doc", Type: "tech-doc", URL: v.TechDocURL})
+	}
+	state := demandState{Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1, Materials: &protocol.MaterialState{Version: 2, Input: input}}
+	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state,run_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11,$12)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, state, run)
 	if e != nil {
 		return e
 	}
@@ -155,6 +167,11 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	}
 	if device != d.DaemonID {
 		return nil, ErrDemandConflict
+	}
+	if d.State.Materials != nil {
+		if err := d.pinMaterialInput(ctx, tx, t); err != nil {
+			return nil, err
+		}
 	}
 	recoverWrites := d.TaskID == t.ID && d.Status == "preparing" && d.State.RecoverWrites && d.State.Agent == t.AgentID
 	d.State.RecoverWrites = false
@@ -177,6 +194,9 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		return nil, ErrDemandForbidden
 	}
 	if !control {
+		if m := d.State.Materials; m != nil && role != "materials" && (!m.HandedOff || m.Approval == nil) {
+			return nil, ErrDemandConflict
+		}
 		if d.State.Answer != "" && (d.State.Agent != t.AgentID || d.Phase != role) {
 			return nil, ErrDemandConflict
 		}
@@ -224,6 +244,13 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	}
 	c := &protocol.DemandContext{RecoverWrites: recoverWrites, Direct: true, Version: protocol.DemandVersion, Command: protocol.DemandExecute, TaskID: util.UUIDToString(t.ID), IssueID: util.UUIDToString(d.IssueID), WorkspaceID: util.UUIDToString(d.WorkspaceID), ProjectID: util.UUIDToString(d.ProjectID), DemandID: util.UUIDToString(d.ID), ResourceID: util.UUIDToString(d.ResourceID), DaemonID: device, Branch: d.Branch, PMO: d.PMO, RunID: util.UUIDToString(d.RunID), BaseSHA: d.BaseSHA, Epoch: d.Epoch, Revision: d.Revision, Phase: d.Phase, RoleKey: role, Choice: d.State.Choice, OldRun: d.State.OldRun, OldIssue: d.State.OldIssue, PreviousTree: d.State.CandidateTree}
 	c.BlockedCount = d.State.Blocks
+	if d.State.Materials != nil {
+		c.Materials = d.State.Materials
+		c.Version = protocol.MaterialsInputVersion
+		if !c.ValidExecutionVersion() {
+			return nil, ErrDemandConflict
+		}
+	}
 	if (role == "manual-test" || role == "ui-test" || control) && d.State.Review != nil {
 		c.ReviewedDesign = d.State.Review.DesignDigest
 		c.ReviewedSpec = d.State.Review.SpecDigest
@@ -265,11 +292,12 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		return ErrDemandConflict
 	}
 	var questionEvent *events.Event
+	materialHandoff := false
 	var ev protocol.DirectEvidence
 	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
 		return ErrDemandInvalid
 	}
-	if ev.FeishuAccount && ev.MaterialAttempt == "" {
+	if ev.FeishuAccount && ev.MaterialAttempt == "" && d.State.Materials == nil {
 		return ErrDemandInvalid
 	}
 	if ev.MaterialAttempt != "" && (r.Outcome != "completed" || ev.Question == "" || d.Phase != "materials") || ev.Question != "" && (r.Outcome != "completed" || !questionPhase(d.Phase)) {
@@ -366,6 +394,13 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 					return err
 				}
 			} else {
+				if m := d.State.Materials; m != nil && d.Phase == "materials" {
+					if m.HandedOff || m.Approval == nil || ev.MaterialBasis == nil || m.Basis == nil || ev.MaterialBasis.BasisDigest != m.Approval.BasisDigest || ev.MaterialBasis.BasisDigest != m.Basis.BasisDigest {
+						return ErrDemandConflict
+					}
+					m.HandedOff = true
+					materialHandoff = true
+				}
 				d.State.QuestionID = ""
 				d.State.MaterialAttempt = ""
 				d.State.FeishuQuestion = false
@@ -391,6 +426,21 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		return ErrDemandInvalid
 	}
 	var next db.AgentTaskQueue
+	if materialHandoff {
+		if err := d.selectDirectRole(ctx, tx, "product"); err != nil {
+			return err
+		}
+		issue, err := db.New(tx).GetIssue(ctx, d.IssueID)
+		if err != nil {
+			return err
+		}
+		next, err = s.queueDirect(ctx, tx, issue, d)
+		if err != nil {
+			return err
+		}
+		d.TaskID = next.ID
+		d.Status = "preparing"
+	}
 	if r.Outcome == "completed" && d.Phase == "review" && d.State.Review.Verdict == "PASS" && d.State.Manual.Repairing {
 		if err := d.selectDirectRole(ctx, tx, "manual-test"); err != nil {
 			return err
@@ -529,7 +579,7 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 		if e == nil && enqueue && d.Phase != "deliver" {
 			role := "manual-test"
 			original := d.State.Agent
-			restore := r.Choice == "answer" || r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc"
+			restore := r.Choice == "answer" || r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc" || materialAction(r.Choice)
 			if restore {
 				role = d.Phase
 			} else if r.Choice == "repair" {

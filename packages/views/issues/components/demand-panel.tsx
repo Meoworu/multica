@@ -8,9 +8,11 @@ import type { ProjectResource, LocalDirectoryResourceRef } from "@multica/core/t
 import { projectResourcesOptions } from "@multica/core/projects";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../../i18n";
 import { useLocalDaemonStatus } from "../../platform";
 import { DemandQuestion, DemandSource } from "./demand-question";
+import { DemandMaterials } from "./demand-materials";
 import { DemandApproval } from "./demand-approval";
 
 interface Props {
@@ -44,6 +46,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
   const [techDoc, setTechDoc] = useState("");
   const [pmo, setPmo] = useState("");
   const [branch, setBranch] = useState("");
+  const [requirement, setRequirement] = useState("");
 
   const [resource, setResource] = useState(targets[0]?.id ?? "");
   const query = useQuery(demandOptions(wsId, issueId));
@@ -82,14 +85,16 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
             {targets.map(x => <label key={x.id} className="flex gap-2 break-all">
               <input type="radio" name={issueId} checked={resource === x.id} onChange={() => setResource(x.id)} />{x.label}
             </label>)}
-            <label>PMO {general && t($ => $.demand.optional)}<Input value={pmo} onChange={e => setPmo(e.target.value)} /></label>
+            <label>PMO<Input required value={pmo} onChange={e => setPmo(e.target.value)} /></label>
             <label>{general ? t($ => $.demand.generalBranch) : t($ => $.demand.branch)}<Input value={branch} placeholder={pmo.trim() || (general ? "general/" + issueId : "")} onChange={e => setBranch(e.target.value)} /></label>
-            {general && squadId ? (
-              <Button size="sm" disabled={!targets.some(x => x.id === resource) || entry.isFetching}
+            {general && squadId ? (<>
+              <label>{t($ => $.demand.materialRequirement)}<Textarea value={requirement} maxLength={8192} onChange={e => setRequirement(e.target.value)} /></label>
+              <Button size="sm" disabled={!pmo.trim() || !targets.some(x => x.id === resource) || entry.isFetching}
                 onClick={() => send("start", {
                   squad_id:squadId, resource_id:resource,
                   ...(pmo.trim() && {pmo:pmo.trim()}), ...(branch.trim() && {branch:branch.trim()}),
-                })}>{t($ => $.demand.direct)}</Button>
+                  ...(requirement.trim() && {requirement_text:requirement.trim()}),
+                })}>{t($ => $.demand.direct)}</Button></>
             ) : <>
             <label>{t($ => $.demand.techDoc)}<Input type="url" value={techDoc} onChange={e => setTechDoc(e.target.value)} /></label>
             <Button size="sm" disabled={!pmo.trim() || !resource} onClick={() => send("start", { entry: "direct", resource_id: resource, development: {pmo: pmo.trim(), branch: branch.trim(), ...(techDoc.trim() && { tech_doc_url: techDoc.trim() })} })}>
@@ -99,7 +104,9 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
           </>
         ) : general ? <GeneralProgress item={d} allowed={allowed} send={send} /> : (
           <>
-            <p className="break-all">{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</p>
+            <p className="break-all">{d.phase === "materials" && d.state.materials && d.status !== "blocked"
+              ? d.status === "awaiting_user" ? t($ => $.demand.materialWaiting) : t($ => $.demand.materialCollecting)
+              : <>{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</>}</p>
             {allowed && d.status === "materials_conflict" && <>
               <p>{t($ => $.demand.previous)} {d.state.old_issue} / {d.state.old_run}</p>
               <Button size="sm" onClick={() => send("resume", {choice:"reuse"})}>{t($ => $.demand.reuse)}</Button>
@@ -108,10 +115,10 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets }: Props &
             </>}
             {allowed && d.status === "blocked" && d.phase !== "deliver" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
             {allowed && d.status === "awaiting_user" && d.state.question && (
-              <DemandQuestion questionId={d.state.question_id} question={d.state.question}
-                submit={input => send("decision", input)} />
+              d.phase === "materials" && d.state.materials && !d.state.materials.handed_off ? <DemandMaterials key={d.state.question_id} state={d.state.materials} submit={input => send("decision", input)} /> :
+                <DemandQuestion questionId={d.state.question_id} question={d.state.question} submit={input => send("decision", input)} />
             )}
-            {allowed && d.run_id && d.phase === "materials" && ["blocked", "awaiting_user", "ready"].includes(d.status) && (
+            {allowed && !d.state.materials && d.run_id && d.phase === "materials" && ["blocked", "awaiting_user", "ready"].includes(d.status) && (
               <DemandSource key={d.revision} current={d.state.tech_doc_url} pmo={d.pmo} branch={d.branch}
                 questionId={d.state.question_id} submit={input => send("decision", input)} />
             )}

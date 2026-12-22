@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io/fs"
 
 	"os"
 	"path/filepath"
@@ -44,6 +45,14 @@ func (w *demandWorkspace) reconcileRun(c *protocol.DemandContext) error {
 		return errRun
 	}
 	entries, e := os.ReadDir(runs)
+	if c.Materials != nil && e == nil {
+		entries = nil
+		entry, e := os.Stat(filepath.Join(runs, c.RunID))
+		if e != nil || !entry.IsDir() {
+			return errRun
+		}
+		entries = append(entries, fs.FileInfoToDirEntry(entry))
+	}
 	if e != nil || len(entries) != 1 || !entries[0].IsDir() {
 		return errRun
 	}
@@ -68,6 +77,10 @@ func (w *demandWorkspace) reconcileRun(c *protocol.DemandContext) error {
 // stores only relative manifest paths in materials.json. Registration in
 // state.json and the verified checkout are authoritative for the root.
 func (w *demandWorkspace) materials() error {
+	if w.MaterialState != nil {
+		_, err := w.verifyMaterialBasis(w.MaterialState, true)
+		return err
+	}
 	type item struct {
 		Status, Path, SHA256, Role, Kind, Origin, Source string
 		Required                                         bool
@@ -221,6 +234,25 @@ func (w *demandWorkspace) checkSpecs(ctx context.Context, create bool) error {
 
 func (w *demandWorkspace) prepareMaterials(ctx context.Context, c *protocol.DemandContext, ev map[string]any) (map[string]string, error) {
 	w.FeatureRel = filepath.Join("specs", w.PMO)
+	if c.Materials != nil {
+		if err := w.checkSpecs(ctx, c.RoleKey == "materials"); err != nil {
+			return nil, err
+		}
+		if c.RoleKey == "materials" && !c.Materials.HandedOff {
+			if err := w.recoverMaterialDirectory(c); err != nil {
+				return nil, err
+			}
+		}
+		if err := w.reconcileRun(c); err != nil {
+			return nil, err
+		}
+		if c.RoleKey != "materials" {
+			if err := w.materials(); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]string{"QSPEC_MULTICA_WORKSPACE": w.Tree, "QSPEC_MULTICA_FEATURE": filepath.Join(w.Tree, w.FeatureRel), "QSPEC_MULTICA_ISSUE": w.Issue, "QSPEC_MULTICA_BRANCH": w.Branch, "QSPEC_MULTICA_PMO": w.PMO, "QSPEC_MULTICA_RUN": w.RunID}, nil
+	}
 	feature := filepath.Join(w.Tree, w.FeatureRel)
 	specs := filepath.Dir(feature)
 	_, statErr := os.Lstat(feature)

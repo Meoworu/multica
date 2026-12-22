@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var errOwnership = errors.New("workspace_conflict")
@@ -21,6 +23,7 @@ type demandIdentity struct {
 type demandWorkspace struct {
 	demandIdentity
 	Materials                  map[string]string
+	MaterialState              *protocol.MaterialState
 	UI                         materialUI
 	MaterialDigest, TechDocURL string
 	SourceRevision             int64

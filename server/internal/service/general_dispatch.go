@@ -88,7 +88,8 @@ func (d *demandRecord) claimGeneral(ctx context.Context, tx pgx.Tx, t db.AgentTa
 	}
 	g := d.State.General
 	c := &protocol.DemandContext{
-		General: true, GeneralCapability: protocol.GeneralCapability, Version: protocol.DemandVersion, Command: protocol.DemandExecute,
+		RequirementText: g.RequirementText,
+		General:         true, GeneralCapability: protocol.GeneralCapability, Version: protocol.DemandVersion, Command: protocol.DemandExecute,
 		TaskID: util.UUIDToString(t.ID), IssueID: util.UUIDToString(d.IssueID), WorkspaceID: util.UUIDToString(d.WorkspaceID), ProjectID: util.UUIDToString(d.ProjectID), DemandID: util.UUIDToString(d.ID), ResourceID: util.UUIDToString(d.ResourceID), DaemonID: device, Branch: d.Branch, RunID: util.UUIDToString(d.RunID), FeatureRel: d.FeatureRel, BaseSHA: d.BaseSHA, Epoch: d.Epoch, Revision: d.Revision, Phase: d.Phase, RoleKey: d.State.RoleKey, Round: d.Round, Attempt: d.Attempt, PreviousTree: d.State.CandidateTree, PreviousInputs: g.Inputs, Answer: d.State.Answer, QuestionID: d.State.QuestionID, Feedback: g.Feedback, DecisionID: g.DecisionID}
 	return c, tx.Commit(ctx)
 }

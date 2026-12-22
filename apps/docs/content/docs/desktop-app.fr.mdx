@@ -14,7 +14,11 @@ Multica Desktop est disponible pour macOS, Windows et Linux. Il utilise le même
 
 Les nouveaux dossiers utilisent par défaut la modification sur place. Un worktree séparé reste disponible. Pour le développement frontend QSpec, indiquez le numéro PMO et éventuellement la branche. Par défaut, la branche reprend le numéro complet. Le développement sur master et main est bloqué.
 
-Assignez la tâche à l’équipe de développement général, décrivez le besoin et démarrez. La branche et le PMO sont facultatifs. Sans branche, le PMO complet puis `general/<ID>` servent de valeur par défaut. Après la revue, testez puis acceptez ou signalez un défaut ou une modification des exigences. Les statistiques sont figées dès la première attente de test. Sans PMO, traceId évite les doublons. Un échec de recherche reporte l’écriture.
+Attribuez la tâche à l’équipe de développement général et saisissez un PMO et des exigences précises. Le format du PMO doit être valide, sans obligation d’existence. La branche est facultative et utilise le PMO complet par défaut. Aucun PRD/UI n’est récupéré. Les anciennes tâches sans PMO gardent leur mode de reprise. Après revue, testez dans la tâche d’origine puis acceptez ou renvoyez les problèmes. Les statistiques sont figées à la première attente de test manuel.
+
+Les nouvelles tâches frontend présentent les documents obtenus, les sources manquantes et les exigences à confirmer explicitement. Des documents partiels suffisent. Sans base exploitable, ajoutez un document technique, PRD, URL Zhuque ou des exigences précises. L’autorisation Feishu et l’enregistrement UI attendent une action puis une vérification ; ce ne sont ni des échecs d’Agent ni des approbations. Les ajouts sont permis avant le transfert uniquement ; les changements ultérieurs de sources ou de périmètre nécessitent une nouvelle demande. La réinitialisation sûre supprime seulement `specs/<PMO>/materials/`, en conservant spécifications, plans et anciennes exécutions. Une occupation inconnue attend une vérification. Mettez à jour App/daemon avant les ressources ; les anciennes exécutions conservent leur protocole.
+
+Si le message manque, redemandez explicitement l’autorisation ; la vérification ne le renvoie pas. Le compte Feishu reste saisissable sans lien UI.
 
 Les membres partagent `specs/` en local. Vérifiez la branche et les différences dans le ticket. Après validation manuelle, seules les modifications métier sont enregistrées dans un commit local. Sans modification, le ticket se termine sans commit. Aucun envoi automatique.
 

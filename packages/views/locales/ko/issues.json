@@ -80,7 +80,24 @@
     "ui": "UI 검수",
     "repair": "수정 요청",
     "history": "위 커밋도 함께 게시",
-    "publish": "커밋 및 푸시"
+    "publish": "커밋 및 푸시",
+    "materialWaitingAuth": "Feishu 승인 대기",
+    "materialWaitingUI": "UI 자료 저장 대기",
+    "materialWaitingConflict": "자료 디렉터리 확인 대기",
+    "materialCollecting": "자료 가져오는 중",
+    "materialConfirm": "확인 후 계속",
+    "materialSupplement": "자료 또는 요구 사항 추가",
+    "materialResendAuth": "승인 다시 요청",
+    "materialAuthorized": "승인 완료, 다시 확인",
+    "materialSaved": "저장 완료, 다시 확인",
+    "materialRecheck": "다시 확인",
+    "materialRequirement": "요구 사항 상세",
+    "materialLink": "자료 URL",
+    "materialAccount": "Feishu 사용자 이름",
+    "materialWaiting": "사용자 확인 또는 작업 대기",
+    "materialReplace": "출처 교체",
+    "materialRemove": "출처 삭제",
+    "materialReplaceText": "기존 요구 사항 교체 (비우면 삭제)"
   },
   "web": {
     "open_in_desktop": "데스크톱에서 열기"

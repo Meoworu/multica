@@ -2,7 +2,10 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type ResourceAgent struct {
@@ -15,11 +18,19 @@ type ResourceMember struct {
 	Role string
 }
 type ResourceSquad struct {
+	MaterialInputVersion                           int      `json:"material_input_version,omitempty"`
+	RequiredCapabilities                           []string `json:"required_capabilities,omitempty"`
 	Key, Name, Description, Instructions, Workflow string
 	Leader                                         string `json:"leader_key"`
 	Handoff                                        string `json:"handoff_mode"`
 	Members                                        []ResourceMember
 }
+
+// SupportsMaterialConfirmation only trusts an explicit versioned declaration.
+func (s ResourceSquad) SupportsMaterialConfirmation() bool {
+	return s.Key == "gflight-international-frontend" && s.MaterialInputVersion == protocol.MaterialsInputVersion && slices.Contains(s.RequiredCapabilities, protocol.MaterialsCapability)
+}
+
 type ResourceWorkflow struct {
 	ReportingMode                     string   `json:"reporting_mode"`
 	RequiredCapabilities              []string `json:"required_capabilities"`

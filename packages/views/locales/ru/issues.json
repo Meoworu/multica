@@ -80,7 +80,24 @@
     "ui": "Приёмка UI",
     "repair": "Запросить правки",
     "history": "Также опубликовать указанные коммиты",
-    "publish": "Создать коммит и отправить в"
+    "publish": "Создать коммит и отправить в",
+    "materialWaitingAuth": "Ожидание авторизации Feishu",
+    "materialWaitingUI": "Ожидание сохранения UI",
+    "materialWaitingConflict": "Ожидание проверки каталога",
+    "materialCollecting": "Получение материалов",
+    "materialConfirm": "Подтвердить и продолжить",
+    "materialSupplement": "Добавить материалы или требования",
+    "materialResendAuth": "Запросить авторизацию повторно",
+    "materialAuthorized": "Доступ предоставлен, проверить",
+    "materialSaved": "Сохранено, проверить",
+    "materialRecheck": "Проверить снова",
+    "materialRequirement": "Описание требований",
+    "materialLink": "URL материала",
+    "materialAccount": "Имя пользователя Feishu",
+    "materialWaiting": "Ожидание подтверждения или действия пользователя",
+    "materialReplace": "Заменить источник",
+    "materialRemove": "Удалить источник",
+    "materialReplaceText": "Заменить требования (пустое поле удалит текст)"
   },
   "web": {
     "open_in_desktop": "Открыть в приложении"

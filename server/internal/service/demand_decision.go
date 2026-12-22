@@ -11,6 +11,16 @@ import (
 
 func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) {
 	s := &d.State
+	if materialAction(r.Choice) {
+		return d.decideMaterials(actor, r)
+	}
+	if s.Materials != nil && (r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc") {
+		return false, ErrDemandConflict
+	}
+	if s.Materials != nil && d.Phase == "materials" && r.Choice == "answer" &&
+		(s.Materials.Question == nil || s.Materials.Wait == nil || s.Materials.Wait.Reason != "feishu-account" || !slices.Contains(s.Materials.Question.AvailableActions, "answer")) {
+		return false, ErrDemandConflict
+	}
 	m := s.Manual
 	if r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc" {
 		return d.changeTechnicalSource(actor, r)
