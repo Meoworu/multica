@@ -15,7 +15,7 @@ import (
 )
 
 func materialAction(choice string) bool {
-	return slices.Contains([]string{"confirm_materials", "supplement_materials", "recheck_auth", "resend_auth", "recheck_ui", "recheck_conflict"}, choice)
+	return slices.Contains([]string{"retry_ui", "confirm_materials", "supplement_materials", "recheck_auth", "resend_auth", "recheck_ui", "recheck_conflict"}, choice)
 }
 
 func normalizeMaterialSource(s protocol.MaterialSource) (protocol.MaterialSource, error) {
@@ -66,14 +66,28 @@ func (d *demandRecord) decideMaterials(actor pgtype.UUID, r DemandRequest) (bool
 		q.TaskID != m.Input.TaskID || q.RunID != m.Input.RunID || !slices.Contains(q.AvailableActions, r.Choice) {
 		return false, ErrDemandConflict
 	}
+	if r.UIDisposition != "" && (!d.State.Interaction || r.Choice != "confirm_materials") {
+		return false, ErrDemandInvalid
+	}
 	switch r.Choice {
+	case "retry_ui":
+		if !d.State.Interaction || m.Basis == nil || !m.Basis.CanRetryUI() {
+			return false, ErrDemandConflict
+		}
+		m.Input.RetryUI = true
+		m.Input.SourceRevision++
+		d.State.SourceRevision = m.Input.SourceRevision
+		m.Basis = nil
 	case "confirm_materials":
 		b := m.Basis
 		if q.Kind != "materials-review" || b == nil || !b.HasBasis || b.BasisDigest != r.BasisDigest || q.BasisDigest != b.BasisDigest ||
 			b.TaskID != m.Input.TaskID || b.RunID != m.Input.RunID || b.SourceRevision != m.Input.SourceRevision {
 			return false, ErrDemandConflict
 		}
-		m.Approval = &protocol.MaterialApproval{DecisionID: util.UUIDToString(dbid.NewV7()), QuestionID: q.QuestionID, ActorID: util.UUIDToString(actor), ConfirmedAt: time.Now().UTC().Format(time.RFC3339Nano), TaskID: b.TaskID, RunID: b.RunID, SourceRevision: b.SourceRevision, BasisDigest: b.BasisDigest, Decision: "confirmed"}
+		if d.State.Interaction && (b.HasUI() && r.UIDisposition != "" || !b.HasUI() && r.UIDisposition != "none" && r.UIDisposition != "unknown") {
+			return false, ErrDemandInvalid
+		}
+		m.Approval = &protocol.MaterialApproval{UIDisposition: r.UIDisposition, DecisionID: util.UUIDToString(dbid.NewV7()), QuestionID: q.QuestionID, ActorID: util.UUIDToString(actor), ConfirmedAt: time.Now().UTC().Format(time.RFC3339Nano), TaskID: b.TaskID, RunID: b.RunID, SourceRevision: b.SourceRevision, BasisDigest: b.BasisDigest, Decision: "confirmed"}
 	case "supplement_materials":
 		next := m.Input
 		next.Sources = append([]protocol.MaterialSource{}, m.Input.Sources...)

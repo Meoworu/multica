@@ -13,9 +13,14 @@ import {
 } from "../surface/peek-context";
 import { DraggableBoardCard } from "./board-card";
 
+const pending=vi.hoisted(()=>({count:0}));
+vi.mock("@multica/core/auth",()=>({
+ useAuthStore:(select:(state:{user:{id:string}})=>unknown)=>select({user:{id:"viewer"}})
+}));
+
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({ data: [] }),
+  useQuery: ({queryKey}:{queryKey:string[]}) => ({ data: queryKey[2]==="pending-questions"?pending.count:[] }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -125,8 +130,18 @@ const cardRoot = (container: HTMLElement) =>
 
 describe("DraggableBoardCard side peek", () => {
   beforeEach(() => {
+    pending.count=0;
     vi.clearAllMocks();
     useIssueOpeningStore.setState({ openMode: "page" });
+  });
+
+  it("marks only pending questions the viewer can answer",()=>{
+    const first=renderCard();
+    expect(first.container.querySelector("[data-pending-question]")).toBeNull();
+    first.unmount();
+    pending.count=1;
+    const next=renderCard();
+    expect(next.container.querySelector("[data-pending-question]")).toBeInTheDocument();
   });
 
   it("opens the peek on Shift+Click instead of navigating", () => {

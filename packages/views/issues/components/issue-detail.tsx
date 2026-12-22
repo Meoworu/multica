@@ -113,6 +113,9 @@ import { DemandPanel } from "./demand-panel";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { initialQuestionTarget } from "./demand-question";
+import { pendingQuestionsOptions } from "@multica/core/issues";
+import { IssueQuestionHeaderChip } from "./agent-question-card";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { EMPTY_COMMENT_RUNS, type CommentRun } from "./comment-runs";
@@ -2357,6 +2360,41 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [id, allItems, effectiveTimelineFilter, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
   );
+  const myQuestions=useQuery({...pendingQuestionsOptions(wsId,guest?undefined:user?.id),select:items=>items[issue?.id??""]});
+  const pendingTargets=myQuestions.isError ? undefined : myQuestions.data;
+  const firstPending=pendingTargets?.[0];
+  const autoJumped=useRef("");
+  useEffect(()=>{
+    const stop=()=>{autoJumped.current=id};
+    const hash=window.location.hash.slice(1);
+    if(highlightCommentId || highlightAppRequestId || highlightRequestPending || openDeliverable || (hash && !hash.startsWith("demand-question"))) stop();
+    if(autoJumped.current===id)return;
+    for(const event of ["wheel","pointerdown","keydown","touchstart"]) window.addEventListener(event,stop,{passive:true});
+    let observer:MutationObserver|undefined;
+    const jumpTarget=initialQuestionTarget(pendingTargets,hash);
+    if(timelineReady && jumpTarget){
+      const jump=()=>{
+        if(autoJumped.current===id)return;
+        if(jumpTarget.startsWith("comment-")){
+          stop();
+          jumpToPinnedComment(jumpTarget.slice(8));
+          return;
+        }
+        const target=document.getElementById(jumpTarget);
+        if(!target)return;
+        stop();
+        observer?.disconnect();
+        target.scrollIntoView({block:"center"});
+      };
+      observer=new MutationObserver(jump);
+      observer.observe(document.body,{childList:true,subtree:true});
+      jump();
+    }
+    return ()=>{
+      observer?.disconnect();
+      for(const event of ["wheel","pointerdown","keydown","touchstart"])window.removeEventListener(event,stop);
+    };
+  },[id,highlightCommentId,highlightAppRequestId,highlightRequestPending,openDeliverable,timelineReady,pendingTargets,jumpToPinnedComment]);
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
   const firstNewCommentId = newComments.ids[0];
@@ -3895,6 +3933,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     onJump={jumpToCollaborator}
                   />
                 )}
+                {firstPending?.startsWith("demand-question-") ?
+                  <button type="button" className="text-caption font-medium text-brand" onClick={()=>document.getElementById(firstPending)?.scrollIntoView({block:"center"})}>
+                    {t($=>$.comment.question.header_chip,{count:pendingTargets?.length??0})}
+                  </button> :
+                  <IssueQuestionHeaderChip timeline={timeline.filter(item=>pendingTargets?.includes("comment-"+item.id))} onJump={jumpToPinnedComment} />}
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
@@ -4675,6 +4718,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               </div>
             </div>
 
+            {myQuestions.isSuccess && window.location.hash.startsWith("#demand-question-") && !pendingTargets?.includes(window.location.hash.slice(1)) && <p role="status">{t($=>$.comment.question.inactive)}</p>}
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
             {issue.project_id && !guest && (

@@ -18,15 +18,16 @@ import (
 var errMetricReplay = errors.New("inconsistent metric replay")
 
 type metricFact struct {
-	TimingIncomplete                                                                      bool `json:"timing_incomplete"`
-	ID, Exec, Role, Team, Branch, Repo, Parent, Retry, Demand, Phase, Status, Reason, PMO string
-	Round                                                                                 int
-	Start, End                                                                            time.Time
+	TimingIncomplete                                                                           bool `json:"timing_incomplete"`
+	ID, Run, Exec, Role, Team, Branch, Repo, Parent, Retry, Demand, Phase, Status, Reason, PMO string
+	Round                                                                                      int
+	Start, End                                                                                 time.Time
 }
 
 var metricRoles = map[string]string{"materials": "PMO物料员耗时", "product": "产品经理耗时", "planning": "规格规划师耗时", "developer": "开发工程师耗时", "senior": "开发工程师耗时", "review": "代码审查员耗时", "manual-test": "验收员耗时", "ui-test": "验收员耗时"}
 var metricSecret = regexp.MustCompile("(?i)(https?://|/Users/|/home/|/private/|/tmp/|[A-Z]:[\\\\/]|bearer |(?:password|token|key)\\s*[:=]|sk-[a-z0-9]{12}|ghp_|-----BEGIN|[\\r\\n])")
-var metricPMO = regexp.MustCompile("^(FD|PT|TRAIN)-[0-9]+$")
+var titlePMO = regexp.MustCompile(`\b(?:FD|PT|TRAIN)-[0-9]{1,32}\b`)
+var metricPMO = regexp.MustCompile("^(FD|PT|TRAIN)-[0-9]{1,32}$")
 
 func metricText(s string) string {
 	s = strings.TrimSpace(s)
@@ -64,6 +65,15 @@ func metricDuration(f metricFact, waits []metricFact) (int64, bool) {
 }
 
 func blockLabel(reason string) string {
+	switch reason {
+	case "manual_spec_mismatch":
+		return "验收项无法定位规格"
+	case "missing_acceptance_task", "acceptance_task_mismatch":
+		return "验收任务编号缺失"
+	}
+	if metricText(reason) == "" {
+		return "其他"
+	}
 	for _, v := range [][2]string{{"review", "Review 未通过"}, {"accept", "验收未通过"}, {"material", "物料获取失败"}, {"requirement", "需求信息缺失"}, {"branch", "Git 操作失败"}, {"merge", "Git 操作失败"}, {"git", "Git 操作失败"}, {"push", "Git 操作失败"}, {"grant", "环境异常"}, {"directory", "环境异常"}, {"environment", "环境异常"}, {"agent", "Agent 执行异常"}, {"dispatch", "Agent 执行异常"}} {
 		if strings.Contains(reason, v[0]) {
 			return v[1]
@@ -94,6 +104,31 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 	var general *metricFact
 	var partial bool
 	var current string
+	// An execution can explain only one blocked segment. Never infer a link
+	// from timestamps, role names, or a previous round.
+	var segmentRuns []metricFact
+	var pendingRuns []metricFact
+	explain := func(f metricFact) string {
+		if label := blockLabel(f.Reason); label != "其他" {
+			return label
+		}
+		if f.Run == "" || f.Round <= 0 {
+			return "其他"
+		}
+		var match string
+		for _, r := range segmentRuns {
+			if r.Run == f.Run && r.Round == f.Round && r.Reason != "" && (f.ID == "" || r.ID == f.ID) {
+				if match != "" {
+					return "其他"
+				}
+				match = blockLabel(r.Reason)
+			}
+		}
+		if match == "" {
+			return "其他"
+		}
+		return match
+	}
 	var lastVerification time.Time
 	for _, row := range facts {
 		var f metricFact
@@ -101,6 +136,8 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 			return nil, err
 		}
 		switch row.Kind {
+		case "binding":
+			add("PMO", f.PMO)
 		case generalVersion:
 			general = &f
 		case "conflict":
@@ -111,21 +148,27 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 			waits[f.ID] = append(waits[f.ID], f)
 		case "run":
 			runs = append(runs, f)
+			if len(blocked) == 0 && f.Reason != "" {
+				pendingRuns = append(pendingRuns, f)
+			}
 		case "state", "demand":
 			if f.Status == "blocked" {
 				if len(blocked) == 0 {
-					current = blockLabel(f.Reason)
+					segmentRuns, pendingRuns = pendingRuns, nil
+					current = explain(f)
 					blocks[current]++
-				} else if current == "其他" && f.Reason != "" {
+				} else if current == "其他" {
 					blocks[current]--
-					current = blockLabel(f.Reason)
+					current = explain(f)
 					blocks[current]++
 				}
 				blocked[row.Kind] = true
 			} else {
 				delete(blocked, row.Kind)
 			}
-			add("PMO", f.PMO)
+			if metricPMO.MatchString(f.PMO) {
+				add("PMO", f.PMO)
+			}
 			add("分支", f.Branch)
 		}
 	}
@@ -161,11 +204,27 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 		}
 	}
 	if general != nil {
-		unique["PMO"] = metricText(general.PMO)
+		if metricPMO.MatchString(general.PMO) {
+			unique["PMO"] = general.PMO
+		}
 		unique["分支"] = metricText(general.Branch)
 		if general.TimingIncomplete {
 			incomplete[total] = true
 			incomplete[metricRoles["review"]] = true
+		}
+	}
+	if !metricPMO.MatchString(unique["PMO"]) {
+		title := metricText(o.Title)
+		ids := map[string]bool{}
+		for _, id := range titlePMO.FindAllString(title, -1) {
+			ids[id] = true
+		}
+		if len(ids) == 1 {
+			for id := range ids {
+				unique["PMO"] = id
+			}
+		} else if title != "" {
+			fields["PMO"] = title
 		}
 	}
 	for key, s := range unique {
@@ -177,8 +236,6 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 		if base, err := url.Parse(pmoBase); err == nil && (base.Scheme == "http" || base.Scheme == "https") && base.Host != "" && base.User == nil && base.RawQuery == "" && base.Fragment == "" {
 			fields["需求"] = base.JoinPath(p).String()
 		}
-	} else {
-		delete(fields, "PMO")
 	}
 	for k, v := range durations {
 		if !incomplete[k] {
@@ -189,7 +246,7 @@ func MetricSnapshot(o db.TaskMetricOutbox, facts []db.ListMetricFactsRow, develo
 	fields["Review轮数"] = len(reviews)
 	var reasons []string
 	count := 0
-	for _, k := range []string{"需求信息缺失", "物料获取失败", "环境异常", "Agent 执行异常", "Review 未通过", "验收未通过", "Git 操作失败", "其他"} {
+	for _, k := range []string{"验收项无法定位规格", "验收任务编号缺失", "需求信息缺失", "物料获取失败", "环境异常", "Agent 执行异常", "Review 未通过", "验收未通过", "Git 操作失败", "其他"} {
 		if n := blocks[k]; n > 0 {
 			reasons = append(reasons, fmt.Sprintf("%s×%d", k, n))
 			count += n

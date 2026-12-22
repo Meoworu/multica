@@ -1,10 +1,25 @@
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { useState } from "react";
+import { QuestionChoices } from "./agent-question-card";
+import { useRef, useState } from "react";
 import type { DemandInput,Demand } from "@multica/core/issues";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
+
+export function initialQuestionTarget(targets:string[]|undefined,hash:string){
+ if(!hash || hash==="demand-question")return targets?.[0]
+ return targets?.find(id=>id===hash)
+}
+
+export function demandQuestionTarget(status:string,questionId:string,runId:string,manual?:{stage:string;round:number}) {
+  if(status==="awaiting_user" && questionId) return "demand-question-"+questionId;
+  if(runId && manual && ["awaiting_user","verifying","deferred"].includes(status) &&
+     ["choice","environment","paused","path","report","deferred"].includes(manual.stage)){
+    return `demand-question-manual-${runId}-${manual.round}-${manual.stage}`;
+  }
+  return undefined;
+}
 
 interface QuestionProps {
   questionId: string;
@@ -16,7 +31,7 @@ interface QuestionProps {
 }
 
 export function DemandQuestion(props: QuestionProps) {
-  return <Answer key={props.questionId} {...props} />;
+  return <Answer key={props.questionId + (props.state?.confirmation?.question_digest ?? "")} {...props} />;
 }
 
 export function QuestionText({ text }: { text: string }) {
@@ -41,12 +56,16 @@ export function QuestionText({ text }: { text: string }) {
 
 function Answer({ questionId, question, submit, nested,state,cancel }: QuestionProps) {
   const { t } = useT("issues");
+  const lastReply=useRef({body:"",id:""});
+  const structured=state?.confirmation?.questions;
   const analysis=state?.confirmation?.analysis;
   const pending=analysis?.findings.filter(f=>!state?.decisions?.[f.id])??[]
   const needsFix = analysis?.gate_passed === false && !analysis.findings.some(f => state?.decisions?.[f.id] === "fix")
   const decide=(action:string,id?:string)=>{
     if(!analysis)return
-    submit({choice:"resolve_analysis",question_id:questionId,artifact_digest:analysis.artifact_digest,findings_digest:analysis.findings_digest,reply_id:crypto.randomUUID(),...(id?{decisions:[{finding_id:id,action}]}:{bulk:action})})
+    const body=JSON.stringify([analysis.artifact_digest,analysis.findings_digest,state?.decisions,action,id])
+    if(lastReply.current.body!==body) lastReply.current={body,id:crypto.randomUUID()}
+    submit({choice:"resolve_analysis",question_id:questionId,artifact_digest:analysis.artifact_digest,findings_digest:analysis.findings_digest,reply_id:lastReply.current.id,...(id?{decisions:[{finding_id:id,action}]}:{bulk:action})})
   }
   const [draft, setDraft] = useState({ note: "", id: "" });
   return (
@@ -54,6 +73,11 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
       <div className="whitespace-pre-wrap break-words" id="demand-question-text">
         <QuestionText text={question} />
       </div>
+      {structured && <QuestionChoices question={{questions:structured}} onSubmit={answers=>{
+        const body=JSON.stringify(answers)
+        if (body!==lastReply.current.body) lastReply.current={body,id:crypto.randomUUID()}
+        submit({choice:"answer",answers,question_id:questionId,question_digest:state?.confirmation?.question_digest??"",reply_id:lastReply.current.id})
+      }}/>}
       {analysis&&<>
         {analysis.gate_passed === false && <p role="alert" className="break-words">{analysis.gate_reason} {t($=>$.demand.confirmGateFailed)}</p>}
         <p>{t($=>$.demand.confirmPending,{count:pending.length})}</p>
@@ -70,13 +94,13 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
           <Button size="sm" variant="outline" disabled={needsFix} onClick={()=>decide("ignore")}>{t($=>$.demand.confirmAllIgnore)}</Button>
         </div>}
       </>}
-      <Input
+      {(!structured||cancel)&&<Input
         aria-labelledby="demand-question-text"
         value={draft.note}
         maxLength={8192}
         onChange={e => setDraft({ note: e.target.value, id: crypto.randomUUID() })}
-      />
-      {!analysis&&<Button size="sm" disabled={!draft.note.trim() || !questionId}
+      />}
+      {!analysis&&!structured&&<Button size="sm" disabled={!draft.note.trim() || !questionId}
         onClick={() => submit({ choice: "answer", note: draft.note.trim(), question_id: questionId, reply_id: draft.id })}>
         {t($ => $.demand.replyHere)}
       </Button>}

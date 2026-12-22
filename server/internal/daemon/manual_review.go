@@ -173,3 +173,14 @@ func (w *demandWorkspace) prepareReview(ctx context.Context, tree, diff string) 
 	}
 	return copyFileAtomically(file, bytes.NewReader(data))
 }
+
+func validAcceptanceTask(t Task) bool {
+	c := t.Demand
+	if c == nil || !c.Interaction || c.Command == protocol.DemandDeliver {
+		return true
+	}
+	if c.RoleKey != "manual-test" && c.RoleKey != "review" && c.RoleKey != "ui-test" {
+		return c.Phase != "manual-test"
+	}
+	return t.ID != "" && c.TaskID == t.ID && c.RoleKey == c.Phase && t.directEnv["QSPEC_AGENT_ROLE"] == c.RoleKey && t.directEnv["QSPEC_ACCEPTANCE_TASK"] == t.ID && t.directEnv["QSPEC_AGENT_TASK"] == t.ID
+}

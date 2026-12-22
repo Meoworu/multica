@@ -22,6 +22,8 @@ vi.mock("./task-metrics-settings", () => ({
   settingsWindow: vi.fn(async () => () => {}),
 }));
 vi.mock("./task-metrics-sender", () => ({
+  developer: async () => "test",
+  deliver: async () => "sent",
   drain: async (api: (op: string, body: object) => Promise<unknown>) =>
     api("claim", {}),
 }));
@@ -90,8 +92,35 @@ it("keeps activation boundary across restarts, respects opt-out and explicit his
         history,
       });
     }
-    await save(false, false);
+    const file = join(root, "task-metrics-" + id + ".json");
+    await writeFile(file+".hour",String(new Date(2026,11,18,14).getTime()));
+    for(let minute=10; minute<60;minute+=10){
+      clock.mockReturnValue(new Date(2026,11,18,14,minute).getTime());
+      (powerMonitor as EventEmitter).emit("resume");
+      (powerMonitor as EventEmitter).emit("resume");
+      await vi.waitFor(()=>expect(claims.length).toBe(2+minute/10));
+    }
+    claims.splice(2);
+    await save(false,false);
+    expect(JSON.parse(await readFile(file,"utf8")).since).toBe(claims[0]);
+    await job.open(id);
+    const queue=vi.mocked(settingsWindow).mock.calls.at(-1)![6]!;
+    vi.mocked(localRequest).mockResolvedValueOnce(Response.json({total:1,rows:[{issue:id,identifier:"WORK-3",revision:1,title:"task",result:"done",status:"pending"}],pending:1,failed:0,sending:0,sendable:1,historyCount:0}));
+    expect(await queue("list","1")).toMatchObject({sendable:1});
+    vi.mocked(localRequest)
+      .mockResolvedValueOnce(Response.json([{issue:id,revision:1}]))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({version:id}))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json([{
+        issue:id,lease:id,revision:1,verify:false,digest:"a".repeat(64),snapshot:{traceId:id}
+      }]));
+    const markerBefore=await readFile(file+".hour","utf8");
+    expect(await queue("batch","")).toMatchObject({sent:1,skipped:0,total:1});
+    expect(JSON.parse(await readFile(file,"utf8")).enabled).toBe(false);
+    expect(await readFile(file+".hour","utf8")).toBe(markerBefore);
     const last = status;
+    (powerMonitor as EventEmitter).emit("resume");
     await vi.waitFor(() => expect(status).toBeGreaterThan(last));
     job.stop();
     job = make();
@@ -250,3 +279,88 @@ it("starts without a preset and never forwards saved credentials to a changed or
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+it.each(["now", "history"] as const)("restores missing scope with %s and preserves opt-out", async range => {
+  const root = await mkdtemp(join(tmpdir(), "metrics-recovery-"));
+  const id = "12345678-4321-4321-8234-123456789abc";
+  const path = join(root, "task-metrics-" + id + ".json");
+  const form = {
+    url: "https://example.invalid/v1", link: "https://example.feishu.cn/base/sample?table=tblTest",
+    key: "test", enabled: false, clear: false, history: false, issue: "", range,
+  };
+  const job = new MetricsScheduler(root, root, {url:"http://127.0.0.1",apiURL:"http://127.0.0.1"}, ["multica_csrf=x"], "test", async () => true);
+  vi.mocked(localRequest).mockImplementation(async path =>
+    Response.json(path.endsWith("workspaces") ? [{id}] : {version:id}));
+  try {
+    await writeFile(path, JSON.stringify({
+      enabled:false, history:false,
+      override:{url:form.url,link:form.link,key:Buffer.from(form.key).toString("base64")},
+    }));
+    await job.start();
+    await vi.waitFor(()=>expect(job["running"]).toBe(false));
+    await job.open(id);
+    const call = vi.mocked(settingsWindow).mock.calls.at(-1)!;
+    await expect(call[6]("batch","")).rejects.toThrow("configuration");
+    await call[4]("save",form);
+    await vi.waitFor(()=>expect(job["running"]).toBe(false));
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.enabled).toBe(false);
+    expect(saved.history).toBe(range==="history");
+    expect(saved.since).toBeGreaterThan(0);
+    expect(await readdir(root)).not.toContain("task-metrics-"+id+".json.hour");
+  } finally {
+    job.stop();
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+it.each([0, 1700000000000])(
+  "restores legacy scope only from a prior activation (%i), including on restart",
+  async (prior) => {
+    const root = await mkdtemp(join(tmpdir(), "scope-"));
+    const id = "12345678-4321-4321-8234-123456789abc";
+    const host = { url: "http://127.0.0.1", apiURL: "http://127.0.0.1" };
+    vi.mocked(localRequest).mockImplementation(async () => Response.json([]));
+    try {
+      await writeFile(
+        join(root, "task-metrics.json"),
+        JSON.stringify({
+          url: "https://example.invalid/v1",
+          link: "https://example.feishu.cn/base/sample?table=tblTest",
+          key: "test",
+        }),
+      );
+      if (prior)
+        await writeFile(
+          join(root, "task-metrics-activation.json"),
+          JSON.stringify(prior),
+        );
+      await writeFile(
+        join(root, "task-metrics-" + id + ".json"),
+        JSON.stringify({ enabled: false, history: false }),
+      );
+      for (let i = 0; i < 2; i++) {
+        const job = new MetricsScheduler(
+          root,
+          root,
+          host,
+          ["multica_csrf=x"],
+          "test",
+          async () => true,
+        );
+        try {
+          await job.start();
+          await job.open(id);
+          expect(vi.mocked(settingsWindow).mock.calls.at(-1)![1]).toMatchObject(
+            { since: prior, enabled: false },
+          );
+        } finally {
+          job.stop();
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

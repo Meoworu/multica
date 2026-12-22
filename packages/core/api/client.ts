@@ -30,7 +30,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
@@ -93,6 +93,7 @@ import type {
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
+  AgentQuestionAnswerItem,
   Comment,
   CommentTriggerPreview,
   IssueTriggerPreview,
@@ -602,7 +603,9 @@ import {
   ListQuickActionsResponseSchema,
   EMPTY_QUICK_ACTION,
   EMPTY_LIST_QUICK_ACTIONS_RESPONSE,
+  AnswerCommentQuestionResponseSchema,
   CommentSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_COMMENT,
   EMPTY_ISSUE_PROPERTY,
   EMPTY_LIST_PROPERTIES_RESPONSE,
@@ -2081,11 +2084,17 @@ export class ApiClient {
   async confirmationAccess(workspaceId:string,issueId:string,reason:string,id:string) {
     await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/access-event`,{method:"POST",headers:workspaceHeader({workspaceId}),body:JSON.stringify({reason,id})})
   }
+  async pendingQuestions(workspaceId: string) {
+    const endpoint="/api/issues/pending-questions";
+    const raw=await this.fetch<unknown>(endpoint,{headers:workspaceHeader({workspaceId})});
+    return parseWithFallback<Record<string,string[]>>(raw,z.record(z.string(),z.array(z.string())),{},{endpoint});
+  }
+
   async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {
     const raw = await this.fetch<unknown>(
       `/api/issues/${encodeURIComponent(issueId)}/demand${change ? "/" + change.op : ""}`,
       {
-        headers: workspaceHeader({ workspaceId }),
+        headers: {...workspaceHeader({ workspaceId }), "X-Multica-Interaction":"frontend_interaction_v1"},
         ...(change ? { method: "POST", body: JSON.stringify(change.input) } : {}),
       },
     );
@@ -2413,6 +2422,24 @@ export class ApiClient {
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
+    });
+  }
+
+  /**
+   * Answer an agent question card (MUL-7067). The server records the first
+   * valid answer and posts it as the member's reply under the question; a
+   * question that was already answered rejects with 409.
+   */
+  async answerCommentQuestion(
+    commentId: string,
+    answers: AgentQuestionAnswerItem[],
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
+      method: "POST",
+      body: JSON.stringify({ answers }),
+    });
+    return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
+      endpoint: "POST /api/comments/:id/question-answer",
     });
   }
 

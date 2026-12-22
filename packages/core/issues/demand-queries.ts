@@ -40,6 +40,7 @@ export function useChangeDemand(workspaceId: string, issueId: string) {
     mutationFn: (change: { op: DemandOperation; input: DemandInput }) => api.issueDemand(workspaceId, issueId, change),
     onSettled: async () => {
       await Promise.all([
+        client.invalidateQueries({queryKey:["workspace",workspaceId,"pending-questions"]}),
         client.invalidateQueries({ queryKey: ["workspace", workspaceId, "issue", issueId] }),
         client.invalidateQueries({ queryKey: issueKeys.all(workspaceId) }),
       ]);
@@ -49,3 +50,16 @@ export function useChangeDemand(workspaceId: string, issueId: string) {
 
 export const confirmationHistory=(ws:string,issue:string,before?:number)=>api.confirmationHistory(ws,issue,before)
 export const reportConfirmationAccess=(ws:string,issue:string,reason:string,id:string)=>api.confirmationAccess(ws,issue,reason,id)
+
+export function pendingQuestionsOptions(ws:string,user?:string) {
+  return queryOptions({
+    queryKey:["workspace",ws,"pending-questions",user],
+    queryFn:()=>api.pendingQuestions(ws),
+    enabled:!!ws && !!user,
+    refetchInterval:15000,
+    staleTime:5000,
+    retry:false
+  });
+}
+
+export const uploadManualImage=(issueId:string,file:File)=>api.uploadFile(file,{issueId})

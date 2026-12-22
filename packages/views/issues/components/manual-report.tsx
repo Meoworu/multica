@@ -132,7 +132,7 @@ export function ManualReport({
             >
               {t(($) => $.demand.retest)}
             </Button>
-            <Button
+            {!item.state.interaction&&<Button
               size="sm"
               disabled={blocked || !session.report_digest}
               onClick={() => decide("accept_commit")}
@@ -140,7 +140,7 @@ export function ManualReport({
               {item.state.diff
                 ? t(($) => $.demand.accept)
                 : t(($) => $.demand.acceptEmpty)}
-            </Button>
+            </Button>}
           </div>
           {!failures.length && <p>{t(($) => $.demand.noFailure)}</p>}
           {!selected.length && <p>{t(($) => $.demand.choose)}</p>}

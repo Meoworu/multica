@@ -40,6 +40,18 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 	if actor != d.ActorID || !d.RunID.Valid || r.RunID != util.UUIDToString(d.RunID) || r.Head != s.Head || r.CandidateTree != s.CandidateTree || !demandSHA.MatchString(r.CandidateTree) || s.Review == nil || s.Review.Verdict != "PASS" || s.Review.Tree != r.CandidateTree || s.Review.Head != r.Head || m == nil || m.Round != r.Round {
 		return false, ErrDemandConflict
 	}
+	if s.Interaction && m.Stage == "path" {
+		if d.Status != "verifying" || s.Review.SpecDigest != m.SpecDigest {
+			return false, ErrDemandConflict
+		}
+		if err := m.batch(r); err != nil {
+			return false, err
+		}
+		if m.Stage == "report" {
+			d.Status = "awaiting_user"
+		}
+		return false, nil
+	}
 	switch m.Stage {
 	case "choice":
 		if d.Status != "awaiting_user" {
@@ -136,6 +148,9 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 				delete(eligible, id)
 			}
 			m.Pending = slices.Clone(r.Selected)
+			m.Draft = nil
+			m.DraftRevision = 0
+			m.FinalAction = ""
 			m.Round++
 			m.Stage = "path"
 			m.ReportDigest = ""
@@ -143,7 +158,7 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			d.Status = "verifying"
 			return false, nil
 		case "accept_commit":
-			if !allow {
+			if !allow || s.Interaction && m.FinalAction != "confirm_local" {
 				return false, ErrDemandForbidden
 			}
 			d.Phase = "deliver"

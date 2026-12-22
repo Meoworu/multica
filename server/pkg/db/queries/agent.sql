@@ -396,7 +396,12 @@ LIMIT @page_limit;
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
 -- wait refreshes the runtime used by INSERT. Materialize that locked route once.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id,
+        COALESCE(sqlc.narg(fire_at)::timestamptz, (
+            SELECT now() FROM comment answer
+            WHERE answer.id=sqlc.narg(trigger_comment_id)::uuid AND answer.question_answer IS NOT NULL
+              AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+        )) AS resume_at, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
       AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
@@ -411,7 +416,7 @@ INSERT INTO agent_task_queue (
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id),
-    CASE WHEN sqlc.narg(fire_at)::timestamptz IS NULL THEN 'queued' ELSE 'deferred' END,
+    CASE WHEN enqueue_agent.resume_at IS NULL THEN 'queued' ELSE 'deferred' END,
     sqlc.arg(priority), sqlc.narg(trigger_comment_id),
     COALESCE(sqlc.narg(coalesced_comment_ids)::uuid[], '{}'),
     sqlc.narg(trigger_summary),
@@ -456,7 +461,7 @@ SELECT
     sqlc.narg(trigger_evidence_ref_id),
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     COALESCE(sqlc.narg(workflow_step)::text, (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))),
-    sqlc.narg(fire_at),
+    enqueue_agent.resume_at,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING *;
@@ -812,6 +817,24 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
+
+-- name: CountRunsTakingComment :one
+-- Whether a run of the agent on the issue has taken a comment: an active task
+-- will act on it (as its trigger or a coalesced / planned input), or any task,
+-- finished or not, has already received it (its delivery receipt). A task
+-- that ended without ever receiving the comment does not count. The agent
+-- question answer path checks it before taking an answer back, so an answer a
+-- run already acted on is never withdrawn and asked again (MUL-7067).
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND agent_id = @agent_id
+  AND (
+      (
+          (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR @comment_id = ANY(delivered_comment_ids)
+  );
 
 -- name: CancelAgentTasksByChatSession :many
 -- Cancels active tasks belonging to a chat session. Called from
@@ -2541,6 +2564,11 @@ WITH due AS (
     WHERE t.runtime_id = @runtime_id
       AND t.status = 'deferred'
       AND t.fire_at <= now()
+      AND NOT EXISTS (
+        SELECT 1 FROM comment answer WHERE answer.id=t.trigger_comment_id
+          AND answer.question_answer IS NOT NULL
+          AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+      )
       AND EXISTS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
@@ -2640,6 +2668,11 @@ WITH due AS (
     WHERE t.runtime_id = ANY(@runtime_ids::uuid[])
       AND t.status = 'deferred'
       AND t.fire_at <= now()
+      AND NOT EXISTS (
+        SELECT 1 FROM comment answer WHERE answer.id=t.trigger_comment_id
+          AND answer.question_answer IS NOT NULL
+          AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+      )
       AND EXISTS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id

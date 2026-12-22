@@ -16,12 +16,13 @@ import (
 )
 
 func TestDirectFlow(t *testing.T) {
-	for _, name := range []string{"single", "squad", "delegated", "material-v2", "confirmation"} {
-		squadMode := name != "single"
+	for _, name := range []string{"single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
+		squadMode := !strings.HasPrefix(name, "single")
+		managed := strings.HasSuffix(name, "-worktree") || strings.HasSuffix(name, "-in_place")
 		t.Run(name, func(t *testing.T) {
 
 			names := []string{"materials", "developer", "review", "manual-test", "senior", "product"}
-			if name == "confirmation" {
+			if name == "confirmation" || managed {
 				names = []string{"materials", "developer", "review", "manual-test", "senior", "planning", "product"}
 			}
 			ctx := t.Context()
@@ -63,7 +64,7 @@ func TestDirectFlow(t *testing.T) {
 				exec(`INSERT INTO resource_binding(workspace_id,subscription_id,kind,package_key,object_id,upstream)VALUES($1,$2,$3,$4,$5,'{}')`, ws, sub, o.Kind, o.Key, o.ID)
 			}
 			files := map[string][]byte{"README.md": []byte("fixture")}
-			if name == "confirmation" {
+			if name == "confirmation" || managed {
 				for _, role := range []string{"planning", "product"} {
 					for i, o := range objects {
 						if o.Key == role {
@@ -73,6 +74,13 @@ func TestDirectFlow(t *testing.T) {
 				}
 				for _, suffix := range []string{"clarify", "fe-flash-clarify", "analyze"} {
 					files["skills/gflight-speckit-"+suffix+"/SKILL.md"] = []byte(protocol.ConfirmationCapability)
+				}
+			}
+			if managed {
+				objects[0].Value = json.RawMessage(`{"key":"gflight-international-frontend","handoff_mode":"direct","material_input_version":2,"required_capabilities":["materials_confirmation_v2","frontend_interaction_v1"]}`)
+				exec(`UPDATE agent_runtime SET metadata='{"capabilities":["materials_confirmation_v2","frontend_confirmation_v1","frontend_interaction_v1"]}' WHERE id=$1`, runtime)
+				if strings.HasSuffix(name, "-worktree") {
+					exec(`UPDATE project_resource SET resource_ref=resource_ref||'{"execution_mode":"worktree"}'::jsonb WHERE project_id=$1`, project)
 				}
 			}
 			raw, _ := json.Marshal(objects)
@@ -108,7 +116,7 @@ func TestDirectFlow(t *testing.T) {
 				issue.AssigneeID = squad
 				issue.AssigneeType = pgtype.Text{String: "squad", Valid: true}
 			}
-			if name == "delegated" {
+			if strings.HasPrefix(name, "delegated") {
 				leader := objects[3].ID
 				exec("UPDATE issue SET assignee_type='squad',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, squad)
 				exec("UPDATE squad SET leader_id=$2 WHERE id=$1", squad, leader)
@@ -132,6 +140,36 @@ func TestDirectFlow(t *testing.T) {
 			issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if initial, e := demandRead(ctx, tx, ws, issueID, true, false); e != nil || !initial.TaskID.Valid || initial.BaseSHA != "" || initial.Branch != branch {
+				t.Fatal("binding and enqueue must precede preparation", e)
+			}
+			if managed {
+				d, e := demandRead(ctx, tx, ws, issueID, true, false)
+				if e != nil {
+					t.Fatal(e)
+				}
+				pending, e := q.GetAgentTask(ctx, d.TaskID)
+				if e != nil {
+					t.Fatal(e)
+				}
+				exec(`INSERT INTO resource_execution(workspace_id,task_id,cycle_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, ws, pending.ID, cycle)
+				if _, e = svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.MaterialsCapability); e == nil {
+					t.Fatal("legacy daemon accepted")
+				}
+				c, e := svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.MaterialsCapability, protocol.ConfirmationCapability, protocol.InteractionCapability)
+				if e != nil || c == nil || !c.Interaction || !strings.HasSuffix(name, c.ExecutionMode) || c.WorkspaceKey != c.RunID || c.Branch != branch {
+					t.Fatal(c, e)
+				}
+				raw := json.RawMessage("{}")
+				if e = svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("a", 40), Outcome: "prepared", Evidence: raw, ResultDigest: resourceBlobDigest(raw)}); e != nil {
+					t.Fatal(e)
+				}
+				exec("DELETE FROM demand_workspace WHERE id=$1", d.ID)
+				if _, e = svc.ClaimDemand(ctx, ws, pending, "local-fixture"); e == nil {
+					t.Fatal("missing binding fell back")
+				}
+				return
 			}
 			if name == "material-v2" || name == "confirmation" {
 				readNew := func() *demandRecord {
@@ -394,7 +432,7 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				c, e := svc.ClaimDemand(ctx, ws, task, "local-fixture")
+				c, e := svc.ClaimDemand(ctx, ws, task, "local-fixture", protocol.InteractionCapability, protocol.ConfirmationCapability)
 				if e != nil || c == nil || !c.Direct || c.Branch != branch {
 					t.Fatalf("claim %+v %v", c, e)
 				}
@@ -562,7 +600,7 @@ func TestDirectFlow(t *testing.T) {
 			}
 			issue.AssigneeID = objects[3].ID
 			diff, commit := "", ""
-			if squadMode {
+			if squadMode || name == "single-batch-change" {
 				diff = "patch"
 				commit = strings.Repeat("c", 40)
 			}
@@ -752,7 +790,49 @@ func TestDirectFlow(t *testing.T) {
 				}
 				report(manual, protocol.DirectEvidence{Tree: tree, Diff: diff, Plan: plan})
 				act("environment", "connected")
-				if squadMode {
+				var r DemandRequest
+				if strings.HasPrefix(name, "single-batch") {
+					d := read()
+					d.State.Interaction = true
+					d.State.ExecutionMode = "in_place"
+					d.State.Release = strings.Repeat("a", 64)
+					exec("UPDATE demand_workspace SET state=$2 WHERE id=$1", d.ID, d.State)
+					m := d.State.Manual
+					r = DemandRequest{RequestID: "draft", ReplyID: "draft", Revision: d.Revision, DemandID: util.UUIDToString(d.ID), RunID: run, Choice: "save_manual_draft", Head: head, CandidateTree: tree, Digest: m.Digest, Round: m.Round}
+					for _, id := range m.Pending {
+						r.Paths = append(r.Paths, manualChoice{PathID: id, Choice: "pass"})
+					}
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e == nil {
+						t.Fatal("old client")
+					}
+					r.Interaction = true
+					forged := r
+					forged.Paths = []manualChoice{{PathID: m.Pending[0], Choice: "fail", Exceptions: []manualException{{ID: m.Paths[0].Assertions[0].ID, Result: "failed", Actual: "broken", Attachments: []string{dbid.NewV7().String()}}}}}
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", forged); e != ErrDemandForbidden {
+						t.Fatal("foreign attachment", e)
+					}
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+						t.Fatal(e)
+					}
+					if got := read(); got.TaskID.Valid || got.State.Approval != nil || got.State.Manual.ReportDigest != "" {
+						t.Fatal("draft authorized delivery")
+					}
+					r.RequestID = "submit"
+					r.ReplyID = "submit"
+					r.Choice = "submit_manual_batch"
+					r.FinalAction = "confirm_local"
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e == nil {
+						t.Fatal("stale draft")
+					}
+					r.DraftRevision = 1
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+						t.Fatal(e)
+					}
+					first := read().TaskID
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil || !first.Valid || read().TaskID != first {
+						t.Fatal("duplicate delivery", e)
+					}
+				} else if squadMode {
 					act("exceptions", "1 missing label")
 					act("pass_all", "")
 					act("pass_all", "")
@@ -789,7 +869,9 @@ func TestDirectFlow(t *testing.T) {
 						act("pass_all", "")
 					}
 				}
-				r := act("accept_commit", "")
+				if r.Choice == "" {
+					r = act("accept_commit", "")
+				}
 				c := claim()
 				if c.Approval == nil || c.Approval.DesignDigest != strings.Repeat("d", 64) || c.Command != protocol.DemandDeliver {
 					t.Fatal("missing approval")
@@ -799,7 +881,11 @@ func TestDirectFlow(t *testing.T) {
 					act("retry_commit", "")
 					c = claim()
 				}
-				report(c, protocol.DirectEvidence{Commit: commit})
+				report(c, protocol.DirectEvidence{Commit: commit, ConfigDigest: strings.Repeat("c", 64), ConstitutionSource: "absent"})
+				finished, err := q.GetIssue(ctx, issueID)
+				if err != nil || finished.Status != "done" {
+					t.Fatal("not completed", err)
+				}
 				if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil || read().State.AcceptanceResult != "passed" || read().State.Commit != commit {
 					t.Fatal("replay", err)
 				}

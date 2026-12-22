@@ -114,7 +114,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 			demandFailure(w, err)
 			return
 		}
-		writeJSON(w, 200, data)
+		writeJSON(w, 200, demandClientView(data, r.Header.Get("X-Multica-Interaction")))
 		return
 	}
 	actor, _ := h.resolveActor(r, requestUserID(r), uuidToString(ws))
@@ -130,6 +130,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 		demandFailure(w, service.ErrDemandInvalid)
 		return
 	}
+	req.Interaction = r.Header.Get("X-Multica-Interaction") == protocol.InteractionCapability
 	data, err := h.TaskService.ChangeDemand(ctx, issue, member.UserID, op, req)
 	if err != nil {
 		demandFailure(w, err)
@@ -139,7 +140,7 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 	if op == "start" && req.Entry != "general" {
 		status = 202
 	}
-	writeJSON(w, status, data)
+	writeJSON(w, status, demandClientView(data, r.Header.Get("X-Multica-Interaction")))
 }
 
 func (h *Handler) ReportDemand(w http.ResponseWriter, r *http.Request) {
@@ -171,4 +172,25 @@ func (h *Handler) ReportDemand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// Legacy clients cannot submit the versioned decisions. Preserve progress and
+// hide all actionable data, including a stale task's decision identifiers.
+func demandClientView(raw json.RawMessage, capability string) json.RawMessage {
+	if capability == protocol.InteractionCapability {
+		return raw
+	}
+	var view map[string]json.RawMessage
+	var state struct {
+		Interaction bool `json:"interaction"`
+	}
+	if json.Unmarshal(raw, &view) != nil || json.Unmarshal(view["state"], &state) != nil || !state.Interaction {
+		return raw
+	}
+	view["can_answer"] = json.RawMessage("false")
+	view["status"] = json.RawMessage(`"blocked"`)
+	view["blocked_reason"] = json.RawMessage(`"请升级本地应用后继续 / Update Multica to continue"`)
+	view["state"] = json.RawMessage(`{"interaction":true,"upgrade_required":true}`)
+	data, _ := json.Marshal(view)
+	return data
 }

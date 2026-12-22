@@ -40,6 +40,7 @@ func (d *demandRecord) acceptMaterialQuestion(ev protocol.DirectEvidence) error 
 	if q.Kind == "materials-conflict" && m.Recovery != nil {
 		m.Recovery.SafetyCheck = "occupied"
 	}
+	m.Input.RetryUI = false
 	m.Basis, m.Question, m.Wait = b, q, ev.MaterialWait
 	m.Approval = nil
 	return nil

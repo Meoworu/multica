@@ -11,13 +11,14 @@ type ManualPath struct {
 }
 
 type ManualAssertion struct {
-	ID       string   `json:"id,omitempty"`
-	Sources  []string `json:"sources,omitempty"`
-	Expected string   `json:"expected,omitempty"`
-	Required *bool    `json:"required,omitempty"`
-	Depends  []string `json:"depends,omitempty"`
-	Result   string   `json:"result,omitempty"`
-	Actual   string   `json:"actual,omitempty"`
+	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	Sources       []string `json:"sources,omitempty"`
+	Expected      string   `json:"expected,omitempty"`
+	Required      *bool    `json:"required,omitempty"`
+	Depends       []string `json:"depends,omitempty"`
+	Result        string   `json:"result,omitempty"`
+	Actual        string   `json:"actual,omitempty"`
 }
 
 type ManualPlan struct {

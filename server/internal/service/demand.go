@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"os"
 	"regexp"
 	"strings"
@@ -28,6 +30,13 @@ type FindingDecision struct {
 	Action string `json:"action"`
 }
 type DemandRequest struct {
+	DraftRevision          int                       `json:"draft_revision,omitempty"`
+	FinalAction            string                    `json:"final_action,omitempty"`
+	Paths                  []manualChoice            `json:"paths,omitempty"`
+	UIDisposition          string                    `json:"ui_disposition,omitempty"`
+	Interaction            bool                      `json:"-"`
+	Answers                []agentquestion.Answer    `json:"answers,omitempty"`
+	QuestionDigest         string                    `json:"question_digest,omitempty"`
 	Decisions              []FindingDecision         `json:"decisions,omitempty"`
 	Bulk                   string                    `json:"bulk,omitempty"`
 	ArtifactDigest         string                    `json:"artifact_digest,omitempty"`
@@ -106,37 +115,42 @@ type demandRecord struct {
 }
 
 type demandState struct {
-	AppVersion      string                   `json:"app_version,omitempty"`
-	DaemonVersion   string                   `json:"daemon_version,omitempty"`
-	ConfirmVersion  int                      `json:"confirm_version,omitempty"`
-	Release         string                   `json:"release,omitempty"`
-	Confirmation    *protocol.Confirmation   `json:"confirmation,omitempty"`
-	Decisions       map[string]string        `json:"decisions,omitempty"`
-	Opinion         string                   `json:"opinion,omitempty"`
-	Planner         pgtype.UUID              `json:"planner"`
-	WaitSince       int64                    `json:"wait_since,omitempty"`
-	WaitSeconds     int64                    `json:"wait_seconds,omitempty"`
-	ClaimRevision   int64                    `json:"claim_revision,omitempty"`
-	Materials       *protocol.MaterialState  `json:"materials,omitempty"`
-	General         *generalState            `json:"general,omitempty"`
-	TechDocURL      string                   `json:"tech_doc_url,omitempty"`
-	SourceRevision  int64                    `json:"source_revision,omitempty"`
-	QuestionID      string                   `json:"question_id,omitempty"`
-	FeishuQuestion  bool                     `json:"feishu_question,omitempty"`
-	MaterialAttempt string                   `json:"material_attempt,omitempty"`
-	Question        string                   `json:"question,omitempty"`
-	Answer          string                   `json:"answer,omitempty"`
-	Manual          *manualSession           `json:"manual,omitempty"`
-	Review          *protocol.ReviewReceipt  `json:"review,omitempty"`
-	Blocks          int                      `json:"blocks,omitempty"`
-	ReviewHistory   []protocol.ReviewReceipt `json:"reviews,omitempty"`
-	RecoverWrites   bool                     `json:"recover_writes,omitempty"`
-	Agent           pgtype.UUID              `json:"agent"`
-	Diff            string                   `json:"diff,omitempty"`
-	OldRun          string                   `json:"old_run,omitempty"`
-	Choice          string                   `json:"choice,omitempty"`
-	OldIssue        string                   `json:"old_issue,omitempty"`
-	Commit          string                   `json:"commit,omitempty"`
+	ConfigDigest       string                   `json:"config_digest,omitempty"`
+	ConstitutionSource string                   `json:"constitution_source,omitempty"`
+	Interaction        bool                     `json:"interaction,omitempty"`
+	ExecutionMode      string                   `json:"execution_mode,omitempty"`
+	WorkspaceKey       string                   `json:"workspace_key,omitempty"`
+	AppVersion         string                   `json:"app_version,omitempty"`
+	DaemonVersion      string                   `json:"daemon_version,omitempty"`
+	ConfirmVersion     int                      `json:"confirm_version,omitempty"`
+	Release            string                   `json:"release,omitempty"`
+	Confirmation       *protocol.Confirmation   `json:"confirmation,omitempty"`
+	Decisions          map[string]string        `json:"decisions,omitempty"`
+	Opinion            string                   `json:"opinion,omitempty"`
+	Planner            pgtype.UUID              `json:"planner"`
+	WaitSince          int64                    `json:"wait_since,omitempty"`
+	WaitSeconds        int64                    `json:"wait_seconds,omitempty"`
+	ClaimRevision      int64                    `json:"claim_revision,omitempty"`
+	Materials          *protocol.MaterialState  `json:"materials,omitempty"`
+	General            *generalState            `json:"general,omitempty"`
+	TechDocURL         string                   `json:"tech_doc_url,omitempty"`
+	SourceRevision     int64                    `json:"source_revision,omitempty"`
+	QuestionID         string                   `json:"question_id,omitempty"`
+	FeishuQuestion     bool                     `json:"feishu_question,omitempty"`
+	MaterialAttempt    string                   `json:"material_attempt,omitempty"`
+	Question           string                   `json:"question,omitempty"`
+	Answer             string                   `json:"answer,omitempty"`
+	Manual             *manualSession           `json:"manual,omitempty"`
+	Review             *protocol.ReviewReceipt  `json:"review,omitempty"`
+	Blocks             int                      `json:"blocks,omitempty"`
+	ReviewHistory      []protocol.ReviewReceipt `json:"reviews,omitempty"`
+	RecoverWrites      bool                     `json:"recover_writes,omitempty"`
+	Agent              pgtype.UUID              `json:"agent"`
+	Diff               string                   `json:"diff,omitempty"`
+	OldRun             string                   `json:"old_run,omitempty"`
+	Choice             string                   `json:"choice,omitempty"`
+	OldIssue           string                   `json:"old_issue,omitempty"`
+	Commit             string                   `json:"commit,omitempty"`
 
 	AcceptanceResult string `json:"acceptance_result"`
 
@@ -191,6 +205,13 @@ func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
 	err := tx.QueryRow(ctx, `UPDATE demand_workspace SET revision=revision+1,updated_at=now(),base_sha=$4,run_id=$5,feature_rel=$6,phase=$7,owner=$8,status=$9,active_task_id=$10,lease_epoch=$11,heartbeat=now(),blocked_reason=$12,resume_status=$13,round=$14,attempt=$15,state=$16,remote=$17 WHERE workspace_id=$1 AND id=$2 AND revision=$3 RETURNING revision`, d.WorkspaceID, d.ID, d.Revision, d.BaseSHA, d.RunID, d.FeatureRel, d.Phase, d.Owner, d.Status, d.TaskID, d.Epoch, d.BlockedReason, d.ResumeStatus, d.Round, d.Attempt, d.State, d.Remote).Scan(&d.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrDemandConflict
+	}
+	if err == nil && d.Status == "blocked" {
+		// Preserve the exact step identity at the transition, before projection
+		// freezes the snapshot. Older events without it remain unclassified.
+		_, err = tx.Exec(ctx, `UPDATE task_metric_event SET data=data||jsonb_build_object('round',$4::integer,'id',$5::uuid)
+ WHERE workspace_id=$1 AND issue_id=$2 AND source_kind='demand' AND source_event_id=$3
+ AND kind='demand' AND current_setting('multica.metrics', true)='on'`, d.WorkspaceID, d.IssueID, fmt.Sprintf("%s:%d", d.ID.String(), d.Revision), d.Round, d.TaskID)
 	}
 	if err == nil && (d.WorkflowVersion == "direct" || d.WorkflowVersion == generalVersion) {
 		return d.projectStatus(ctx, tx)

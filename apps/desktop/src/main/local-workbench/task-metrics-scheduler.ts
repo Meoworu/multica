@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { app, powerMonitor, safeStorage } from "electron";
 import { z } from "zod";
@@ -24,7 +24,7 @@ import { settingsWindow } from "./task-metrics-settings";
 const stored = z.object({
   enabled: z.boolean(),
   history: z.boolean(),
-  since: z.number().int().nonnegative(),
+  since: z.number().int().nonnegative().default(0),
   override: presetSchema.optional(),
 });
 type Settings = z.infer<typeof stored>;
@@ -55,14 +55,14 @@ export class MetricsScheduler {
     return job;
   }
   private timer?: ReturnType<typeof setTimeout>;
-  private scheduleHour = () => {
+  private scheduleSlot = () => {
     if (this.stopped) return;
     clearTimeout(this.timer);
     const now = new Date(Date.now());
     const next = new Date(now);
-    next.setMinutes(60, 0, 0);
+    next.setMinutes(Math.floor(now.getMinutes() / 10) * 10 + 10, 0, 0);
     this.timer = setTimeout(
-      this.scheduleHour,
+      this.scheduleSlot,
       Math.max(1000, next.getTime() - now.getTime()),
     );
     this.scan();
@@ -110,14 +110,14 @@ export class MetricsScheduler {
       this.activation = 0;
     }
     if (this.stopped) return;
-    powerMonitor.on("resume", this.scheduleHour);
-    this.scheduleHour();
+    powerMonitor.on("resume", this.scheduleSlot);
+    this.scheduleSlot();
   }
   stop() {
     this.stopped = true;
     this.controller.abort();
     clearTimeout(this.timer);
-    if (this.timer) powerMonitor.off("resume", this.scheduleHour);
+    if (this.timer) powerMonitor.off("resume", this.scheduleSlot);
     this.close?.();
   }
   private file(id: string) {
@@ -128,7 +128,19 @@ export class MetricsScheduler {
   }
   private async read(id: string, createdAt = 0): Promise<Settings> {
     try {
-      return stored.parse(JSON.parse(await readFile(this.file(id), "utf8")));
+      const settings = stored.parse(JSON.parse(await readFile(this.file(id), "utf8")));
+      // A replacement marker cannot prove the scope of an older workspace,
+      // even after the scheduler restarts.
+      if (
+        !settings.since &&
+        !settings.history &&
+        this.activation &&
+        this.activation < Math.floor((await stat(this.file(id))).mtimeMs)
+      ) {
+        settings.since = Math.max(this.activation, createdAt);
+        await writePrivateJSON(this.file(id), settings);
+      }
+      return settings;
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) throw e;
       const settings = {
@@ -212,13 +224,9 @@ export class MetricsScheduler {
       try {
         await this.api(id)("status");
         const settings = await this.read(id, Date.parse(created_at ?? "") || 0);
-        if (!settings.enabled) continue;
+        if (!settings.enabled || (!settings.history && !settings.since)) continue;
         const config = this.config(settings);
         const remote = gateway(config, signal);
-        if (!settings.since) {
-          settings.since = Date.now();
-          await writePrivateJSON(this.file(id), settings);
-        }
         const scope = {
           since: settings.history ? 0 : settings.since,
           target: remote.target,
@@ -229,11 +237,12 @@ export class MetricsScheduler {
         if (!(await valid())) return;
         await this.enqueue(id, async () => {
           if (signal.aborted || this.progress.get(id)?.running) return;
-          // A separate marker prevents concurrent preferences saves from resetting the hour.
+          // A separate marker prevents concurrent preferences saves from resetting the slot. Old hourly markers are valid slot starts.
           const marker = this.file(id) + ".hour";
-          const hour = new Date(Date.now()).setMinutes(0, 0, 0);
+          const now = new Date(Date.now());
+          const slot = now.setMinutes(Math.floor(now.getMinutes() / 10) * 10, 0, 0);
           try {
-            if (JSON.parse(await readFile(marker, "utf8")) === hour) return;
+            if (JSON.parse(await readFile(marker, "utf8")) === slot) return;
           } catch (e) {
             if (!(e instanceof Error && "code" in e && e.code === "ENOENT"))
               throw e;
@@ -241,7 +250,7 @@ export class MetricsScheduler {
           if (signal.aborted) return;
           const api = await this.authorized(id, scope);
           if (signal.aborted || this.progress.get(id)?.running) return;
-          await writePrivateJSON(marker, hour);
+          await writePrivateJSON(marker, slot);
           await drain(
             api,
             remote,
@@ -302,13 +311,10 @@ export class MetricsScheduler {
         if (restore && !this.preset.url) throw Error("configuration");
         if (form.enabled && !form.clear && !valid) throw Error("configuration");
         const enabled = restore || (form.enabled && !form.clear);
-        const since =
-          enabled && valid
-            ? (settings.enabled && config.key && settings.since) || Date.now()
-            : 0;
+        const since = form.range === "now" ? Date.now() : settings.since || Date.now();
         const next = {
           enabled,
-          history: !restore && form.history,
+          history: form.range ? form.range === "history" : !restore && form.history,
           since,
           override: restore
             ? undefined
@@ -326,7 +332,7 @@ export class MetricsScheduler {
         const local = this.api(id);
         const since = settings.history ? 0 : settings.since;
         let target = "";
-        if (settings.enabled) {
+        if (settings.history || settings.since) {
           try {
             target = destination(config).target;
           } catch {
@@ -338,7 +344,7 @@ export class MetricsScheduler {
             local,
             op,
             value,
-            target ? since : 0,
+            since,
             target,
             this.progress.get(id),
             this.preset.pmoBase,

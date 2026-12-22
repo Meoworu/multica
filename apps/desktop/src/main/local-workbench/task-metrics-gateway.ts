@@ -33,7 +33,7 @@ export const presetSchema = z.object({
   pmoBase: z.string().optional(),
 });
 export type Preset = z.infer<typeof presetSchema>;
-export const claimSchema = z
+export const claimEnvelope = z
   .object({
     issue: z.string().uuid(),
     lease: z.string().uuid(),
@@ -43,8 +43,8 @@ export const claimSchema = z
     writeMode: z.enum(["full", "minimal"]).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     snapshot: z.record(z.string(), z.union([z.string(), z.number().finite()])),
-  })
-  .refine(
+  });
+export const claimSchema = claimEnvelope.refine(
     (c) =>
       c.snapshot.traceId === c.issue &&
       Object.keys(c.snapshot).every((k) => columns.includes(k)),
@@ -133,7 +133,12 @@ function page(input: unknown, level = 0): Page {
   }
   if (!input || typeof input !== "object") throw Error("response");
   const v: Record<string, unknown> = Object.fromEntries(Object.entries(input));
-  if (v.code !== undefined && v.code !== 0) throw Error("status");
+  if (
+    v.error ||
+    (v.code !== undefined && v.code !== 0) ||
+    (v.success !== undefined && v.success !== true && v.success !== "true") ||
+    (v.status !== undefined && v.status !== 0 && v.status !== "succeeded")
+  ) throw Error("status");
   const nested =
     v.records ?? v.items ?? v.json ?? v.result ?? v.data ?? v.text ?? v.body;
   const result =
@@ -279,7 +284,7 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
           await send({
             action_type: "search_records",
             page_token: token,
-            field_names: JSON.stringify(matchKeys(claim)),
+            field_names: JSON.stringify(["traceId"]),
             filter: JSON.stringify({
               conjunction: "and",
               conditions: [
@@ -293,7 +298,6 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
             throw Error("inconsistent total");
           total = p.total;
         }
-        if (claim && claim.workflow_version !== "general-v1" && p.rows.some((row) => matches(row, claim))) return p.rows;
         rows.push(...p.rows);
         if (
           total !== undefined &&
@@ -302,8 +306,7 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
           throw Error("partial");
         token = p.next;
       } while (token);
-      if (claim?.workflow_version === "general-v1" &&
-          (rows.length > 1 || rows.some(row => !matches(row, claim))))
+      if (claim && rows.some(row => !matches(row, claim)))
         throw Error("lookup_failed");
       return rows;
     },
@@ -311,34 +314,19 @@ export function gateway(config: Preset, signal: AbortSignal, request = fetch) {
       const item = claimSchema.parse(c);
       if (item.verify) throw Error("unverified");
       const snapshot = { ...item.snapshot };
-      if (traceOnly(item)) {
-        delete snapshot.PMO;
-        delete snapshot["需求"];
-      }
-      const { traceId, PMO } = snapshot;
+      const { traceId } = snapshot;
       const result = await send({
         action_type: "add_records",
-        dataList: JSON.stringify([minimal ? { traceId, PMO } : snapshot]),
+        dataList: JSON.stringify([minimal ? { traceId } : snapshot]),
       });
       return String(result.record_id);
     },
   };
 }
 
-export function traceOnly(c: Claim) {
-  return c.workflow_version === "general-v1" &&
-    (c.snapshot.PMO == null || c.snapshot.PMO === "");
-}
-
-function matchKeys(c?: Claim) {
-  return c && traceOnly(c) ? ["traceId"] : ["traceId", "PMO"];
-}
-
 export function matches(row: Row, c: Claim) {
-  return matchKeys(c).every((k) => {
-    let value = row.fields[k];
-    if (Array.isArray(value))
-      value = value.map((x) => (typeof x === "string" ? x : x?.text)).join("");
-    return typeof value === "string" && value === c.snapshot[k];
-  });
+  let value = row.fields.traceId;
+  if (Array.isArray(value))
+    value = value.map((x) => (typeof x === "string" ? x : x?.text)).join("");
+  return value === c.issue;
 }

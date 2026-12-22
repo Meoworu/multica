@@ -22,7 +22,7 @@ func (d *demandRecord) checklist(plan *protocol.ManualPlan) error {
 		earlier := map[string]bool{}
 		for _, a := range p.Assertions {
 			key := manualHash([]any{p.Precondition, p.Steps, a.Expected})
-			if a.ID == "" || ids[a.ID] || seen[key] || strings.TrimSpace(a.Expected) == "" || len(a.Sources) == 0 || a.Result != "" || a.Actual != "" {
+			if a.ID == "" || ids[a.ID] || seen[key] || strings.TrimSpace(a.Expected) == "" || len(a.Sources) == 0 || len(a.AttachmentIDs) > 0 || a.Result != "" || a.Actual != "" {
 				return ErrDemandInvalid
 			}
 			for _, s := range a.Sources {
@@ -78,6 +78,7 @@ func (d *demandRecord) checklist(plan *protocol.ManualPlan) error {
 				for j := range clean.Assertions {
 					clean.Assertions[j].Result = ""
 					clean.Assertions[j].Actual = ""
+					clean.Assertions[j].AttachmentIDs = nil
 				}
 				if manualHash(clean) == manualHash(p) {
 					keep = true
@@ -101,6 +102,9 @@ func (d *demandRecord) checklist(plan *protocol.ManualPlan) error {
 	m.Repairing = false
 	m.Stage = "environment"
 	m.Service = false
+	m.Draft = nil
+	m.DraftRevision = 0
+	m.FinalAction = ""
 	m.Round++
 	m.Digest = manualHash(plan)
 	m.ReportDigest = ""

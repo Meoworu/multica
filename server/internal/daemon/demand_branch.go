@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -66,6 +67,9 @@ func (w *demandWorkspace) fetch(ctx context.Context, branch, sha string) error {
 	return nil
 }
 func prepareDirect(ctx context.Context, root, name, expected string) (string, error) {
+	return prepareTarget(ctx, root, root, name, expected, nil)
+}
+func prepareTarget(ctx context.Context, root, tree, name, expected string, intent func(string) error) (string, error) {
 	git := func(args ...string) (string, error) { return demandGit(ctx, root, nil, args...) }
 	if !demandClean(root) || strings.EqualFold(name, "master") || strings.EqualFold(name, "main") || strings.EqualFold(name, "HEAD") || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "refs/") {
 		return "", errBranch
@@ -100,22 +104,22 @@ func prepareDirect(ctx context.Context, root, name, expected string) (string, er
 		}
 		return head, nil
 	}
-	if files, e := git("ls-files", "--", "specs"); e != nil || files != "" {
-		return "", errors.New("tracked_specs")
-	}
-	if changes, e := git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)specs"); e != nil || changes != "" {
-		return "", errors.New("dirty_workspace")
-	}
-	if current == name {
-		return head, nil
-	}
 	release, e := execenv.DemandRepoLock(root)
 	if e != nil {
 		return "", e
 	}
 	defer release()
 	ref := "refs/heads/" + name
-	start, e := git("for-each-ref", "--format=%(objectname)", ref)
+	start, e := git("show-ref", "--hash", "--verify", ref)
+	if e != nil {
+		// --verify --quiet distinguishes a missing ref from invalid repositories.
+		_, err := git("show-ref", "--verify", "--quiet", ref)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			start, e = "", nil
+		}
+	}
+	local := start != ""
 	if e != nil {
 		return "", errBranch
 	}
@@ -149,11 +153,82 @@ func prepareDirect(ctx context.Context, root, name, expected string) (string, er
 			args = append(args, "--no-track", "-b", name, start)
 		}
 	}
-	if paths, e := git("ls-tree", start, "--", "specs"); e != nil || paths != "" {
-		return "", errors.New("tracked_specs")
+	if intent == nil {
+		if files, e := git("ls-files", "--", "specs"); e != nil || files != "" {
+			return "", errors.New("tracked_specs")
+		}
+		if changes, e := git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)specs"); e != nil || changes != "" {
+			return "", errors.New("dirty_workspace")
+		}
+		if paths, e := git("ls-tree", start, "--", "specs"); e != nil || paths != "" {
+			return "", errors.New("tracked_specs")
+		}
+	} else {
+		if e = preflightManaged(ctx, root, start); e != nil {
+			return "", e
+		}
+		if e = intent(start); e != nil {
+			return "", e
+		}
+	}
+	if tree != root {
+		args = []string{"worktree", "add"}
+		if !local {
+			args = append(args, "--no-track", "-b", name, tree, start)
+		} else {
+			args = append(args, tree, name)
+		}
+	} else if current == name {
+		return prepareDirect(ctx, root, name, start)
 	}
 	if _, e = git(args...); e != nil {
 		return "", errors.New("branch_busy_or_checkout_failed")
 	}
-	return prepareDirect(ctx, root, name, start)
+	return prepareDirect(ctx, tree, name, start)
+}
+
+func preflightManaged(ctx context.Context, root, start string) error {
+	git := func(args ...string) (string, error) { return demandGit(ctx, root, nil, args...) }
+	for _, cmd := range [][]string{{"ls-files", "--", "specs", ".multica"}, {"ls-tree", start, "--", "specs", ".multica"}} {
+		if files, e := git(cmd...); e != nil || files != "" {
+			return errors.New("tracked_runtime_files")
+		}
+	}
+	if changes, e := git("status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude)specs", ":(exclude).multica", ":(exclude).specify"); e != nil || changes != "" {
+		return errors.New("dirty_workspace")
+	}
+	if changes, e := git("status", "--porcelain", "-z", "--untracked-files=no", "--", ".specify"); e != nil || changes != "" {
+		return errors.New("dirty_workspace")
+	}
+	for _, dir := range []string{"specs", ".multica", ".specify"} {
+		path := filepath.Join(root, dir)
+		if _, e := os.Lstat(path); os.IsNotExist(e) {
+			continue
+		}
+		if e := filepath.Walk(path, func(name string, info os.FileInfo, err error) error {
+			if err != nil || !info.IsDir() && !info.Mode().IsRegular() || name == path && !info.IsDir() {
+				return errOwnership
+			}
+			return nil
+		}); e != nil {
+			return errors.New("unsafe_runtime_path")
+		}
+	}
+	paths, e := git("ls-files", "--others", "-z", "--", ".specify")
+	if e != nil {
+		return errOwnership
+	}
+	target, e := git("ls-tree", "-r", "--name-only", "-z", start, "--", ".specify")
+	if e != nil {
+		return errOwnership
+	}
+	for _, name := range splitGitPaths(paths) {
+		for _, other := range splitGitPaths(target) {
+			a, b := strings.ToLower(name)+"/", strings.ToLower(other)+"/"
+			if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+				return errors.New("runtime_path_collision")
+			}
+		}
+	}
+	return nil
 }

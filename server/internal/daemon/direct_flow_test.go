@@ -397,3 +397,23 @@ func TestManualReviewEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManagedAcceptanceIdentity(t *testing.T) {
+	for _, mode := range []string{"worktree", "in_place"} {
+		for _, entry := range []string{"single", "delegated"} {
+			c := &protocol.DemandContext{Interaction: true, ExecutionMode: mode, TaskID: entry, RoleKey: "manual-test", Phase: "manual-test"}
+			task := Task{ID: entry, Demand: c, directEnv: map[string]string{"QSPEC_AGENT_TASK": entry, "QSPEC_ACCEPTANCE_TASK": entry, "QSPEC_AGENT_ROLE": c.RoleKey}}
+			if !validAcceptanceTask(task) {
+				t.Fatal(mode, entry)
+			}
+			for key := range task.directEnv {
+				old := task.directEnv[key]
+				task.directEnv[key] = ""
+				if validAcceptanceTask(task) {
+					t.Fatal("missing", key)
+				}
+				task.directEnv[key] = old
+			}
+		}
+	}
+}

@@ -204,3 +204,110 @@ func TestPlanningHandoffCriteria(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDemandWorkspaceMatrix(t *testing.T) {
+	for _, entry := range []string{"delegated", "single"} {
+		for _, mode := range []string{"in_place", "worktree"} {
+			for _, name := range []string{"FD-123", "feature/booking"} {
+				for _, source := range []string{"local", "remote", "new"} {
+					t.Run(entry+"/"+mode+"/"+name+"/"+source, func(t *testing.T) {
+						root := directRepo(t)
+						git := func(args ...string) string {
+							v, e := demandGit(t.Context(), root, nil, args...)
+							if e != nil {
+								t.Fatal(args, e)
+							}
+							return v
+						}
+						if source != "new" {
+							git("checkout", "-b", name)
+							git("commit", "--allow-empty", "-m", "unique")
+							if source == "remote" {
+								git("push", "origin", name)
+							}
+						}
+						expected := git("rev-parse", "HEAD")
+						git("checkout", "master")
+						if source == "remote" {
+							git("branch", "-D", name)
+						}
+						c := &protocol.DemandContext{Interaction: true, ExecutionMode: mode, WorkspaceKey: fixtureRun, DemandID: entry, DaemonID: "device", ResourceID: "res", Branch: name, RunID: fixtureRun}
+						state := t.TempDir()
+						open := func() *demandWorkspace {
+							w := &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: name}, RunID: c.RunID}
+							if e := w.openManaged(t.Context(), state, c); e != nil {
+								t.Fatal(e)
+							}
+							return w
+						}
+						w := open()
+						if w.BaseSHA != expected || mode == "worktree" && (w.Tree == root || git("branch", "--show-current") != "master") {
+							t.Fatal(w)
+						}
+						c.BaseSHA = expected
+						if open().Tree != w.Tree {
+							t.Fatal("lost binding")
+						}
+						if _, e := w.git(t.Context(), "switch", "-c", "drift"); e != nil {
+							t.Fatal(e)
+						}
+						if e := w.openManaged(t.Context(), state, c); e == nil {
+							t.Fatal("drift")
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestManagedBranchGuard(t *testing.T) {
+	for _, kind := range []string{"offline", "busy", "collision", "symlink", "dirty", "tracked", "nested"} {
+		t.Run(kind, func(t *testing.T) {
+			root := directRepo(t)
+			w := &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: "FD-123"}, RunID: fixtureRun}
+			git := func(args ...string) string {
+				v, e := w.git(t.Context(), args...)
+				if e != nil {
+					t.Fatal(args, e)
+				}
+				return v
+			}
+			switch kind {
+			case "offline":
+				git("remote", "set-url", "origin", filepath.Join(root, "missing.git"))
+			case "busy":
+				git("worktree", "add", "-b", w.Branch, filepath.Join(t.TempDir(), "occupied"))
+			case "collision":
+				git("switch", "-c", w.Branch)
+				fakeDirectMember(t, root, constitutionPath, "tracked")
+				git("add", constitutionPath)
+				git("commit", "-m", "policy")
+				git("switch", "master")
+				fakeDirectMember(t, root, constitutionPath, "mine")
+			case "symlink":
+				if e := os.Symlink(t.TempDir(), filepath.Join(root, ".specify")); e != nil {
+					t.Fatal(e)
+				}
+			case "dirty":
+				fakeDirectMember(t, root, "button", "mine")
+			case "tracked":
+				fakeDirectMember(t, root, ".multica/a", "tracked")
+				git("add", ".multica/a")
+				git("commit", "-m", "tracked")
+			case "nested":
+				fakeDirectMember(t, root, ".specify/memory/.gitignore", "!open.txt\n")
+				fakeDirectMember(t, root, ".specify/memory/open.txt", "private")
+			}
+			c := &protocol.DemandContext{Interaction: true, ExecutionMode: "in_place", WorkspaceKey: fixtureRun, Branch: w.Branch, RunID: fixtureRun}
+			e := w.openManaged(t.Context(), t.TempDir(), c)
+			if kind == "nested" {
+				if e != nil || w.ensureConfig(t.Context(), c) == nil {
+					t.Fatal("nested exception", e)
+				}
+			} else if e == nil || git("branch", "--show-current") != "master" {
+				t.Fatal("unsafe branch", e)
+			}
+		})
+	}
+}

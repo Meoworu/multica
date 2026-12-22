@@ -78,3 +78,36 @@ it("separates explicit authorization resend from a read-only recheck", () => {
   expect(submit.mock.calls[2]?.[0]).toMatchObject({ choice: "recheck_auth" });
   expect(submit.mock.calls[2]?.[0]).not.toHaveProperty("basis_digest");
 });
+
+it("keeps uncertain UI as a draft until explicit approval",()=>{
+ const submit=vi.fn()
+ renderWithI18n(<DemandMaterials state={{...state,input:{...state.input,interaction:true}}} submit={submit}/>)
+ expect(screen.queryByText(state.question!.display)).toBeNull()
+ fireEvent.click(screen.getByLabelText("Not sure yet"))
+ expect(submit).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByText("Confirm and continue"))
+ expect(submit.mock.calls[0]?.[0]).toMatchObject({ui_disposition:"unknown"})
+})
+
+it.each(["ready", "partial", "lookup-error", "empty"])("limits %s to known sources and authorized actions", (mode) => {
+  const submit = vi.fn();
+  const prd = { type: "prd", source_id: "doc", source: "https://example.feishu.cn/docx/p", status: "ready" };
+  const ui = { ...prd, type: "ui", source_id: "design", source: "FD-7" };
+  const tech = mode === "partial";
+  const zero = mode === "empty";
+  const actions = zero ? ["supplement_materials"] : mode === "lookup-error" ? ["retry_ui"] : ["confirm_materials"];
+  renderWithI18n(<DemandMaterials submit={submit} state={{
+    ...state, input: {...state.input, interaction:true, sources:tech ? [{id:"doc",type:"tech-doc",url:prd.source}] : []},
+    basis: {...state.basis!, has_basis:!zero, requirement_text:"", materials:zero ? [] : mode==="ready" ? [prd,ui] : [prd],
+      missing: mode==="ready" ? [] : [{...ui,status:"missing",acquisition_state:mode}]},
+    question: {...state.question!,available_actions:actions}
+  }}/>);
+  expect(screen.getAllByText(/^(PRD|UI|Technical document URL .*?) · /)).toHaveLength(tech?3:2);
+  expect(screen.queryByText(state.question!.display)).toBeNull();
+  if (mode==="lookup-error"){
+    fireEvent.click(screen.getByRole("button",{name:"Check design again"}));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({choice:"retry_ui",expected_source_revision:2});
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("ui_disposition");
+  }
+  if(zero) expect(screen.queryByText("Confirm and continue")).toBeNull();
+});

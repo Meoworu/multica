@@ -7075,7 +7075,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// what lets sibling tasks on one directory run concurrently. Path
 	// validation above still applies — git needs to write worktree
 	// registrations into the user's repo.
-	if assignment.UsesWorktree() {
+	if assignment.UsesWorktree() && (task.Demand == nil || !task.Demand.Interaction) {
 		taskLog.Info("local_directory: worktree mode, skipping path mutex")
 		return nil, false
 	}
@@ -9085,6 +9085,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ChatChannelType:                  task.ChatChannelType,
 		ChatChannelDeliversFiles:         task.ChatChannelDeliversFiles,
 		DocsEnabled:                      task.DocsEnabled,
+		AgentQuestionsEnabled:            task.AgentQuestionsEnabled,
 		AutopilotRunID:                   task.AutopilotRunID,
 		AutopilotID:                      task.AutopilotID,
 		AutopilotTitle:                   task.AutopilotTitle,
@@ -9197,6 +9198,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// LocalWorkDir into execenv. handleTask already validated + locked the
 	// path for worker tasks; leader tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	// Managed worktrees persist across members. Never pass them to per-task Finalize.
+	if task.Demand != nil && task.Demand.Interaction {
+		tree := task.directEnv["QSPEC_MULTICA_WORKSPACE"]
+		if localAssignment == nil || !demandClean(tree) || task.directEnv["QSPEC_AGENT_TASK"] != task.ID {
+			return TaskResult{}, errOwnership
+		}
+		localAssignment.AbsPath, localAssignment.RealPath = tree, tree
+		localAssignment.Ref.LocalPath = tree
+		localAssignment.Ref.ExecutionMode = localDirectoryModeInPlace
+	}
 	// Reuse intentionally skipped for local_directory tasks: the prior
 	// WorkDir is the user's own path (always present) but the reuse path
 	// loses the envRoot association the GC loop needs, and re-running

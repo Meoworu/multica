@@ -47,7 +47,7 @@ section { padding: 21px 0; border-bottom: 1px solid var(--line) }
 section:last-of-type { border: 0; padding-bottom: 0 }
 .hint { margin-top: 3px }
 label, summary, button, input[type=checkbox] { cursor: pointer }
-.check { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.check:not([hidden]) { display: flex; align-items: center; gap: 8px; font-size: 13px }
 .history { margin-top: 14px }
 input[type=checkbox] { margin: 0; width: 16px; height: 16px; flex: none }
 input[role=switch] {

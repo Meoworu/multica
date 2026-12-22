@@ -73,6 +73,9 @@ func (w *demandWorkspace) confirmationEnv(c *protocol.DemandContext, env map[str
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return errRun
 	}
+	if c.Interaction {
+		env["QSPEC_INTERACTION"] = "frontend_interaction_v1"
+	}
 	env["QSPEC_RESULT_FILE"] = path
 	env["QSPEC_ANALYSIS_DIR"] = filepath.Join(w.Tree, w.FeatureRel)
 	env["QSPEC_ANALYSIS_BASIS"] = w.MaterialDigest

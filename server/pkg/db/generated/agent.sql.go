@@ -2221,6 +2221,38 @@ func (q *Queries) CountRunningTasks(ctx context.Context, agentID pgtype.UUID) (i
 	return count, err
 }
 
+const countRunsTakingComment = `-- name: CountRunsTakingComment :one
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = $1
+  AND agent_id = $2
+  AND (
+      (
+          (trigger_comment_id = $3 OR $3 = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR $3 = ANY(delivered_comment_ids)
+  )
+`
+
+type CountRunsTakingCommentParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Whether a run of the agent on the issue has taken a comment: an active task
+// will act on it (as its trigger or a coalesced / planned input), or any task,
+// finished or not, has already received it (its delivery receipt). A task
+// that ended without ever receiving the comment does not count. The agent
+// question answer path checks it before taking an answer back, so an answer a
+// run already acted on is never withdrawn and asked again (MUL-7067).
+func (q *Queries) CountRunsTakingComment(ctx context.Context, arg CountRunsTakingCommentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunsTakingComment, arg.IssueID, arg.AgentID, arg.CommentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
@@ -2412,7 +2444,12 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
+    SELECT a.id,
+        COALESCE($28::timestamptz, (
+            SELECT now() FROM comment answer
+            WHERE answer.id=$4::uuid AND answer.question_answer IS NOT NULL
+              AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+        )) AS resume_at, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
       AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $29::uuid))
@@ -2427,28 +2464,28 @@ INSERT INTO agent_task_queue (
 )
 SELECT
     $1, enqueue_agent.runtime_id, $2,
-    CASE WHEN $3::timestamptz IS NULL THEN 'queued' ELSE 'deferred' END,
-    $4, $5,
-    COALESCE($6::uuid[], '{}'),
-    $7,
+    CASE WHEN enqueue_agent.resume_at IS NULL THEN 'queued' ELSE 'deferred' END,
+    $3, $4,
+    COALESCE($5::uuid[], '{}'),
+    $6,
+    COALESCE($7::boolean, FALSE),
     COALESCE($8::boolean, FALSE),
-    COALESCE($9::boolean, FALSE),
+    $9,
     $10,
     $11,
-    $12,
     NULLIF(CASE
-        WHEN COALESCE($13::text, '') <> ''
-        THEN jsonb_build_object('head_sha', $13::text)
+        WHEN COALESCE($12::text, '') <> ''
+        THEN jsonb_build_object('head_sha', $12::text)
         ELSE '{}'::jsonb
     END || CASE
-        WHEN COALESCE($14::boolean, FALSE)
+        WHEN COALESCE($13::boolean, FALSE)
         THEN '{"fresh_rerun":true}'::jsonb
         ELSE '{}'::jsonb
     END || CASE
-        WHEN $15::bigint IS NOT NULL
-        THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
+        WHEN $14::bigint IS NOT NULL
+        THEN jsonb_build_object('workflow_handoff_revision', $14::bigint)
         ELSE '{}'::jsonb
-    END || CASE WHEN $16::boolean AND NOT COALESCE($9::boolean, FALSE)
+    END || CASE WHEN $15::boolean AND NOT COALESCE($8::boolean, FALSE)
         THEN COALESCE((
             SELECT jsonb_build_object('local_target', jsonb_build_object(
                 'id', pr.id, 'daemon_id', pr.resource_ref->>'daemon_id',
@@ -2460,6 +2497,7 @@ SELECT
             WHERE i.id = $2 AND pr.resource_type = 'local_directory'
               AND pr.resource_ref->>'daemon_id' = rt.daemon_id
         ), '{"local_target":{"none":true}}'::jsonb) ELSE '{}'::jsonb END, '{}'::jsonb),
+    $16,
     $17,
     $18,
     $19,
@@ -2469,11 +2507,10 @@ SELECT
     $23,
     $24,
     $25,
-    $26,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($27::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
-    $3,
-    COALESCE($28::uuid, gen_random_uuid())
+    COALESCE($26::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    enqueue_agent.resume_at,
+    COALESCE($27::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -2481,7 +2518,6 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 type CreateAgentTaskParams struct {
 	AgentID                 pgtype.UUID        `json:"agent_id"`
 	IssueID                 pgtype.UUID        `json:"issue_id"`
-	FireAt                  pgtype.Timestamptz `json:"fire_at"`
 	Priority                int32              `json:"priority"`
 	TriggerCommentID        pgtype.UUID        `json:"trigger_comment_id"`
 	CoalescedCommentIds     []pgtype.UUID      `json:"coalesced_comment_ids"`
@@ -2507,6 +2543,7 @@ type CreateAgentTaskParams struct {
 	TriggerEvidenceRefID    pgtype.UUID        `json:"trigger_evidence_ref_id"`
 	WorkflowStep            pgtype.Text        `json:"workflow_step"`
 	ID                      pgtype.UUID        `json:"id"`
+	FireAt                  pgtype.Timestamptz `json:"fire_at"`
 	RuntimeID               pgtype.UUID        `json:"runtime_id"`
 }
 
@@ -2538,7 +2575,6 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 	row := q.db.QueryRow(ctx, createAgentTask,
 		arg.AgentID,
 		arg.IssueID,
-		arg.FireAt,
 		arg.Priority,
 		arg.TriggerCommentID,
 		arg.CoalescedCommentIds,
@@ -2564,6 +2600,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.TriggerEvidenceRefID,
 		arg.WorkflowStep,
 		arg.ID,
+		arg.FireAt,
 		arg.RuntimeID,
 	)
 	var i AgentTaskQueue
@@ -6414,7 +6451,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -6559,6 +6596,10 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.PinnedByID,
 			&i.ActorSource,
 			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
 		); err != nil {
 			return nil, err
 		}
@@ -8709,6 +8750,11 @@ WITH due AS (
     WHERE t.runtime_id = $1
       AND t.status = 'deferred'
       AND t.fire_at <= now()
+      AND NOT EXISTS (
+        SELECT 1 FROM comment answer WHERE answer.id=t.trigger_comment_id
+          AND answer.question_answer IS NOT NULL
+          AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+      )
       AND EXISTS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
@@ -8847,6 +8893,11 @@ WITH due AS (
     WHERE t.runtime_id = ANY($1::uuid[])
       AND t.status = 'deferred'
       AND t.fire_at <= now()
+      AND NOT EXISTS (
+        SELECT 1 FROM comment answer WHERE answer.id=t.trigger_comment_id
+          AND answer.question_answer IS NOT NULL
+          AND issue_has_open_blockers(answer.workspace_id, answer.issue_id)
+      )
       AND EXISTS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id

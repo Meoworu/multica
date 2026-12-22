@@ -84,20 +84,20 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	}
 	defer tx.Rollback(ctx)
 	var sub, rid pgtype.UUID
-	var daemon, role string
-	rows, e := tx.Query(ctx, `SELECT b.subscription_id,pr.id,ar.daemon_id,b.package_key FROM resource_binding b
+	var daemon, role, mode string
+	rows, e := tx.Query(ctx, `SELECT b.subscription_id,pr.id,ar.daemon_id,b.package_key,coalesce(nullif(pr.resource_ref->>'execution_mode',''),'in_place') FROM resource_binding b
  JOIN agent_runtime ar ON ar.workspace_id=b.workspace_id AND ar.id=$3
  JOIN project_resource pr ON pr.workspace_id=b.workspace_id AND pr.project_id=$4 AND pr.resource_type='local_directory'
- AND pr.resource_ref->>'daemon_id'=ar.daemon_id AND coalesce(pr.resource_ref->>'execution_mode','') IN ('','in_place')
+ AND pr.resource_ref->>'daemon_id'=ar.daemon_id AND coalesce(pr.resource_ref->>'execution_mode','') IN ('','in_place','worktree') AND ($6::text='' OR pr.id::text=$6)
  WHERE b.workspace_id=$1 AND b.kind='agent' AND b.object_id=$2 AND NOT b.withdrawn
  AND EXISTS(SELECT FROM resource_binding w JOIN squad s ON s.id=w.object_id AND s.workspace_id=w.workspace_id AND s.archived_at IS NULL
  JOIN squad_member sm ON sm.squad_id=s.id AND sm.member_type='agent' AND sm.member_id=b.object_id
  WHERE w.workspace_id=b.workspace_id AND w.subscription_id=b.subscription_id AND w.kind='squad' AND w.package_key='gflight-international-frontend' AND NOT w.withdrawn
- AND ($5::uuid IS NULL OR w.object_id=$5))`, i.WorkspaceID, p.AgentID, p.RuntimeID, i.ProjectID, assignedSquad(i))
+ AND ($5::uuid IS NULL OR w.object_id=$5))`, i.WorkspaceID, p.AgentID, p.RuntimeID, i.ProjectID, assignedSquad(i), resource)
 	if e != nil {
 		return e
 	}
-	_, e = pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (bool, error) { return true, row.Scan(&sub, &rid, &daemon, &role) })
+	_, e = pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (bool, error) { return true, row.Scan(&sub, &rid, &daemon, &role, &mode) })
 	if errors.Is(e, pgx.ErrTooManyRows) {
 		return ErrDemandConflict
 	}
@@ -138,18 +138,25 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	if !actor.Valid {
 		return ErrDemandForbidden
 	}
-	if e = checkMaterialStart(ctx, tx, i.WorkspaceID, sub, p.RuntimeID); e != nil {
+	var interaction bool
+	if e = checkMaterialStart(ctx, tx, i.WorkspaceID, sub, p.RuntimeID, &interaction); e != nil {
 		return e
 	}
 	run := dbid.NewV7()
-	input := protocol.MaterialInput{TaskID: util.UUIDToString(i.ID), RunID: util.UUIDToString(run), PMO: v.PMO, SquadKind: "frontend", RequirementText: materialRequirement(i.Title, i.Description.String), Sources: []protocol.MaterialSource{}, SourceRevision: 1}
+	input := protocol.MaterialInput{Interaction: interaction, TaskID: util.UUIDToString(i.ID), RunID: util.UUIDToString(run), PMO: v.PMO, SquadKind: "frontend", RequirementText: materialRequirement(i.Title, i.Description.String), Sources: []protocol.MaterialSource{}, SourceRevision: 1}
 	if input.RequirementText != "" && !safeDemandText(input.RequirementText) {
 		return ErrDemandInvalid
 	}
 	if v.TechDocURL != "" {
 		input.Sources = append(input.Sources, protocol.MaterialSource{ID: "initial-tech-doc", Type: "tech-doc", URL: v.TechDocURL})
 	}
-	state := demandState{Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1, Materials: &protocol.MaterialState{Version: 2, Input: input}}
+	state := demandState{Interaction: interaction, Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1, Materials: &protocol.MaterialState{Version: 2, Input: input}}
+	if state.Interaction {
+		state.ExecutionMode = mode
+		state.WorkspaceKey = util.UUIDToString(run)
+	} else if mode != "in_place" {
+		return ErrDemandForbidden
+	}
 	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state,run_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11,$12)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, state, run)
 	if e != nil {
@@ -167,6 +174,12 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	}
 	if err := d.checkConfirmationIssue(ctx, tx); err != nil {
 		return nil, err
+	}
+	if d.State.Interaction {
+		var valid bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM project_resource WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND resource_type='local_directory' AND resource_ref->>'daemon_id'=$4 AND coalesce(nullif(resource_ref->>'execution_mode',''),'in_place')=$5)`, d.WorkspaceID, d.ProjectID, d.ResourceID, device, d.State.ExecutionMode).Scan(&valid); err != nil || !valid {
+			return nil, ErrDemandConflict
+		}
 	}
 	if device != d.DaemonID {
 		return nil, ErrDemandConflict
@@ -259,6 +272,8 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	}
 	c.BlockedCount = d.State.Blocks
 	if d.State.Materials != nil {
+		c.ConfigDigest = d.State.ConfigDigest
+		c.Interaction, c.ExecutionMode, c.WorkspaceKey = d.State.Interaction, d.State.ExecutionMode, d.State.WorkspaceKey
 		c.Materials = d.State.Materials
 		c.Version = protocol.MaterialsInputVersion
 		if !c.ValidExecutionVersion() {
@@ -308,14 +323,14 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	tracked := d.State.ConfirmVersion == 1 && (r.Phase == "product" || r.Phase == "planning")
 	before := d.Status
 	var originalDigest string
-	if tracked {
+	if tracked || d.State.Interaction {
 		originalDigest = reportDigest(r)
 		d.State.AppVersion = confirmationVersion(r.AppVersion)
 		d.State.DaemonVersion = confirmationVersion(r.DaemonVersion)
 		if seen, err := d.seenConfirmation(ctx, tx, terminalKey(r), originalDigest); seen || err != nil {
 			return err
 		}
-		if r.Revision != d.State.ClaimRevision || r.RunID != util.UUIDToString(d.RunID) {
+		if tracked && (r.Revision != d.State.ClaimRevision || r.RunID != util.UUIDToString(d.RunID)) {
 			return ErrDemandConflict
 		}
 	}
@@ -327,6 +342,13 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	var ev protocol.DirectEvidence
 	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
 		return ErrDemandInvalid
+	}
+	if d.State.Interaction && r.Outcome == "completed" {
+		if len(ev.ConfigDigest) != 64 || !demandSHA.MatchString(ev.ConfigDigest) || d.State.ConfigDigest != "" && d.State.ConfigDigest != ev.ConfigDigest {
+			return ErrDemandConflict
+		}
+		d.State.ConfigDigest = ev.ConfigDigest
+		d.State.ConstitutionSource = ev.ConstitutionSource
 	}
 	if ev.FeishuAccount && ev.MaterialAttempt == "" && d.State.Materials == nil {
 		return ErrDemandInvalid
@@ -518,7 +540,7 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		d.TaskID = next.ID
 		d.Status = "preparing"
 	}
-	if tracked {
+	if tracked || d.State.Interaction {
 		result := r.Outcome
 		if r.Outcome == "failed" {
 			result = confirmationReason(r.Reason)
@@ -586,8 +608,17 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	if d.WorkflowVersion != "direct" || d.ActorID != actor || d.ProjectID != i.ProjectID {
 		return nil, ErrDemandForbidden
 	}
+	if op != "start" && d.State.Interaction && !r.Interaction {
+		return nil, fmt.Errorf("%w: upgrade for frontend_interaction_v1", ErrDemandConflict)
+	}
 	before := d.Status
 	action := d.confirmationStage() && (op == "decision" || op == "cancel")
+	if action && d.State.Interaction && op == "decision" && (r.Choice == "answer" || r.Choice == "resolve_analysis") {
+		if r.Phase != d.Phase || strings.TrimSpace(r.ReplyID) == "" || len(r.ReplyID) > 128 {
+			return nil, ErrDemandConflict
+		}
+		r.RequestID = r.ReplyID
+	}
 	key := "decision:" + r.RequestID
 	digest := manualHash([]any{op, r})
 	if action {
@@ -665,7 +696,26 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 			}
 			enqueue, e = d.confirmationAction(ctx, tx, op, r)
 		} else {
+			if r.Choice == "submit_manual_batch" || r.Choice == "save_manual_draft" {
+				if !d.State.Interaction {
+					return nil, ErrDemandConflict
+				}
+				if e = d.validateImages(ctx, tx, r.Paths); e != nil {
+					return nil, e
+				}
+			} else if r.FinalAction != "" || r.Paths != nil || d.State.Interaction && r.Choice == "accept_commit" {
+				return nil, ErrDemandInvalid
+			}
 			enqueue, e = d.decide(actor, r)
+			if e == nil && r.Choice == "submit_manual_batch" && r.FinalAction == "confirm_local" {
+				if e = d.seal(ctx, tx); e != nil {
+					return nil, e
+				}
+				approved := r
+				approved.Choice = "accept_commit"
+				approved.ReportDigest = d.State.Manual.ReportDigest
+				enqueue, e = d.decide(actor, approved)
+			}
 		}
 
 		if e == nil && enqueue && d.Phase != "deliver" {
@@ -735,10 +785,20 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 		}
 		d.TaskID = task.ID
 	}
-	if e = d.save(ctx, tx); e != nil {
+	if op == "decision" && !action && r.Choice == "save_manual_draft" {
+		_, e = tx.Exec(ctx, `UPDATE demand_workspace SET state=$3 WHERE workspace_id=$1 AND id=$2`, d.WorkspaceID, d.ID, d.State)
+	} else {
+		e = d.save(ctx, tx)
+	}
+	if e != nil {
 		return nil, e
 	}
 	if op == "decision" && !action {
+		if d.State.Interaction && (materialAction(r.Choice) || r.Choice == "submit_manual_batch") {
+			if e = d.logConfirmation(ctx, tx, "manual:"+r.ReplyID, digest, "member", before, r.Choice); e != nil {
+				return nil, e
+			}
+		}
 		if e = d.recordReply(ctx, tx, r); e != nil {
 			return nil, e
 		}
@@ -779,6 +839,11 @@ func (s *TaskService) queueDirect(ctx context.Context, tx pgx.Tx, i db.Issue, d 
 		if i.AssigneeType.String == "squad" {
 			p.UsageSquadID = i.AssigneeID
 		}
-		return db.New(tx).CreateAgentTask(ctx, p)
+		task, e := db.New(tx).CreateAgentTask(ctx, p)
+		if e != nil || !d.State.Interaction {
+			return task, e
+		}
+		e = tx.QueryRow(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb)||jsonb_build_object('managed_workspace',$2::text) WHERE id=$1 RETURNING context`, task.ID, d.State.WorkspaceKey).Scan(&task.Context)
+		return task, e
 	})
 }

@@ -4,10 +4,9 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import {
   WriteRejected,
-  claimSchema,
+  claimEnvelope, claimSchema,
   gateway,
   matches,
-  traceOnly,
   type Claim,
 } from "./task-metrics-gateway";
 
@@ -68,10 +67,9 @@ export async function deliver(
     }
   }
   if (!(await active())) return "skipped" as const;
-  if (!traceOnly(c) && (typeof c.snapshot.PMO !== "string" || !c.snapshot.PMO.trim()))
-    return receipt("retry", "missing_pmo");
-  const rows = await remote.find(issue, c).catch(() => c.workflow_version === "general-v1" ? null : []);
-  if (!rows) return c.verify ? "skipped" as const : receipt("retry", "lookup_failed");
+  if (!claimSchema.safeParse(c).success) return receipt("retry","invalid_trace");
+  const rows = await remote.find(issue, c).catch(() => null);
+  if (!rows) return receipt("retry", "lookup_failed");
   if (!(await active())) return "skipped" as const;
   const match = rows.find((row) => matches(row, c));
   if (match) return receipt("sent", "", match.id);
@@ -119,7 +117,7 @@ export async function drain(
   const name = await developer();
   while (canClaim() && (await active())) {
     const batch = z
-      .array(claimSchema)
+      .array(claimEnvelope)
       .max(20)
       .parse(await api("claim", { developer: name }));
     if (!batch.length) return;

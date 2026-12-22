@@ -172,3 +172,59 @@ func TestDirectMaterialsAnswer(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+func TestInteractionBatch(t *testing.T) {
+	m := manualSession{Stage: "path", Round: 1, Digest: "list"}
+	req := DemandRequest{Choice: "submit_manual_batch", FinalAction: "report_only", Round: 1, Digest: "list"}
+	for i, n := range []int{4, 3, 3, 3, 4, 2} {
+		id := string(rune('A' + i))
+		p := protocol.ManualPath{ID: id}
+		for j := 0; j < n; j++ {
+			p.Assertions = append(p.Assertions, protocol.ManualAssertion{ID: id + string(rune('1'+j))})
+		}
+		m.Paths = append(m.Paths, p)
+		m.Pending = append(m.Pending, id)
+		v := manualChoice{PathID: id, Choice: "pass"}
+		if i == 1 || i == 2 {
+			v.Remaining = true
+			v.Choice = "fail"
+			result := "failed"
+			if i == 2 {
+				result = "unverified"
+				v.Choice = "partial"
+			}
+			v.Exceptions = []manualException{{ID: id + "1", Result: result, Actual: "offline"}}
+		}
+		if i == 5 {
+			v.Choice = "skip"
+			v.Reason = "offline"
+		}
+		req.Paths = append(req.Paths, v)
+	}
+	for _, wrong := range []string{"", "confirm_local"} {
+		bad := req
+		bad.FinalAction = wrong
+		if m.batch(bad) == nil || m.Stage != "path" {
+			t.Fatal("intent")
+		}
+	}
+	draft := req
+	draft.Choice = "save_manual_draft"
+	if m.batch(draft) == nil {
+		t.Fatal("draft with action")
+	}
+	draft.FinalAction = ""
+	if m.batch(draft) != nil || m.Stage != "path" || len(m.Pending) != 6 || m.ReportDigest != "" || m.batch(draft) == nil {
+		t.Fatal("draft")
+	}
+	req.DraftRevision = 1
+	if err := m.batch(req); err != nil {
+		t.Fatal(err)
+	}
+	if got := manualTotals(m.Paths).Totals; got != [4]int{15, 1, 2, 1} {
+		t.Fatal(got)
+	}
+	if m.batch(req) == nil {
+		t.Fatal("repeated")
+	}
+}

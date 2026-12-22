@@ -179,12 +179,21 @@ func ApplyMetric(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, op string, 
 	case "retry":
 		if r.Mode != "" {
 			reason := r.Reason
+			if o.Status == "verify" && (reason == "lookup_failed" || reason == "invalid_trace") {
+				// A failed verification never grants another write. Keep both the
+				// original intent and the frozen destination for the next lookup.
+				_, err = tx.Exec(ctx, `UPDATE task_metric_outbox SET lease_id=NULL,
+ lease_until=now()+interval '9 minutes',last_error=$3,
+ failure_since=coalesce(failure_since,now()),failure_count=failure_count+1
+ WHERE workspace_id=$1 AND issue_id=$2`, ws, id, reason)
+				return err
+			}
 			switch reason {
-			case "auth", "rate_limited", "lookup_failed", "missing_pmo", "optional_column", "unknown_write", "write_failed":
+			case "auth", "rate_limited", "lookup_failed", "invalid_trace", "missing_pmo", "optional_column", "unknown_write", "write_failed":
 			default:
 				return ErrMetricConflict
 			}
-			if o.Status != "writing" && !(o.Status == "leased" && (reason == "missing_pmo" || reason == "lookup_failed")) {
+			if o.Status != "writing" && !(o.Status == "leased" && (reason == "invalid_trace" || reason == "missing_pmo" || reason == "lookup_failed")) {
 				return ErrMetricConflict
 			}
 			_, err = tx.Exec(ctx, `UPDATE task_metric_outbox SET status='retry',lease_id=NULL,intent=NULL,

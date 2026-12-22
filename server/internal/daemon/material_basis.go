@@ -103,6 +103,12 @@ func (w *demandWorkspace) verifyMaterialBasis(state *protocol.MaterialState, app
 			return nil, errRun
 		}
 	}
+	if approved && i.Interaction {
+		v := state.Approval.UIDisposition
+		if b.HasUI() && v != "" || !b.HasUI() && v != "none" && v != "unknown" {
+			return nil, errRun
+		}
+	}
 	files[rel], err = demandFileHash(filepath.Join(w.Tree, rel))
 	if err != nil {
 		return nil, errRun
@@ -110,6 +116,10 @@ func (w *demandWorkspace) verifyMaterialBasis(state *protocol.MaterialState, app
 	w.MaterialDigest = b.BasisDigest
 	w.Materials = files
 	w.UI = materialUI{State: "none", Status: "not-applicable", DecisionRef: b.BasisDigest}
+	if approved && i.Interaction && state.Approval.UIDisposition == "unknown" {
+		w.UI.State = "unknown"
+		w.UI.Status = "missing"
+	}
 	modules := map[string]*materialModule{}
 	for _, item := range b.Materials {
 		if item.Type != "ui" {

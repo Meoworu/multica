@@ -16,7 +16,7 @@ import (
 )
 
 func TestMaterialDirectConfirmationRoundTrip(t *testing.T) {
-	for _, kind := range []string{"prd", "text", "tech-doc", "ui", "complete", "drift", "occupied", "failure"} {
+	for _, kind := range []string{"unknown", "none", "prd", "text", "tech-doc", "ui", "complete", "drift", "occupied", "failure"} {
 		t.Run(kind, func(t *testing.T) { materialDirectRoundTrip(t, kind) })
 	}
 }
@@ -39,6 +39,12 @@ func materialDirectRoundTrip(t *testing.T, kind string) {
 	d.client.SetToken("fixture")
 	c := &protocol.DemandContext{Version: 2, Direct: true, Command: protocol.DemandExecute, TaskID: "first", IssueID: fixtureIssue, WorkspaceID: "ws", ProjectID: "project", DaemonID: "fixture", ResourceID: "resource", RunID: fixtureRun, PMO: "FD-7", Branch: "FD-7", Phase: "materials", RoleKey: "materials", Epoch: 1, Revision: 1, FeishuOwner: fixtureIssue,
 		Materials: &protocol.MaterialState{Version: 2, Input: protocol.MaterialInput{TaskID: fixtureIssue, RunID: fixtureRun, PMO: "FD-7", SquadKind: "frontend", Sources: []protocol.MaterialSource{}, SourceRevision: 1}, Recovery: &protocol.MaterialRecovery{SafetyCheck: "clear"}}}
+	if kind == "unknown" || kind == "none" {
+		c.Interaction = true
+		c.WorkspaceKey = c.RunID
+		c.ExecutionMode = "in_place"
+		c.Materials.Input.Interaction = true
+	}
 	if kind == "text" {
 		c.Materials.Input.RequirementText = "Add a date filter"
 	}
@@ -55,6 +61,15 @@ func materialDirectRoundTrip(t *testing.T, kind string) {
 		}
 		if task.directEnv["QSPEC_MATERIAL_INPUT"] == "" {
 			t.Fatal("missing versioned input")
+		}
+		if c.RoleKey == "product" {
+			var a protocol.MaterialApproval
+			var b protocol.RequirementBasis
+			if json.Unmarshal([]byte(task.directEnv["QSPEC_MATERIAL_APPROVAL"]), &a) != nil || a.UIDisposition != kind ||
+				demandRead(task.directEnv["QSPEC_REQUIREMENT_BASIS"], &b) != nil || b.BasisDigest != a.BasisDigest || len(b.Missing) != 1 || b.Missing[0].AcquisitionState != "lookup-error" {
+				t.Fatal("incorrect product handoff", a, b)
+			}
+			return TaskResult{Status: "completed"}, nil
 		}
 		file := "specs/FD-7/materials/current/prd.md"
 		fakeDirectMember(t, root, file, "fixture requirement")
@@ -76,6 +91,11 @@ func materialDirectRoundTrip(t *testing.T, kind string) {
 				b.Materials = append(b.Materials, item)
 			}
 			b.Missing = []protocol.MaterialItem{}
+		}
+		if c.Interaction {
+			b.Materials[0].AcquisitionState = "ready"
+			b.Materials[0].SourceID = b.Materials[0].Source
+			b.Missing[0].AcquisitionState = "lookup-error"
 		}
 		b.BasisDigest, _ = materialBasisDigest(b)
 		b.Revision = b.BasisDigest
@@ -113,6 +133,9 @@ func materialDirectRoundTrip(t *testing.T, kind string) {
 	}
 	c.Materials.Basis = evidence.MaterialBasis
 	c.Materials.Approval = &protocol.MaterialApproval{DecisionID: "decision", QuestionID: c.TaskID, ActorID: "actor", ConfirmedAt: "2026-01-01T00:00:00Z", TaskID: c.IssueID, RunID: c.RunID, SourceRevision: 1, BasisDigest: evidence.MaterialBasis.BasisDigest, Decision: "confirmed"}
+	if c.Interaction {
+		c.Materials.Approval.UIDisposition = kind
+	}
 	c.TaskID = "confirmed"
 	task.ID = c.TaskID
 	c.PreviousTree = evidence.Tree
@@ -139,5 +162,15 @@ func materialDirectRoundTrip(t *testing.T, kind string) {
 	}
 	if evidence.MaterialQuestion != nil || evidence.MaterialBasis == nil {
 		t.Fatal("confirmation did not produce verified handoff")
+	}
+	if c.Interaction {
+		c.Materials.HandedOff = true
+		c.TaskID = "product"
+		task.ID = c.TaskID
+		c.Phase, c.RoleKey = "product", "product"
+		result, err = d.runDirect(t.Context(), task, "fixture", 0, slog.Default())
+		if err != nil || result.Status != "completed" || ran != 2 {
+			t.Fatal("product failed", result, err, ran)
+		}
 	}
 }

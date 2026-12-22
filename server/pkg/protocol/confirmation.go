@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"io"
 	"slices"
 	"strings"
@@ -66,6 +67,22 @@ func (r *Confirmation) Valid(role, question string) bool {
 	if r == nil || r.Version != 1 || (role != "planning" && role != "product") {
 		return false
 	}
+	if r.Questions != nil {
+		if r.Analysis != nil || r.Kind != "ask" {
+			return false
+		}
+		normalized, err := agentquestion.Normalize(agentquestion.Payload{Questions: r.Questions})
+		if err != nil {
+			return false
+		}
+		r.Questions = normalized.Questions
+		if r.QuestionDigest != "" && r.QuestionDigest != r.QuestionsDigest(question) {
+			return false
+		}
+		r.QuestionDigest = r.QuestionsDigest(question)
+	} else if r.QuestionDigest != "" {
+		return false
+	}
 	switch r.Kind {
 	case "ask":
 		if strings.TrimSpace(question) == "" || r.Next != "" {
@@ -102,4 +119,9 @@ func (r *Confirmation) Valid(role, question string) bool {
 		seen[f.ID] = true
 	}
 	return a.FindingsDigest == FindingsDigest(a.Findings)
+}
+
+func (r Confirmation) QuestionsDigest(question string) string {
+	b, _ := json.Marshal([]any{r.Version, question, r.Questions})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }

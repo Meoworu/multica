@@ -179,3 +179,42 @@ func TestMaterialResendAuthorizationRequiresCurrentAuthQuestion(t *testing.T) {
 		})
 	}
 }
+
+func TestInteractionDisposition(t *testing.T) {
+	for _, v := range []string{"none", "unknown", "", "saved"} {
+		d, r := materialDecisionFixture()
+		d.State.Interaction = true
+		r.UIDisposition = v
+		ok, err := d.decideMaterials(d.ActorID, r)
+		if (ok && err == nil) != (v == "none" || v == "unknown") {
+			t.Fatal(v, err)
+		}
+		if ok {
+			if d.State.Materials.Approval.UIDisposition != v {
+				t.Fatal(v)
+			}
+			if _, err = d.decideMaterials(d.ActorID, r); err == nil {
+				t.Fatal("replayed")
+			}
+		}
+	}
+}
+
+func TestRetryUiInvalidatesMaterialCard(t *testing.T) {
+	d, r := materialDecisionFixture()
+	d.State.Interaction = true
+	m := d.State.Materials
+	m.Input.Interaction = true
+	m.Question.AvailableActions = append(m.Question.AvailableActions, "retry_ui")
+	m.Basis.Missing = []protocol.MaterialItem{{Type: "ui", AcquisitionState: "lookup-error"}}
+	old := r
+	old.UIDisposition = "unknown"
+	r.Choice = "retry_ui"
+	r.BasisDigest = ""
+	if _, err := d.decideMaterials(d.ActorID, r); err != nil || !m.Input.RetryUI || m.Input.SourceRevision != 2 || m.Basis != nil || m.Approval != nil {
+		t.Fatal(err, m)
+	}
+	if _, err := d.decideMaterials(d.ActorID, old); err == nil {
+		t.Fatal("stale approval accepted")
+	}
+}

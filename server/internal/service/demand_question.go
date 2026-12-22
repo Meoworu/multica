@@ -123,7 +123,7 @@ func (d *demandRecord) postQuestion(ctx context.Context, tx pgx.Tx, task, id pgt
 	}
 	notice, err := q.CreateComment(ctx, db.CreateCommentParams{
 		ID: id, IssueID: d.IssueID, WorkspaceID: d.WorkspaceID, AuthorType: "agent", AuthorID: d.State.Agent, Type: "comment", SourceTaskID: task,
-		Content: fmt.Sprintf("[@发起人](mention://member/%s) 请在本任务的[待确认问题卡片](#demand-question)中答复。", util.UUIDToString(d.ActorID)),
+		Content: fmt.Sprintf("[@发起人](mention://member/%s) 请在本任务的[待确认问题卡片](#demand-question-%s)中答复。", util.UUIDToString(d.ActorID), d.State.QuestionID),
 	})
 	if err != nil {
 		return nil, err

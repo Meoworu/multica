@@ -436,7 +436,7 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		t.Fatal("repeated delivery", again, err)
 	}
 	var fields map[string]any
-	if json.Unmarshal(claims[0].Snapshot, &fields) != nil || fields["执行结果"] != "待自测" || fields["分支"] != want || (pmo == "" && fields["PMO"] != nil) || (pmo != "" && fields["PMO"] != pmo) || (fields["代码审查员耗时"] == nil) != missing {
+	if json.Unmarshal(claims[0].Snapshot, &fields) != nil || fields["执行结果"] != "待自测" || fields["分支"] != want || (pmo == "" && fields["PMO"] != "FD-404") || (pmo != "" && fields["PMO"] != pmo) || (fields["代码审查员耗时"] == nil) != missing {
 		t.Fatal(fields)
 	}
 }

@@ -20,6 +20,9 @@ func (w *demandWorkspace) materialReview(c *protocol.DemandContext, evidence map
 		return err
 	}
 	q := protocol.MaterialQuestion{Kind: "materials-input", QuestionID: c.TaskID, TaskID: w.Issue, RunID: w.RunID, SourceRevision: basis.SourceRevision, AvailableActions: []string{"supplement_materials"}}
+	if c.Interaction && basis.CanRetryUI() {
+		q.AvailableActions = append(q.AvailableActions, "retry_ui")
+	}
 	var lines []string
 	seen := map[string]bool{}
 	for _, m := range basis.Materials {

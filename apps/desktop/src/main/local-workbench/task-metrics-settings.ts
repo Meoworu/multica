@@ -11,6 +11,7 @@ const formSchema = z.object({
   key: z.string().trim().default(""),
   issue: z.string().trim().default(""),
   enabled: z.literal("on").optional().transform(Boolean),
+  range: z.enum(["now","history"]).optional(),
   history: z.literal("on").optional().transform(Boolean),
   clear: z.literal("on").optional().transform(Boolean),
 });
@@ -24,7 +25,7 @@ const stats = z.object({
 
 export async function settingsWindow(
   zh: boolean,
-  settings: { enabled: boolean; history: boolean },
+  settings: { enabled: boolean; history: boolean; since?:number },
   config: Preset,
   status: unknown,
   run: (action: string, form: z.infer<typeof formSchema>) => Promise<void>,
@@ -70,8 +71,13 @@ export async function settingsWindow(
        <h2><label for=enabled>${t("自动上报", "Automatic reporting")}</label></h2>
        <input type=checkbox role=switch id=enabled name=enabled>
      </div>
-     <p class=hint>${t("每小时自动上报首次进入待自测、完成或取消的任务，成功后不再更新", "Report hourly when tasks reach pending self-test, completion or cancellation. Successful tasks are skipped.")}</p>
-     <label class="check history"><input type=checkbox name=history>${t("包含启用前未上报的本地任务", "Include earlier unsent tasks")}</label>
+     <p class=hint>${t("每 10 分钟自动上报首次进入待自测、完成或取消的任务，成功后不再更新", "Report every 10 minutes when tasks reach pending self-test, completion or cancellation. Successful tasks are skipped.")}</p>
+     <fieldset id=rangeChoice ${settings.since || settings.history ? "hidden" : ""}>
+       <legend>${t("请选择上报范围并保存", "Choose and save a reporting range")}</legend>
+       <label><input type=radio name=range value=now checked>${t("从现在开始","From now on")}</label>
+       <label><input type=radio name=range value=history>${t("包含历史未报任务","Include earlier unsent tasks")}</label>
+     </fieldset>
+     <label id=historyLabel class="check history"><input type=checkbox name=history>${t("包含启用前未上报的本地任务", "Include earlier unsent tasks")}</label>
      <details><summary>${t("任务汇总 · 23 个字段", "Task summary · 23 columns")}</summary>
        <ul>${columns.map((name) => `<li>${name}</li>`).join("")}</ul>
      </details>
@@ -134,6 +140,9 @@ export async function settingsWindow(
     fields.url.value=${JSON.stringify(config.url)};
     fields.link.value=${JSON.stringify(config.link)};
     fields.enabled.checked=${settings.enabled};
+    const rangeChoice=document.getElementById("rangeChoice");
+    rangeChoice.disabled=rangeChoice.hidden;
+    document.getElementById("historyLabel").hidden=!rangeChoice.hidden;
     fields.history.checked=${settings.history};
     let hasKey=${Boolean(config.key)};
     function updateMode(){
@@ -184,6 +193,11 @@ export async function settingsWindow(
         fields.key.value="";
         fields.key.disabled=false;
         fields.clear.checked=false;
+        if(!rangeChoice.disabled){
+          fields.history.checked=fields.range.value==="history";
+          rangeChoice.disabled=rangeChoice.hidden=true;
+          document.getElementById("historyLabel").hidden=false;
+        }
         updateMode();window.saved();
       }
       form.inert=false;

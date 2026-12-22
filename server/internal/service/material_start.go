@@ -38,7 +38,7 @@ func materialPackageSupported(raw []byte) bool {
 	return false
 }
 
-func checkMaterialStart(ctx context.Context, tx pgx.Tx, ws, sub, runtime pgtype.UUID) error {
+func checkMaterialStart(ctx context.Context, tx pgx.Tx, ws, sub, runtime pgtype.UUID, interaction *bool) error {
 	var raw, metadata []byte
 	if err := tx.QueryRow(ctx, `SELECT b.upstream,ar.metadata FROM resource_binding b JOIN agent_runtime ar ON ar.workspace_id=b.workspace_id AND ar.id=$3
  WHERE b.workspace_id=$1 AND b.subscription_id=$2 AND b.kind='squad' AND b.package_key='gflight-international-frontend' AND NOT b.withdrawn`, ws, sub, runtime).Scan(&raw, &metadata); err != nil {
@@ -46,6 +46,18 @@ func checkMaterialStart(ctx context.Context, tx pgx.Tx, ws, sub, runtime pgtype.
 	}
 	if !materialRuntimeSupported(metadata) || !materialPackageSupported(append(append([]byte("["), raw...), ']')) {
 		return fmt.Errorf("%w: update the local app and frontend resources for materials_confirmation_v2", ErrDemandConflict)
+	}
+	var obj ResourceObject
+	var squad ResourceSquad
+	var meta struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || json.Unmarshal(obj.Value, &squad) != nil {
+		return ErrDemandConflict
+	}
+	*interaction = squad.SupportsInteraction()
+	if *interaction && (json.Unmarshal(metadata, &meta) != nil || !slices.Contains(meta.Capabilities, protocol.InteractionCapability) || !slices.Contains(meta.Capabilities, protocol.ConfirmationCapability)) {
+		return fmt.Errorf("%w: upgrade daemon for frontend_interaction_v1", ErrDemandConflict)
 	}
 	return nil
 }
@@ -77,19 +89,30 @@ func (d *demandRecord) pinMaterialInput(ctx context.Context, tx pgx.Tx, task db.
 	if !materialPackageSupported(raw) {
 		return ErrDemandConflict
 	}
-	if !d.CycleID.Valid {
-		var objects []ResourceObject
-		if json.Unmarshal(raw, &objects) != nil {
-			return ErrDemandConflict
+	var pinned []ResourceObject
+	if json.Unmarshal(raw, &pinned) != nil {
+		return ErrDemandConflict
+	}
+	for _, o := range pinned {
+		if o.Kind == "squad" && o.Key == "gflight-international-frontend" {
+			var squad ResourceSquad
+			if json.Unmarshal(o.Value, &squad) != nil || squad.SupportsInteraction() != d.State.Interaction {
+				return ErrDemandConflict
+			}
 		}
+	}
+	if !d.CycleID.Valid {
 		enabled := map[string]bool{}
-		for _, obj := range objects {
+		for _, obj := range pinned {
 			if obj.Kind == "agent" && (obj.Key == "product" || obj.Key == "planning") {
 				var role ResourceAgent
 				if json.Unmarshal(obj.Value, &role) == nil && strings.Contains(role.Instructions, protocol.ConfirmationCapability) {
 					enabled[obj.Key] = true
 				}
 			}
+		}
+		if d.State.Interaction && len(enabled) != 2 {
+			return ErrDemandConflict
 		}
 		if len(enabled) > 0 {
 			if len(enabled) != 2 {

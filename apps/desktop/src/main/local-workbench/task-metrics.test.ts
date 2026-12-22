@@ -117,7 +117,7 @@ describe("metrics delivery", () => {
       setup({ data: { outputs: { items: [], total: 7 } } }).remote.test(),
     ).rejects.toThrow("response");
   });
-  it("matches either row by trace and PMO alone", async () => {
+  it("matches by trace despite changed PMO", async () => {
     const x = setup([
       { ...row, fields: { traceId: issue, PMO: "other" } },
       row,
@@ -125,30 +125,20 @@ describe("metrics delivery", () => {
     ]);
     await x.send();
     expect(x.actions).toEqual(["search_records", "sent"]);
-    expect(JSON.parse(x.requests[0].field_names)).toEqual(["traceId", "PMO"]);
+    expect(JSON.parse(x.requests[0].field_names)).toEqual(["traceId"]);
   });
   it("follows pages until the first match", async () => {
     const x = setup({ items: [], has_more: true, page_token: "next" }, [row]);
     await x.send();
     expect(x.actions).toEqual(["search_records", "search_records", "sent"]);
   });
-  it("continues after errors, malformed reads and PMO mismatches", async () => {
-    for (const p of [
-      new Error(),
-      {},
-      [],
-      [{ ...row, fields: { traceId: issue, PMO: "other" } }],
-    ]) {
-      const x = setup(p, success);
+  it("rechecks after a failed lookup and only then writes",async()=>{
+    for(const p of [new Error(),{},{items:[],total:1}]){
+      const x=setup(p,[],success);
       await x.send();
-      expect(x.actions).toEqual([
-        "search_records",
-        "intent",
-        "dispatch",
-        "add_records",
-        "sent",
-      ]);
-      expect(JSON.parse(x.requests[1].dataList)).toEqual([c.snapshot]);
+      expect(x.actions).toEqual(["search_records","retry"]);
+      await x.send();
+      expect(x.actions.slice(2)).toEqual(["search_records","intent","dispatch","add_records","sent"]);
     }
   });
   it("requires positive write evidence and deduplicates after retry", async () => {
@@ -198,12 +188,12 @@ describe("metrics delivery", () => {
     await y.send({ ...c, writeMode: "minimal" });
     for (const z of [x, y])
       expect(JSON.parse(z.requests.at(-1)!.dataList)).toEqual([
-        { traceId: issue, PMO: "FD-123" },
+        { traceId: issue },
       ]);
   });
   it("blocks missing fields, cancelled or denied dispatches", async () => {
     const x = setup([], []);
-    await x.send({ ...c, snapshot: { traceId: issue } });
+    for(const traceId of [""," ",issue.replace("abc","abd")]) expect(claimSchema.safeParse({...c,snapshot:{traceId}}).success).toBe(false);
     await deliver(
       c,
       x.remote,
@@ -362,28 +352,68 @@ describe("general task metrics", () => {
     expect(JSON.parse(x.requests[0].field_names)).toEqual(["traceId"]);
   });
   it("never writes after failed lookup, conflicting records or partial pages",async()=>{
-    for(const page of [new Error(),{},[row,row],{items:[],total:1}]){
+    for(const page of [new Error(),{},{items:[],total:1}]){
       const x=setup(page,success);
       await x.send(general());
       expect(x.actions).toEqual(["search_records","retry"]);
     }
     const x=setup([{...row,fields:{traceId:issue,PMO:"other"}}],success);
     await x.send({...c,workflow_version:"general-v1"});
-    expect(x.actions).toEqual(["search_records","retry"]);
+    expect(x.actions).toEqual(["search_records","sent"]);
   });
-  it("only authorizes a known general claim to omit PMO",async()=>{
+  it("allows all workflows to omit PMO",async()=>{
     for(const writeMode of ["full","minimal"] as const){
       const x=setup([],success);
       await x.send({...general(),writeMode});
       expect(JSON.parse(x.requests[1].dataList)).toEqual([{traceId:issue}]);
     }
     for(const workflow_version of [undefined,"future"]){
-      const x=setup();
+      const x=setup([],success);
       await x.send({...general(),workflow_version});
-      expect(x.actions).toEqual(["retry"]);
+      expect(x.actions.at(-1)).toBe("sent");
     }
     const y=setup([]);
     await y.send({...general(),verify:true});
     expect(y.actions).toEqual(["search_records"]);
   });
 });
+
+it("isolates invalid traces while processing another task with the same PMO",async()=>{
+  const x=setup([],success);
+  const id=issue.replace("abc","abd");
+  const batch=[{...c,snapshot:{traceId:""}},{...c,issue:id,snapshot:{...c.snapshot,traceId:id}}];
+  await drain(async(op,args)=>op==="claim"?batch.splice(0):x.api(op,args),x.remote,async()=>true);
+  expect(x.actions.filter(a=>a==="add_records")).toHaveLength(1);
+  expect(JSON.parse(x.requests.at(-1)!.dataList)).toEqual([{...c.snapshot,traceId:id}]);
+  expect(x.api).toHaveBeenCalledWith("receipt",expect.objectContaining({reason:"invalid_trace"}));
+});
+
+it("does not treat a failed verification as permission to write",async()=>{
+  const x=setup(new Error("timeout"));
+  await x.send({...c,verify:true});
+  expect(x.actions).toEqual(["search_records","retry"]);
+  expect(x.api).toHaveBeenCalledWith("receipt",expect.objectContaining({reason:"lookup_failed"}));
+});
+
+it.each([{ success: false }, { error: "timeout" }, { status: "failed" }])(
+  "rechecks nested lookup failure %j before writing",
+  async (failure) => {
+    const x = setup(
+      { data: { outputs: { json: [{ ...failure, records: [] }] } } },
+      { data: { outputs: { records: [row] } } },
+    );
+    expect(await x.send()).toBe("retry");
+    expect(x.actions).toEqual(["search_records", "retry"]);
+    expect(x.api).toHaveBeenCalledWith(
+      "receipt",
+      expect.objectContaining({ reason: "lookup_failed" }),
+    );
+    expect(await x.send()).toBe("sent");
+    expect(x.actions).toEqual([
+      "search_records",
+      "retry",
+      "search_records",
+      "sent",
+    ]);
+  },
+);

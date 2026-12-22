@@ -11,7 +11,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../../i18n";
 import { useLocalDaemonStatus } from "../../platform";
-import { DemandQuestion, DemandSource } from "./demand-question";
+import { demandQuestionTarget, DemandQuestion, DemandSource } from "./demand-question";
 import { DemandMaterials } from "./demand-materials";
 import { DemandHistory } from "./demand-history";
 import { DemandApproval } from "./demand-approval";
@@ -33,7 +33,7 @@ export function DemandPanel(props: Props) {
 
   if(!daemonId && (typeof window==="undefined"||!("daemonAPI" in window)))return null;
   const targets = data.filter((x): x is ProjectResource & { resource_ref: LocalDirectoryResourceRef } => x.resource_type === "local_directory").filter(x =>
-    x.resource_ref.daemon_id === daemonId && x.resource_ref.execution_mode !== "worktree");
+    x.resource_ref.daemon_id === daemonId);
 
   return <DemandForm key={[props.wsId, props.issueId, props.squadId,props.userId, daemonId].join("/")} {...props} resourcesLoading={resourcesLoading} resourcesError={resourcesError} retryResources={refreshResources} daemon={daemonId??""} targets={targets.map(x => ({
     id: x.id, label: x.label || String(x.resource_ref.local_path),
@@ -67,6 +67,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resources
   }
   if (!d && (!daemon||!targets.length)) return null;
   if (d === undefined) return null;
+  if(d?.state.upgrade_required) return <p>{d.blocked_reason || t($=>$.demand.unavailable)}</p>;
   const unavailable=d&&(!daemon||d.daemon_id!==daemon||!targets.some(x=>x.id===d.resource_id))
   const history=d?.state.confirm_version===1?<DemandHistory user={userId} ws={wsId} issue={issueId} reason={!daemon?"no_device":unavailable?"device_mismatch":undefined}/>:null
   if(d&&unavailable&&d.resource_id)return d.workflow_version==="direct"?<>{t($=>$.demand.confirmDevice)}{history}</>:null;
@@ -80,6 +81,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resources
   const general = d ? d.workflow_version === "general-v1" : entry.data?.entry === "general";
   const send = (op: "start" | "resume" | "decision" | "cancel", input: DemandInput = {}) => {
     change.mutate({ op, input: { ...input, ...(general && {entry:"general"}), request_id: crypto.randomUUID(),
+      ...(d?.state.interaction && op==="decision" && ["product","planning"].includes(d.phase) && {phase:d.phase}),
       ...(d && { revision: d.revision, demand_id: d.id, run_id: d.run_id }),
     } });
   };
@@ -87,7 +89,7 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resources
   return (
     <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d || general}>
       <summary className="cursor-pointer font-medium">{general ? t($ => $.demand.general) : t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
-      <fieldset disabled={change.isPending || query.isFetching} className="mt-2 min-w-0 space-y-2">
+      <fieldset id={allowed && d ? demandQuestionTarget(d.status,d.state.question_id,d.run_id,d.state.manual) : undefined} disabled={change.isPending || query.isFetching} className="mt-2 min-w-0 space-y-2">
         {!d ? (
           <>
             {targets.map(x => <label key={x.id} className="flex gap-2 break-all">
@@ -112,10 +114,22 @@ function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resources
           </>
         ) : general ? <GeneralProgress item={d} allowed={allowed} send={send} /> : (
           <>
-            <p className="break-all">{d.phase === "materials" && d.state.materials && d.status !== "blocked"
+            <p className="break-all">{d.status==="awaiting_user" && d.phase!=="materials" ? null : d.phase === "materials" && d.state.materials && d.status !== "blocked"
               ? d.status === "awaiting_user" ? t($ => $.demand.materialWaiting) : t($ => $.demand.materialCollecting)
               : <>{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</>}</p>
             {history}
+            {d.status === "blocked" && d.state.interaction && <p>{t($ => $.demand.workspaceRecovery)}</p>}
+            {allowed && d.state.manual && d.state.config_digest && (
+              <details>
+                <summary>{t($ => $.demand.deliveryPreview)} · {d.branch}</summary>
+                <p>{t($ => $.demand.policyPath)} · {d.state.constitution_source === "existing_untracked"
+                  ? t($ => $.demand.policyLocal)
+                  : d.state.constitution_source === "tracked"
+                    ? t($ => $.demand.policyTracked)
+                    : t($ => $.demand.policyAbsent)}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{d.state.diff}</pre>
+              </details>
+            )}
             {d.receipt_pending && <p role="status">{t($ => $.demand.confirmChecking)}</p>}
             {!allowed&&d.status==="awaiting_user"&&userId!==d.actor_id&&<p>{t($=>$.demand.confirmOwner)}</p>}
             {d.status==="blocked"&&d.state.confirm_version===1&&["product","planning"].includes(d.phase)&&<p>{t($=>$.demand.confirmError)}</p>}

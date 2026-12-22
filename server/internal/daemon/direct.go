@@ -51,6 +51,24 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	}
 	w = &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch, PMO: c.PMO, Issue: c.IssueID}, RunID: c.RunID, TechDocURL: c.TechDocURL, SourceRevision: c.SourceRevision}
 	w.MaterialState = c.Materials
+	if c.Interaction {
+		if e = w.openManaged(ctx, d.cfg.LocalStateDir, c); e != nil {
+			return res, e
+		}
+		root = w.Tree
+		if e = w.ensureConfig(ctx, c); e != nil {
+			return res, e
+		}
+	}
+	if w.Config != nil {
+		raw, _ := json.Marshal(w.Config)
+		digest := demandDigest(raw)
+		if c.ConfigDigest != "" && c.ConfigDigest != digest {
+			return res, errConfig
+		}
+		evidence["config_digest"] = digest
+		evidence["constitution_source"] = w.Config.Files[1].Owner
+	}
 	if c.Command == protocol.DemandDeliver {
 		if _, e = d.startTaskWithIntent(ctx, t); e != nil {
 			return res, e
@@ -60,7 +78,11 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if c.Command != protocol.DemandExecute || t.Agent == nil {
 		return res, errOwnership
 	}
-	head, e := prepareDirect(ctx, root, c.Branch, c.BaseSHA)
+	expected := c.BaseSHA
+	if c.Interaction {
+		expected = w.BaseSHA
+	}
+	head, e := prepareDirect(ctx, root, c.Branch, expected)
 	if e != nil {
 		return res, e
 	}
@@ -137,6 +159,10 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		env["REVIEWED_HEAD"] = head
 		env["REVIEWED_CANDIDATE_TREE"] = c.PreviousTree
 	}
+	env["QSPEC_INTERACTION"] = ""
+	if c.Interaction {
+		env["QSPEC_INTERACTION"] = protocol.InteractionCapability
+	}
 	env["QSPEC_AGENT_ROLE"] = c.RoleKey
 	env["QSPEC_AGENT_TASK"] = c.TaskID
 	env["QSPEC_QUESTION_ID"] = c.QuestionID
@@ -148,6 +174,13 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			return res, e
 		}
 		env["QSPEC_MATERIAL_INPUT"] = string(input)
+		if c.Interaction && c.Materials.Approval != nil {
+			approval, err := json.Marshal(c.Materials.Approval)
+			if err != nil {
+				return res, err
+			}
+			env["QSPEC_MATERIAL_APPROVAL"] = string(approval)
+		}
 		if c.Materials.Basis != nil {
 			env["QSPEC_REQUIREMENT_BASIS"] = filepath.Join(w.runDir(), "requirement-basis", c.Materials.Basis.Revision+".json")
 		}
@@ -192,7 +225,14 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			return res, e
 		}
 	}
+	if w.Config != nil {
+		raw, _ := json.Marshal(w.Config)
+		env["QSPEC_PLATFORM_FILES"] = string(raw)
+	}
 	t.directEnv = env
+	if !validAcceptanceTask(t) {
+		return res, errors.New("acceptance_task_mismatch")
+	}
 	res, err = d.runner.run(ctx, t, provider, slot, log)
 	if err != nil || res.Status != "completed" {
 		if err == nil {

@@ -1,6 +1,6 @@
 import { parseWithFallback } from "@multica/core/api/schema";
 import { z } from "zod";
-import { claimSchema, type gateway } from "./task-metrics-gateway";
+import { claimEnvelope, type gateway } from "./task-metrics-gateway";
 import { developer, deliver, type LocalAPI } from "./task-metrics-sender";
 
 const count = z.number().int().nonnegative();
@@ -116,7 +116,7 @@ export async function manualBatch(
     if (!(await active())) break;
     const group = members.slice(start, start + 20);
     const claims = z
-      .array(claimSchema)
+      .array(claimEnvelope)
       .max(group.length)
       .parse(await api("claim", { members: group, developer: name }));
     const expected = new Map(group.map((m) => [m.issue, m.revision]));

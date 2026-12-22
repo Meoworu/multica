@@ -2,11 +2,15 @@ package protocol
 
 // MaterialsInputVersion is independent of the resource package manifest version.
 const MaterialsInputVersion = 2
+const InteractionCapability = "frontend_interaction_v1"
 const MaterialsCapability = "materials_confirmation_v2"
 
 // ValidExecutionVersion prevents legacy execution from ignoring new input.
 func (c *DemandContext) ValidExecutionVersion() bool {
 	if c == nil {
+		return false
+	}
+	if c.Interaction && (c.Materials == nil || c.RunID == "" || c.WorkspaceKey != c.RunID || c.ExecutionMode != "in_place" && c.ExecutionMode != "worktree") {
 		return false
 	}
 	if c.Materials == nil {
@@ -25,6 +29,8 @@ type MaterialSource struct {
 }
 
 type MaterialInput struct {
+	Interaction     bool             `json:"interaction,omitempty"`
+	RetryUI         bool             `json:"retry_ui,omitempty"`
 	TaskID          string           `json:"task_id"`
 	RunID           string           `json:"run_id"`
 	PMO             string           `json:"pmo"`
@@ -36,13 +42,14 @@ type MaterialInput struct {
 
 // MaterialItem records acquisition facts; approval never changes its status.
 type MaterialItem struct {
-	SourceID string `json:"source_id"`
-	Type     string `json:"type"`
-	Source   string `json:"source"`
-	Status   string `json:"status"`
-	Path     string `json:"path,omitempty"`
-	SHA256   string `json:"sha256,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	AcquisitionState string `json:"acquisition_state,omitempty"`
+	SourceID         string `json:"source_id"`
+	Type             string `json:"type"`
+	Source           string `json:"source"`
+	Status           string `json:"status"`
+	Path             string `json:"path,omitempty"`
+	SHA256           string `json:"sha256,omitempty"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 type RequirementBasis struct {
@@ -60,6 +67,23 @@ type RequirementBasis struct {
 }
 
 // MaterialQuestion may precede material acquisition. Only review has a digest.
+func (b RequirementBasis) HasUI() bool {
+	for _, item := range b.Materials {
+		if item.Type == "ui" {
+			return true
+		}
+	}
+	return false
+}
+func (b RequirementBasis) CanRetryUI() bool {
+	for _, item := range b.Missing {
+		if item.Type == "ui" && (item.AcquisitionState == "empty" || item.AcquisitionState == "lookup-error") {
+			return true
+		}
+	}
+	return false
+}
+
 type MaterialQuestion struct {
 	Kind             string   `json:"kind"`
 	QuestionID       string   `json:"question_id"`
@@ -73,6 +97,7 @@ type MaterialQuestion struct {
 
 // MaterialApproval is issued by the service, never by the agent workspace.
 type MaterialApproval struct {
+	UIDisposition  string `json:"ui_disposition,omitempty"`
 	DecisionID     string `json:"decision_id"`
 	QuestionID     string `json:"question_id"`
 	ActorID        string `json:"actor_id"`

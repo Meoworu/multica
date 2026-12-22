@@ -11,18 +11,21 @@ import (
 )
 
 type manualSession struct {
-	SpecDigest   string                `json:"spec_digest,omitempty"`
-	Summary      *manualSummary        `json:"summary,omitempty"`
-	Stage        string                `json:"stage,omitempty"`
-	Paths        []protocol.ManualPath `json:"paths,omitempty"`
-	Pending      []string              `json:"pending,omitempty"`
-	Round        int                   `json:"round,omitempty"`
-	Digest       string                `json:"digest,omitempty"`
-	ReportDigest string                `json:"report_digest,omitempty"`
-	Service      bool                  `json:"service,omitempty"`
-	Repairing    bool                  `json:"repairing,omitempty"`
-	Feedback     string                `json:"feedback,omitempty"`
-	Reason       string                `json:"reason,omitempty"`
+	DraftRevision int                   `json:"draft_revision,omitempty"`
+	Draft         []manualChoice        `json:"draft,omitempty"`
+	FinalAction   string                `json:"final_action,omitempty"`
+	SpecDigest    string                `json:"spec_digest,omitempty"`
+	Summary       *manualSummary        `json:"summary,omitempty"`
+	Stage         string                `json:"stage,omitempty"`
+	Paths         []protocol.ManualPath `json:"paths,omitempty"`
+	Pending       []string              `json:"pending,omitempty"`
+	Round         int                   `json:"round,omitempty"`
+	Digest        string                `json:"digest,omitempty"`
+	ReportDigest  string                `json:"report_digest,omitempty"`
+	Service       bool                  `json:"service,omitempty"`
+	Repairing     bool                  `json:"repairing,omitempty"`
+	Feedback      string                `json:"feedback,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
 }
 
 func manualHash(v any) string { b, _ := json.Marshal(v); return resourceBlobDigest(b) }

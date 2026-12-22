@@ -56,7 +56,7 @@ func MetricQueue(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtype
  'sending',count(*) FILTER(WHERE state='sending'),'sendable',count(*) FILTER(WHERE ready),
  'historyCount',(SELECT count(*) FROM visible WHERE NOT included AND sent_at IS NULL),
  'last',(SELECT (extract(epoch FROM max(sent_at))*1000)::bigint FROM visible),
- 'reason',(SELECT last_error FROM listed WHERE state='failed' ORDER BY attempted DESC NULLS LAST LIMIT 1))
+ 'reason',(SELECT CASE WHEN changed THEN 'target_changed' ELSE last_error END FROM listed WHERE state='failed' ORDER BY attempted DESC NULLS LAST LIMIT 1))
  FROM listed`, ws, hidden, r.Target, time.UnixMilli(r.Since), (r.Page-1)*20).Scan(&raw)
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func MetricQueue(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtype
 }
 
 func metricSnapshot(ctx context.Context, tx pgx.Tx, o db.TaskMetricOutbox, r protocol.TaskMetricsRequest) ([]byte, error) {
-	if (o.Intent.Valid || o.WriteUncertain) && len(o.Snapshot) > 0 {
+	if (o.Intent.Valid || o.WriteUncertain || o.LastError.String == "missing_pmo" || o.FrozenFacts != nil) && len(o.Snapshot) > 0 {
 		return o.Snapshot, nil
 	}
 	var facts []db.ListMetricFactsRow
@@ -90,6 +90,34 @@ func metricSnapshot(ctx context.Context, tx pgx.Tx, o db.TaskMetricOutbox, r pro
 		facts, err = db.New(tx).ListMetricFacts(ctx, db.ListMetricFactsParams{WorkspaceID: o.WorkspaceID, IssueID: o.IssueID})
 		if err != nil {
 			return nil, err
+		}
+	}
+	// Recover missing delegation metadata only from this issue and its
+	// captured run. Ambiguous bindings fall back to the snapshot title.
+	var run string
+	var known, ambiguous bool
+	for _, row := range facts {
+		var f metricFact
+		if json.Unmarshal(row.Data, &f) != nil {
+			continue
+		}
+		if (row.Kind == "demand" || row.Kind == generalVersion) && metricPMO.MatchString(f.PMO) {
+			known = true
+		}
+		if f.Run != "" {
+			if run != "" && run != f.Run {
+				ambiguous = true
+			}
+			run = f.Run
+		}
+	}
+	if !known && !ambiguous {
+		var pmo string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(min(pmo),'') FROM demand_workspace
+   WHERE workspace_id=$1 AND issue_id=$2 AND NOT preview AND created_at <= $3
+   AND ($4::text='' OR run_id::text=$4) HAVING count(DISTINCT pmo)=1`, o.WorkspaceID, o.IssueID, o.EndedAt, run).Scan(&pmo); err == nil && metricPMO.MatchString(pmo) {
+			data, _ := json.Marshal(metricFact{PMO: pmo})
+			facts = append(facts, db.ListMetricFactsRow{Kind: "binding", Data: data})
 		}
 	}
 	fields, err := MetricSnapshot(o, facts, r.Developer, r.PMOBase)

@@ -29,6 +29,14 @@ func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.Deman
 	if err := w.directCandidate(ctx, ev); err != nil {
 		return err
 	}
+	if w.Config != nil && (c.RoleKey == "materials" || c.RoleKey == "product" || c.RoleKey == "planning") {
+		// A verified platform-only tree can precede the first business write.
+		paths, e := w.git(ctx, "diff", "--name-only", "--no-renames", "-z", w.BaseSHA, ev["tree"].(string), "--", ":(exclude).gitignore", ":(exclude)"+constitutionPath)
+		if e != nil || paths != "" {
+			return errCandidate
+		}
+		ev["diff"] = ""
+	}
 	if c.PreviousTree != "" && ev["tree"] != c.PreviousTree {
 		if !demandHex.MatchString(c.PreviousTree) || ev["diff"] == "" {
 			return errCandidate
@@ -74,8 +82,38 @@ func (w *demandWorkspace) snapshotCandidate(ctx context.Context, ev map[string]a
 	if _, e = git("read-tree", w.BaseSHA); e != nil {
 		return errCandidate
 	}
-	if _, e = git("add", "-A", "--", ".", ":(exclude)specs", ":(exclude).specify", ":(exclude).multica", ":(exclude).agents", ":(exclude).claude", ":(exclude).codex", ":(exclude).tars", ":(exclude).qfe", ":(exclude).env*"); e != nil {
+	if w.Config != nil {
+		// Broad git add rejects ignored directory pathspecs on some Git versions.
+		// Enumerate only visible business changes against the temporary index.
+		filters := []string{"--", ".", ":(exclude)specs", ":(exclude).specify", ":(exclude).multica", ":(exclude).gitignore", ":(exclude).agents", ":(exclude).claude", ":(exclude).codex", ":(exclude).tars", ":(exclude).qfe", ":(exclude).env*"}
+		for _, prefix := range [][]string{{"diff", "--name-only", "--no-renames", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+			paths, err := git(append(prefix, filters...)...)
+			if err != nil {
+				return errCandidate
+			}
+			if paths != "" {
+				if _, e = git(append([]string{"--literal-pathspecs", "add", "-A", "--"}, splitGitPaths(paths)...)...); e != nil {
+					return errCandidate
+				}
+			}
+		}
+	} else if _, e = git("add", "-A", "--", ".", ":(exclude)specs", ":(exclude).specify", ":(exclude).multica", ":(exclude).agents", ":(exclude).claude", ":(exclude).codex", ":(exclude).tars", ":(exclude).qfe", ":(exclude).env*"); e != nil {
 		return errCandidate
+	}
+	if w.Config != nil {
+		if e = w.verifyConfig(ctx); e != nil {
+			return e
+		}
+		for _, f := range w.Config.Files {
+			if f.Selected {
+				if _, e = git("add", "-f", "--", f.Path); e != nil {
+					return errConfig
+				}
+			}
+		}
+		if e = w.verifyConfig(ctx); e != nil {
+			return e
+		}
 	}
 	tree, e := git("write-tree")
 	if e != nil || !demandHex.MatchString(tree) {
@@ -104,6 +142,21 @@ func (w *demandWorkspace) snapshotCandidate(ctx context.Context, ev map[string]a
 // QSpec records file ownership and final content after each write. Reject
 // unrelated edits made while a member was active, even in the same file.
 func (w *demandWorkspace) checkDirectTargets(paths []string, current bool) error {
+	if w.Config != nil {
+		var business []string
+		for _, path := range paths {
+			platform := false
+			for _, f := range w.Config.Files {
+				if f.Path == path && f.Selected {
+					platform = true
+				}
+			}
+			if !platform {
+				business = append(business, path)
+			}
+		}
+		paths = business
+	}
 	var baseline struct {
 		Version        int
 		RunID, Writing string
@@ -130,6 +183,9 @@ func (w *demandWorkspace) checkDirectTargets(paths []string, current bool) error
 	}
 	// A restored file disappears from git diff, but remains in the write ledger.
 	for name, target := range baseline.Targets {
+		if w.Config != nil && (name == ".gitignore" || strings.HasPrefix(name, ".specify/") || strings.HasPrefix(name, ".multica/") || strings.HasPrefix(name, "specs/")) {
+			return errCandidate
+		}
 		if current && target.Initial != "" && target.Initial != target.Latest && !changed[name] {
 			return errCandidate
 		}

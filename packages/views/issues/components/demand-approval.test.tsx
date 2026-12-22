@@ -81,3 +81,88 @@ it("offers only two choices after review and defers without starting tests", () 
     expect.objectContaining({ choice: "defer_self_test", round: 0 }),
   );
 });
+
+it("separates saving from final local approval", () => {
+  const submit = vi.fn();
+  const item = {
+    status: "verifying",
+    run_id: "r",
+    branch: "FD-7",
+    state: {
+      interaction: true,
+      head: "head",
+      candidate_tree: "tree",
+      manual: {
+        stage: "path",
+        round: 2,
+        digest: "d",
+        pending: ["a", "b"],
+        paths: ["a", "b"].map((id) => ({
+          id,
+          name: id,
+          steps: ["open"],
+          assertions: [{ id, expected: "visible", required: true }],
+        })),
+      },
+    },
+  } as unknown as Demand;
+  renderWithI18n(<DemandApproval item={item} submit={submit} />);
+  const radios = screen.getAllByRole("radio");
+  expect(radios).toHaveLength(6);
+  fireEvent.click(radios[0]!);
+  fireEvent.click(radios[3]!);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Save draft"));
+  expect(submit.mock.calls[0]?.[0]).toMatchObject({
+    choice: "save_manual_draft",
+  });
+  expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("final_action");
+  fireEvent.click(screen.getByText("Save draft"));
+  expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1]);
+});
+
+it.each([
+  ["Pass", "Accept and commit locally", "confirm_local"],
+  ["Skip", "Submit results", "report_only"],
+])("sends the final intent for %s", (label, button, action) => {
+  const submit = vi.fn();
+  const item = {
+    status: "verifying",
+    run_id: "r",
+    branch: "FD-7",
+    state: {
+      interaction: true,
+      head: "head",
+      candidate_tree: "tree",
+      manual: {
+        stage: "path",
+        round: 2,
+        digest: "d",
+        draft_revision: 3,
+        pending: ["a"],
+        paths: [
+          {
+            id: "a",
+            name: "one",
+            steps: ["open"],
+            assertions: [{ id: "a1", expected: "visible", required: true }],
+          },
+        ],
+      },
+    },
+  } as unknown as Demand;
+  renderWithI18n(<DemandApproval item={item} submit={submit} />);
+  fireEvent.click(screen.getByRole("radio", { name: label }));
+  if (label === "Skip")
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "offline" },
+    });
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      choice: "submit_manual_batch",
+      draft_revision: 3,
+      final_action: action,
+    }),
+  );
+});

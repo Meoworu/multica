@@ -23,7 +23,7 @@ func (d *Daemon) demandSource(t Task) (string, error) {
 		return "", errOwnership
 	}
 	a, err := findLocalDirectoryAssignment(t.ProjectResources, d.cfg.DaemonID)
-	if err != nil || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() || a.RealPath != a.AbsPath {
+	if err != nil || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() != (c.Interaction && c.ExecutionMode == "worktree") || a.RealPath != a.AbsPath {
 		return "", errOwnership
 	}
 	for _, r := range t.ProjectResources {

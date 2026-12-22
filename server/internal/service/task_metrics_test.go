@@ -49,6 +49,9 @@ func TestTaskMetricsLifecycle(t *testing.T) {
 		return rows
 	}
 	exec("SAVEPOINT self_test")
+	exec(`INSERT INTO demand_workspace(workspace_id,project_id,issue_id,actor_id,resource_id,daemon_id,subscription_id,pmo,branch,owner)
+VALUES($1,$2,$3,$4,gen_random_uuid(),'test',gen_random_uuid(),'FD-777','dev','flash')`, ws, project, issueID, actor)
+	exec(`UPDATE task_metric_event SET data=data-'pmo' WHERE issue_id=$1 AND kind='demand'`, issueID)
 	status("awaiting_confirmation")
 	claim(0)
 	status("pending_self_test")
@@ -56,7 +59,7 @@ func TestTaskMetricsLifecycle(t *testing.T) {
 	exec("UPDATE issue SET title='later' WHERE id=$1", issueID)
 	status("done")
 	frozen := claim(1)[0]
-	if !strings.Contains(string(frozen.Snapshot), "待自测") || strings.Contains(string(frozen.Snapshot), "later") {
+	if !strings.Contains(string(frozen.Snapshot), "FD-777") || !strings.Contains(string(frozen.Snapshot), "待自测") || strings.Contains(string(frozen.Snapshot), "later") {
 		t.Fatal(string(frozen.Snapshot))
 	}
 	status("cancelled")
@@ -498,5 +501,45 @@ func BenchmarkMetricQueue(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestMetricIdentityAndReasons(t *testing.T) {
+	for _, tc := range []struct{ title, pmo, want string }{
+		{"新标题 FD-123", "PT-44", "PT-44"}, {"FD-447630", "", "FD-447630"}, {"任务", "", "任务"}, {"token=abc", "", ""}, {"FD-1 FD-2", "", "FD-1 FD-2"},
+	} {
+		data, _ := json.Marshal(metricFact{PMO: tc.pmo})
+		facts := []db.ListMetricFactsRow{{Kind: "demand", Data: data}}
+		for _, reason := range []string{"manual_spec_mismatch", "missing_acceptance_task", "token=abc"} {
+			data, _ = json.Marshal(metricFact{Status: "blocked", Reason: reason})
+			facts = append(facts, db.ListMetricFactsRow{Kind: "state", Data: data}, db.ListMetricFactsRow{Kind: "state", Data: data}, db.ListMetricFactsRow{Kind: "state", Data: []byte(`{"status":"waiting"}`)})
+		}
+		f, e := MetricSnapshot(db.TaskMetricOutbox{Title: tc.title}, facts, "", "https://example.invalid/")
+		if e != nil || f["阻塞原因"] != "验收项无法定位规格×1、验收任务编号缺失×1、其他×1" || (tc.want != "" && f["PMO"] != tc.want) || (tc.want == "" && f["PMO"] != nil) || (f["需求"] != nil) != metricPMO.MatchString(tc.want) {
+			t.Errorf("%s: %v %v", tc.title, f, e)
+		}
+	}
+}
+
+func TestMetricRunReasonScope(t *testing.T) {
+	for _, tc := range []struct {
+		round      int
+		task, want string
+	}{
+		{1, "t", "验收任务编号缺失×1"}, {2, "t", "其他×1"}, {1, "x", "其他×1"},
+	} {
+		var facts []db.ListMetricFactsRow
+		for _, f := range []metricFact{{ID: "t", Run: "r", Round: 1, Reason: "missing_acceptance_task"}, {ID: tc.task, Run: "r", Round: tc.round, Status: "blocked"}} {
+			kind := "run"
+			if f.Status != "" {
+				kind = "demand"
+			}
+			data, _ := json.Marshal(f)
+			facts = append(facts, db.ListMetricFactsRow{Kind: kind, Data: data})
+		}
+		got, err := MetricSnapshot(db.TaskMetricOutbox{}, facts, "", "")
+		if err != nil || got["阻塞原因"] != tc.want {
+			t.Fatal(got, err)
+		}
 	}
 }

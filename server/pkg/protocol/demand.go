@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"regexp"
 )
 
@@ -26,6 +27,10 @@ type Development struct {
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
+	ConfigDigest       string            `json:"config_digest,omitempty"`
+	Interaction        bool              `json:"interaction,omitempty"`
+	ExecutionMode      string            `json:"execution_mode,omitempty"`
+	WorkspaceKey       string            `json:"workspace_key,omitempty"`
 	Opinion            string            `json:"opinion,omitempty"`
 	Decisions          map[string]string `json:"decisions,omitempty"`
 	ConfirmVersion     int               `json:"confirm_version,omitempty"`
@@ -129,27 +134,31 @@ type Analysis struct {
 	FindingsDigest string    `json:"findings_digest,omitempty"`
 }
 type Confirmation struct {
-	Version    int       `json:"version"`
-	Kind       string    `json:"kind"`
-	Next       string    `json:"next,omitempty"`
-	QuestionID string    `json:"question_id,omitempty"`
-	Analysis   *Analysis `json:"analysis,omitempty"`
+	Questions      []agentquestion.Question `json:"questions,omitempty"`
+	QuestionDigest string                   `json:"question_digest,omitempty"`
+	Version        int                      `json:"version"`
+	Kind           string                   `json:"kind"`
+	Next           string                   `json:"next,omitempty"`
+	QuestionID     string                   `json:"question_id,omitempty"`
+	Analysis       *Analysis                `json:"analysis,omitempty"`
 }
 type DirectEvidence struct {
-	Confirmation     *Confirmation     `json:"confirmation,omitempty"`
-	MaterialBasis    *RequirementBasis `json:"material_basis,omitempty"`
-	MaterialQuestion *MaterialQuestion `json:"material_question,omitempty"`
-	MaterialWait     *MaterialWait     `json:"material_wait,omitempty"`
-	FeishuAccount    bool              `json:"feishu_account,omitempty"`
-	MaterialAttempt  string            `json:"material_attempt,omitempty"`
-	Question         string            `json:"question,omitempty"`
-	Review           *ReviewReceipt    `json:"review,omitempty"`
-	Plan             *ManualPlan       `json:"plan,omitempty"`
-	Tree             string            `json:"tree,omitempty"`
-	Diff             string            `json:"diff,omitempty"`
-	Commit           string            `json:"commit,omitempty"`
-	OldIssue         string            `json:"old_issue,omitempty"`
-	OldRun           string            `json:"old_run,omitempty"`
+	ConfigDigest       string            `json:"config_digest,omitempty"`
+	ConstitutionSource string            `json:"constitution_source,omitempty"`
+	Confirmation       *Confirmation     `json:"confirmation,omitempty"`
+	MaterialBasis      *RequirementBasis `json:"material_basis,omitempty"`
+	MaterialQuestion   *MaterialQuestion `json:"material_question,omitempty"`
+	MaterialWait       *MaterialWait     `json:"material_wait,omitempty"`
+	FeishuAccount      bool              `json:"feishu_account,omitempty"`
+	MaterialAttempt    string            `json:"material_attempt,omitempty"`
+	Question           string            `json:"question,omitempty"`
+	Review             *ReviewReceipt    `json:"review,omitempty"`
+	Plan               *ManualPlan       `json:"plan,omitempty"`
+	Tree               string            `json:"tree,omitempty"`
+	Diff               string            `json:"diff,omitempty"`
+	Commit             string            `json:"commit,omitempty"`
+	OldIssue           string            `json:"old_issue,omitempty"`
+	OldRun             string            `json:"old_run,omitempty"`
 }
 
 type GeneralDocs struct {

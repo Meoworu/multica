@@ -16,7 +16,8 @@ const size=v=>v>=1000000?(v/1000000).toFixed(2)+" MB":Math.ceil(v/1000)+" KB";
 const reasons={
   target_changed:t("请切回原目标重试","Restore the original destination"),
   lookup_failed:t("查重失败，暂缓写入","Duplicate check failed, write deferred"),
-  missing_pmo:t("缺少 PMO","Missing PMO"),
+  missing_pmo:t("历史记录，可重试","Legacy record, retry available"),
+  invalid_trace:t("任务标识无效","Invalid task identity"),
   auth:t("认证或权限错误","Check credentials and access"),
   unknown_write:t("未收到成功回执","Unconfirmed write"),
   rate_limited:t("请求过于频繁","Rate limited"),
@@ -27,11 +28,12 @@ const reasons={
 };
 const failure=code=>Object.hasOwn(reasons,code)?reasons[code]:code||"—";
 let page=1,dirty=false,waiting=false,available=0,running=false,expanded="",confirmation=null,offset=0;
+let unavailable="";
 function controls(){
   get("batch").disabled=dirty||waiting||running||!available;
   get("cleanup").disabled=waiting||running;
   text("batch",running?t("上报中…","Sending…"):t("一键上报","Send all")+" ("+available+")");
-  text("draft",dirty?t("请先保存配置再上报","Save changes before sending"):"");
+  text("draft",dirty?t("请先保存配置再上报","Save changes before sending"):running?t("正在上报","Sending"):waiting?t("正在刷新","Refreshing"):available?"":unavailable);
 }
 function ask(op,value=""){
   if(waiting)return;
@@ -42,6 +44,14 @@ function render(q){
   if(!q.total)page=1;
   if((page-1)*20>=q.total && page>1){page=Math.ceil(q.total/20);ask("list",page);return}
   available=q.sendable;running=!!q.progress?.running;
+  unavailable=!fields.url.value.trim()?t("请填写地址","Enter endpoint"):
+    !fields.link.value.trim()?t("请填写表格链接","Enter table link"):
+    !hasKey?t("请填写密钥","Enter API key"):
+    !rangeChoice.disabled?t("请保存上报范围","Save reporting range"):
+    q.reason==="target_changed"?reasons.target_changed:
+    q.sending?t("正在发送，请稍后刷新","Sending, refresh later"):
+    q.historyCount&&!q.total?t("任务在范围外，请包含历史未报任务","Include earlier tasks to send"):
+    q.total?t("请检查配置或切回原目标","Check configuration or restore destination"):t("暂无可上报任务","No tasks available");
   const p=q.progress;
   if(p)text("progress",t("已处理 ","Processed ")+(p.sent+p.retry+p.skipped)+"/"+p.total+
     t(" · 成功 "," · Sent ")+p.sent+t(" · 失败 "," · Failed ")+p.retry+t(" · 跳过 "," · Skipped ")+p.skipped);
@@ -85,7 +95,7 @@ window.queueResult=(op,data,error)=>{
   if(op==="page")op="list";
   if(op!=="poll")waiting=false;
   if(error){
-    if(op==="list"||op==="poll"){available=0;get("cleanup").hidden=true;text("storage","");text("warning","");get("detail").close();get("confirmBox").close();confirmation=null;get("items").replaceChildren();get("grid").hidden=true;}
+    if(op==="list"||op==="poll"){available=0;unavailable=t("请检查访问权限并刷新","Check access and refresh");get("cleanup").hidden=true;text("storage","");text("warning","");get("detail").close();get("confirmBox").close();confirmation=null;get("items").replaceChildren();get("grid").hidden=true;}
     if(op==="batch")running=false;
     text("notice",op==="preview"?t("预览失败，请检查汇总数据冲突或访问权限","Preview unavailable. Check for conflicting data or access changes."):op==="list"?t("无法读取列表，请检查权限或升级本地服务","Queue unavailable. Check access or update local services."):t("操作未完成，请刷新重试","Operation failed. Refresh and retry."));
   }else if(op==="list"||op==="poll"){render(data)}

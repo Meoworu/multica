@@ -27,6 +27,9 @@ type ResourceSquad struct {
 }
 
 // SupportsMaterialConfirmation only trusts an explicit versioned declaration.
+func (s ResourceSquad) SupportsInteraction() bool {
+	return s.SupportsMaterialConfirmation() && slices.Contains(s.RequiredCapabilities, protocol.InteractionCapability)
+}
 func (s ResourceSquad) SupportsMaterialConfirmation() bool {
 	return s.Key == "gflight-international-frontend" && s.MaterialInputVersion == protocol.MaterialsInputVersion && slices.Contains(s.RequiredCapabilities, protocol.MaterialsCapability)
 }

@@ -26,3 +26,14 @@ func TestMaterialResourceCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestInteractionRequiresFrontendMaterials(t *testing.T) {
+	var s ResourceSquad
+	if json.Unmarshal([]byte(`{"key":"gflight-international-frontend","material_input_version":2,"required_capabilities":["materials_confirmation_v2","frontend_interaction_v1"]}`), &s) != nil || !s.SupportsInteraction() {
+		t.Fatal("missing interaction")
+	}
+	s.Key = "general"
+	if s.SupportsInteraction() {
+		t.Fatal("general")
+	}
+}

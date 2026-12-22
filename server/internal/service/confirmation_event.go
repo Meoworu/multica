@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"strings"
 	"time"
 
@@ -54,7 +55,7 @@ func (d *demandRecord) seenConfirmation(ctx context.Context, tx pgx.Tx, key, dig
 
 func (d *demandRecord) acceptConfirmation(ev protocol.DirectEvidence) bool {
 	r := ev.Confirmation
-	if !r.Valid(d.Phase, ev.Question) || ev.Question != "" && !safeDemandText(ev.Question) {
+	if (r != nil && r.Questions != nil && !d.State.Interaction) || !r.Valid(d.Phase, ev.Question) || ev.Question != "" && !safeDemandText(ev.Question) {
 		return false
 	}
 	s := &d.State
@@ -82,6 +83,11 @@ func (d *demandRecord) acceptConfirmation(ev protocol.DirectEvidence) bool {
 			}
 		}
 		if same && r.Kind == "ask" {
+			return false
+		}
+	}
+	if len(r.Questions) > 0 {
+		if r.QuestionID != "" || !safeDemandText(agentquestion.RenderQuestion(agentquestion.Payload{Questions: r.Questions})) {
 			return false
 		}
 	}
@@ -182,6 +188,20 @@ func (d *demandRecord) confirmationAction(ctx context.Context, tx pgx.Tx, op str
 	case "answer":
 		if s.Confirmation.Analysis != nil {
 			return false, ErrDemandConflict
+		}
+		if c := s.Confirmation; len(c.Questions) > 0 {
+			if !s.Interaction || r.QuestionDigest != c.QuestionsDigest(s.Question) || r.QuestionDigest != c.QuestionDigest || r.Note != "" {
+				return false, ErrDemandConflict
+			}
+			payload := agentquestion.Payload{Questions: c.Questions}
+			normalized, err := agentquestion.NormalizeAnswers(payload, r.Answers)
+			if err != nil {
+				return false, ErrDemandInvalid
+			}
+			raw, _ := json.Marshal(normalized)
+			r.Note = agentquestion.RenderAnswer(payload, normalized) + "\n" + string(raw)
+		} else if r.QuestionDigest != "" || r.Answers != nil {
+			return false, ErrDemandInvalid
 		}
 		return d.decide(d.ActorID, r)
 	}

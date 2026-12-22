@@ -567,6 +567,85 @@
       "expected": {
         "material_input_absent": true
       }
+    },
+    {
+      "name": "interaction-shared-document",
+      "input": {
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "squad_kind": "frontend",
+        "requirement_text": "",
+        "sources": [
+          {
+            "id": "tech",
+            "type": "tech-doc",
+            "url": "https://example.feishu.cn/docx/prd"
+          }
+        ],
+        "interaction": true
+      },
+      "basis": {
+        "version": 2,
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "pmo": "FD-7",
+        "source_revision": 1,
+        "materials": [
+          {
+            "source_id": "https://example.feishu.cn/docx/prd",
+            "type": "prd",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "acquisition_state": "ready",
+            "path": "specs/FD-7/materials/shared.md",
+            "sha256": "6f6f6681645e4df8d710555cc7095c88520ea2e09046218174fae61930914b7d"
+          },
+          {
+            "source_id": "tech",
+            "type": "tech-doc",
+            "source": "https://example.feishu.cn/docx/prd",
+            "status": "ready",
+            "acquisition_state": "ready",
+            "path": "specs/FD-7/materials/shared.md",
+            "sha256": "6f6f6681645e4df8d710555cc7095c88520ea2e09046218174fae61930914b7d"
+          }
+        ],
+        "missing": [
+          {
+            "source_id": "ui",
+            "type": "ui",
+            "source": "FD-7",
+            "status": "missing",
+            "reason": "lookup-error",
+            "acquisition_state": "lookup-error"
+          }
+        ],
+        "requirement_text": "",
+        "has_basis": true,
+        "revision": "d0a921f9bf687ae343b4159713ac57e55a323278f33a5b1c3053813c3870f6ae",
+        "basis_digest": "d0a921f9bf687ae343b4159713ac57e55a323278f33a5b1c3053813c3870f6ae"
+      },
+      "approval": {
+        "basis_digest": "d0a921f9bf687ae343b4159713ac57e55a323278f33a5b1c3053813c3870f6ae",
+        "ui_disposition": "unknown",
+        "task_id": "00000000-0000-4000-8000-000000000001",
+        "run_id": "00000000-0000-4000-8000-000000000002",
+        "source_revision": 1,
+        "decision": "confirmed",
+        "actor_id": "owner",
+        "confirmed_at": "2026-01-01T00:00:00Z",
+        "decision_id": "decision",
+        "question_id": "question"
+      },
+      "files": {
+        "specs/FD-7/materials/shared.md": "双角色事实 & 文档"
+      },
+      "expected": {
+        "integrity_valid": true,
+        "approval_valid": true
+      }
     }
   ]
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -177,5 +178,52 @@ func TestFailedGateRetainsQuestion(t *testing.T) {
 				t.Fatal("invalid resolution changed state")
 			}
 		}
+	}
+}
+
+func TestQuestionDigestChangesWithOption(t *testing.T) {
+	a := protocol.Confirmation{}
+	if json.Unmarshal([]byte(`{"questions":[{"id":"a","title":"Choose","options":[{"id":"x","label":"One"},{"id":"y","label":"Two"}]}]}`), &a) != nil {
+		t.Fatal("decode")
+	}
+	first := a.QuestionsDigest("prompt")
+	a.Questions[0].Options[1].Label = "Three"
+	if first == "" || first == a.QuestionsDigest("prompt") {
+		t.Fatal("stale answer could cross versions")
+	}
+}
+
+func TestQuestionAnswerVersionAndCancel(t *testing.T) {
+	q := protocol.Confirmation{}
+	if err := json.Unmarshal([]byte(`{"version":1,"kind":"ask","questions":[{"id":"a","title":"Choose","options":[{"id":"x","label":"One"},{"id":"y","label":"Two"}]}]}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	run := dbid.NewV7()
+	d := demandRecord{Phase: "product", Status: "awaiting_user", RunID: run, ActorID: dbid.NewV7(), State: demandState{Interaction: true, Question: "Pick", QuestionID: "q"}}
+	if !d.acceptConfirmation(protocol.DirectEvidence{Confirmation: &q, Question: "Pick"}) {
+		t.Fatal("valid question rejected")
+	}
+	var r DemandRequest
+	if err := json.Unmarshal([]byte(`{"choice":"answer","question_id":"q","answers":[{"question_id":"a","option_ids":["x"]}]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	r.RunID = util.UUIDToString(run)
+	r.QuestionDigest = q.QuestionsDigest("Reworded")
+	if _, err := d.confirmationAction(t.Context(), nil, "decision", r); !errors.Is(err, ErrDemandConflict) {
+		t.Fatal("stale digest accepted")
+	}
+	r.QuestionDigest = q.QuestionDigest
+	cancelled := d
+	if _, err := cancelled.confirmationAction(t.Context(), nil, "cancel", r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cancelled.confirmationAction(t.Context(), nil, "decision", r); !errors.Is(err, ErrDemandConflict) {
+		t.Fatal("answered cancelled question")
+	}
+	if ok, err := d.confirmationAction(t.Context(), nil, "decision", r); err != nil || !ok || !strings.Contains(d.State.Answer, "One") || !strings.Contains(d.State.Answer, "x") {
+		t.Fatal("missing label or option", err)
+	}
+	if _, err := d.confirmationAction(t.Context(), nil, "cancel", r); !errors.Is(err, ErrDemandConflict) {
+		t.Fatal("cancelled answered question")
 	}
 }

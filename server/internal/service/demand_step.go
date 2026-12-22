@@ -26,12 +26,22 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	var marker struct {
+		Key string `json:"managed_workspace"`
+	}
+	_ = json.Unmarshal(task.Context, &marker)
 	d, err := demandRead(ctx, tx, ws, task.IssueID, true, true)
+	if marker.Key != "" && (err != nil || !d.State.Interaction || d.State.WorkspaceKey != marker.Key || d.WorkflowVersion != "direct") {
+		return nil, ErrDemandConflict
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if d.State.Interaction && (!slices.Contains(capabilities, protocol.InteractionCapability) || !slices.Contains(capabilities, protocol.ConfirmationCapability) || d.CycleID.Valid && d.State.Release == "") {
+		return nil, fmt.Errorf("%w: upgrade daemon or restore frontend_interaction_v1 release", ErrDemandConflict)
 	}
 	if d.State.Materials != nil && (!slices.Contains(capabilities, protocol.MaterialsCapability) || d.State.Materials.Version != protocol.MaterialsInputVersion) {
 		return nil, fmt.Errorf("%w: materials_confirmation_v2 requires an updated execution runtime", ErrDemandConflict)
@@ -93,6 +103,9 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 		if memberHandoff || task.ID == d.TaskID || (source.Valid && source == d.State.LastDirectTask) ||
 			(!source.Valid && handoff && d.Status != "released") {
 			return d.claimDirect(ctx, tx, task, daemonID, slices.Contains(capabilities, protocol.ConfirmationCapability))
+		}
+		if marker.Key != "" {
+			return nil, ErrDemandConflict
 		}
 		if source.Valid {
 			// Before ordinary claims were marked, a task completed before the

@@ -16,7 +16,7 @@ export const materialSourceSchema = z.object({
 });
 
 const itemSchema = z.object({
-  source_id: z.string(),
+  source_id: z.string(), acquisition_state:z.string().optional(),
   type: z.string(),
   source: z.string(),
   status: z.string(),
@@ -27,7 +27,7 @@ const itemSchema = z.object({
 
 export const materialStateSchema = z.object({
   version: z.literal(2),
-  input: z.object({
+  input: z.object({interaction:z.boolean().optional(),
     ...identity,
     pmo: z.string().min(1),
     squad_kind: z.enum(["frontend", "general"]),
@@ -76,7 +76,8 @@ export const materialStateSchema = z.object({
 export type MaterialSource = z.infer<typeof materialSourceSchema>;
 export type MaterialState = z.infer<typeof materialStateSchema>;
 export type MaterialChange = {
-  choice: "confirm_materials" | "supplement_materials" | "recheck_auth" | "resend_auth" | "recheck_ui" | "recheck_conflict";
+  ui_disposition?:"none"|"unknown";
+ choice: "retry_ui"|"confirm_materials" | "supplement_materials" | "recheck_auth" | "resend_auth" | "recheck_ui" | "recheck_conflict";
   question_id: string;
   reply_id: string;
   expected_source_revision: number;

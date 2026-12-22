@@ -203,6 +203,8 @@ type TaskContextForEnv struct {
 	// lists `multica doc` and mention://doc only when it is true, so agents are
 	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
+	// The server enables ordinary question cards only on eligible claims.
+	AgentQuestionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string

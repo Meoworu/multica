@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Demand, DemandInput } from "@multica/core/issues";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
+import { ManualBatch } from "./manual-batch";
 import { ManualReport } from "./manual-report";
 
 export type Manual = NonNullable<Demand["state"]["manual"]>;
@@ -93,18 +94,24 @@ export function DemandApproval({
   const { t } = useT("issues");
   const s = item.state;
   const m = s.manual;
+  const lastReply = useRef<{payload:string;id:string} | null>(null);
   if (!m || !s.head || !s.candidate_tree || !item.run_id) return null;
-  const decide: Decide = (choice, details = {}) =>
+  const decide: Decide = (choice, details = {}) => {
+    const payload = JSON.stringify([item.run_id, item.revision, m.round, m.digest, choice, details]);
+    if (lastReply.current?.payload !== payload) {
+      lastReply.current = { payload, id: crypto.randomUUID() };
+    }
     submit({
       choice,
       ...details,
       head: s.head,
       candidate_tree: s.candidate_tree,
-      reply_id: crypto.randomUUID(),
+      reply_id: lastReply.current.id,
       round: m.round,
       digest: m.digest,
       report_digest: m.report_digest,
     });
+  };
   if (item.status === "blocked" && item.phase !== "deliver") return null;
   switch (m.stage) {
     case "choice":
@@ -177,6 +184,7 @@ export function DemandApproval({
         </div>
       );
     case "path":
+      if(s.interaction)return <ManualBatch key={item.run_id+":"+m.round+":"+m.digest} item={item} session={m} decide={decide}/>;
       return <PathFeedback key={m.pending[0]} session={m} decide={decide} />;
     case "report":
       return (
