@@ -202,8 +202,8 @@ func (h *Handler) ResourceResult(w http.ResponseWriter, r *http.Request) {
 	if req.Code == "git_failed" || req.Code == "source_changed" {
 		result = req.Code
 	}
-	_, err := h.DB.Exec(r.Context(), `WITH ended AS (UPDATE resource_check SET state=$4,candidate=NULL WHERE id=$1 AND workspace_id=$2 AND actor_id=$3 AND state IN ('checking','runtime','pending') RETURNING subscription_id,revision)
-UPDATE resource_subscription s SET check_result=$5,checked_at=now() FROM ended e WHERE s.workspace_id=$2 AND s.id=e.subscription_id AND s.revision=e.revision`, id, ws, user, state, result)
+	_, err := h.DB.Exec(r.Context(), `WITH ended AS (UPDATE resource_check SET state=$4,candidate=NULL WHERE id=$1 AND workspace_id=$2 AND actor_id=$3 AND state IN ('checking','runtime','pending') RETURNING subscription_id,revision,source->>'branch' AS branch)
+UPDATE resource_subscription s SET check_result=$5,checked_at=now() FROM ended e WHERE s.workspace_id=$2 AND s.id=e.subscription_id AND s.revision=e.revision AND s.branch=e.branch`, id, ws, user, state, result)
 	if err != nil {
 		resourceFailure(w, err)
 		return
@@ -310,7 +310,7 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 			resourceFailure(w, err)
 			return
 		}
-		if parseErr == nil && fmt.Sprintf("%x", sha256.Sum256(req.Manifest)) == current.ManifestSha256 && !source.Restore {
+		if parseErr == nil && fmt.Sprintf("%x", sha256.Sum256(req.Manifest)) == current.ManifestSha256 && source.Branch == s.Branch && !source.Restore {
 			response := resourceResponse{"state": "unchanged", "subscription_id": sid}
 			if err = finishCheck(ctx, tx, ws, id, req.Commit, response); err != nil {
 				resourceFailure(w, err)
@@ -363,6 +363,9 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 			if s.ID.Valid {
 				response["subscription_id"] = s.ID
 				response["revision"] = s.Revision
+				if source.Branch != s.Branch {
+					response["branch"] = source.Branch
+				}
 			}
 			_, err = tx.Exec(ctx, `UPDATE resource_check SET state='runtime',candidate=$3,result=$4,candidate_commit=$5,manifest_sha256=$6 WHERE workspace_id=$1 AND id=$2`, ws, id, req, response, req.Commit, req.Digest)
 			if err == nil {

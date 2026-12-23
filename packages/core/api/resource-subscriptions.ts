@@ -19,6 +19,7 @@ const operation = z.object({
   subscription_id: id.optional(),
   revision: revision.optional(),
   candidate_id: id.optional(),
+  branch: id.optional().catch(undefined),
   git_commit: z.string().optional(),
   manifest_sha256: z.string().optional(),
   runtimes: z.array(z.object({ id, name: text })).catch([]),

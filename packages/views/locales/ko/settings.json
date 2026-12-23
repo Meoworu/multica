@@ -21,6 +21,7 @@
     "title": "리소스 팩",
     "add": "Git 저장소 추가",
     "repository": "저장소",
+    "switch_branch": "브랜치 전환",
     "branch": "브랜치",
     "directory": "팩 디렉터리",
     "trust": "이 출처를 신뢰하고 Git 접근 허용",

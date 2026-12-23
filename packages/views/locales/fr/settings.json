@@ -21,6 +21,7 @@
     "title": "Packs de ressources",
     "add": "Ajouter un dépôt Git",
     "repository": "Dépôt",
+    "switch_branch": "Changer de branche",
     "branch": "Branche",
     "directory": "Dossier du pack",
     "trust": "Je fais confiance à cette source et autorise l’accès à Git",

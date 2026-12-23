@@ -21,6 +21,7 @@
     "title": "資源包管理",
     "add": "新增 Git 存放庫",
     "repository": "存放庫網址",
+    "switch_branch": "切換分支",
     "branch": "分支",
     "directory": "資源包目錄",
     "trust": "我信任此來源並允許存取 Git 存放庫",

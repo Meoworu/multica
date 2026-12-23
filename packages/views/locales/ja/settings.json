@@ -21,6 +21,7 @@
     "title": "リソースパック",
     "add": "Git リポジトリを追加",
     "repository": "リポジトリ",
+    "switch_branch": "ブランチを切り替える",
     "branch": "ブランチ",
     "directory": "パックのディレクトリ",
     "trust": "この提供元を信頼し、Git へのアクセスを許可する",

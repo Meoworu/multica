@@ -36,6 +36,8 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
   const { t } = useT("settings");
   const access = useQuery(resourceAccessOptions(host, wsId));
   const list = useQuery(resourceSubscriptionsOptions(wsId));
+  const [switching, setSwitching] = useState<ResourceSubscription | null>(null);
+  const [branch, setBranch] = useState("");
   const [removing, setRemoving] = useState<ResourceSubscription | null>(null);
   const [adding, setAdding] = useState(false);
   const [trusted, setTrusted] = useState(false);
@@ -58,6 +60,7 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
   }
   const fail = () => toast.error(t(($) => $.resources.failed));
   const command = useResourceMutation(host, wsId, (result, input) => {
+    if (input.action === "check" && input.branch && result.state !== "failed") setSwitching(null);
     switch (result.state) {
       case "pending":
         setAdding(false);
@@ -140,11 +143,38 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
       ) : list.data.map((item) => (
         <SubscriptionCard
           key={item.id} item={item} wsId={wsId} enabled={Boolean(access.data)} busy={command.isPending}
+          onSwitch={() => { setSwitching(item); setBranch(item.branch); }}
           onCheck={() => command.mutate({ action: "check", subscription_id: item.id, revision: item.revision })}
           onToggle={(value) => command.mutate({ action: "toggle", subscription_id: item.id, revision: item.revision, auto_update: value })}
           onReview={showCandidate} onRemove={() => setRemoving(item)}
         />
       ))}
+      <Dialog open={Boolean(switching)} onOpenChange={(open) => {
+        if (!open && !command.isPending) setSwitching(null);
+      }}>
+        <DialogContent>
+          <DialogTitle>{t(($) => $.resources.switch_branch)}</DialogTitle>
+          {switching && (
+            <form className="space-y-4" onSubmit={(event) => {
+              event.preventDefault();
+              if (!branch.trim() || branch.trim() === switching.branch || command.isPending || !access.data) return;
+              command.mutate({ action: "check", subscription_id: switching.id, revision: switching.revision, branch: branch.trim() });
+            }}>
+              <p className="break-all">{switching.repository} · {switching.branch} · {switching.directory}</p>
+              <label className="block space-y-1">
+                {t(($) => $.resources.branch)}
+                <Input required autoComplete="off" disabled={command.isPending} value={branch} onChange={(event) => setBranch(event.target.value)} />
+              </label>
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={command.isPending} onClick={() => setSwitching(null)}>{t(($) => $.resources.cancel)}</Button>
+                <Button type="submit" disabled={command.isPending || !access.data || !branch.trim() || branch.trim() === switching.branch}>
+                  {command.isPending ? t(($) => $.resources.checking) : t(($) => $.resources.preview)}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog open={Boolean(removing)} onOpenChange={(open) => {
         if (!open && !command.isPending) setRemoving(null);
       }}>
@@ -167,9 +197,15 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
           <ul className="space-y-1 break-all">
             {preview?.changes.map((change) => <li key={change}>{change}</li>)}
           </ul>
-          <p className="text-muted-foreground">{t(($) => $.resources.keep_hint)}</p>
+          {!preview?.branch && <p className="text-muted-foreground">{t(($) => $.resources.keep_hint)}</p>}
           <DialogFooter>
-            <Button variant="outline" disabled={command.isPending} onClick={() => confirm("keep")}>{t(($) => $.resources.keep)}</Button>
+            {preview?.branch ? (
+              <Button variant="outline" disabled={command.isPending} onClick={() => {
+                if (preview.operation_id) command.mutate({ action: "cancel", operation_id: preview.operation_id, subscription_id: preview.subscription_id });
+              }}>{t(($) => $.resources.cancel)}</Button>
+            ) : (
+              <Button variant="outline" disabled={command.isPending} onClick={() => confirm("keep")}>{t(($) => $.resources.keep)}</Button>
+            )}
             <Button disabled={command.isPending || !access.data} onClick={() => confirm("apply")}>{t(($) => $.resources.apply)}</Button>
           </DialogFooter>
         </DialogContent>
@@ -257,13 +293,14 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
   );
 }
 
-function SubscriptionCard({ wsId, item, enabled, busy, onCheck, onToggle, onReview, onRemove }: {
+function SubscriptionCard({ wsId, item, enabled, busy, onCheck, onSwitch, onToggle, onReview, onRemove }: {
   wsId: string;
   item: ResourceSubscription;
   enabled: boolean;
   busy: boolean;
   onRemove: () => void;
   onCheck: () => void;
+  onSwitch: () => void;
   onToggle: (value: boolean) => void;
   onReview: (value: ResourceOperation) => void;
 }) {
@@ -308,6 +345,7 @@ function SubscriptionCard({ wsId, item, enabled, busy, onCheck, onToggle, onRevi
             </Button>
           )}
           <Button variant="outline" size="sm" disabled={busy || !enabled || !item.authorized} onClick={onCheck}>{t(($) => $.resources.check)}</Button>
+          <Button variant="outline" size="sm" disabled={busy || !enabled || !item.authorized} onClick={onSwitch}>{t(($) => $.resources.switch_branch)}</Button>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{t(($) => $.resources.details)}</Button>
           <Button size="sm" variant="ghost" disabled={busy || !item.authorized} onClick={onRemove}>{t(($) => $.resources.remove)}</Button>
         </div>

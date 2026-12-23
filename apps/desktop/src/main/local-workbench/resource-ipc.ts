@@ -16,7 +16,7 @@ const subscription = { workspace_id: id, subscription_id: id, revision };
 const sourceFields = { repository: z.string(), branch: z.string(), directory: z.string() };
 const card = z.object({
   ...sourceFields, id, revision, authorized: z.boolean(), auto_update: z.boolean().optional(),
-  pending: candidate.nullish(),
+  pending: candidate.extend({ branch: z.string().min(1).optional() }).nullish(),
 });
 const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status"), workspace_id: id }).strict(),
@@ -26,7 +26,7 @@ const command = z.discriminatedUnion("action", [
   }).strict(),
   candidate.extend({ action: z.literal("resume"), workspace_id: id, runtime_id: id, subscription_id: id.optional() }).strict(),
   z.object({ action: z.literal("cancel"), workspace_id: id, operation_id: id, subscription_id: id.optional() }).strict(),
-  z.object({ action: z.literal("check"), ...subscription }).strict(),
+  z.object({ action: z.literal("check"), ...subscription, branch: z.string().min(1).optional() }).strict(),
   z.object({ action: z.literal("remove"), ...subscription }).strict(),
   z.object({ action: z.literal("toggle"), ...subscription, auto_update: z.boolean() }).strict(),
   candidate.extend({ action: z.literal("decision"), ...subscription, decision: z.enum(["apply", "keep"]) }).strict(),
@@ -56,7 +56,7 @@ const endpoint = "/api/local/resource-subscriptions";
 export class ResourceIPC {
   private pending = new Map<string, Pending>();
   private controller = new AbortController();
-  private checks = new Map<string, { controller: AbortController; result: Promise<Reply> }>();
+  private checks = new Map<string, { branch?: string; controller: AbortController; result: Promise<Reply> }>();
   private scheduler?: ResourceScheduler;
 
   constructor(
@@ -144,12 +144,16 @@ export class ResourceIPC {
     return reply;
   }
 
-  private async fetch(workspace: string, signal: AbortSignal, body: object, install?: ResourceSource) {
+  private async fetch(workspace: string, signal: AbortSignal, body: { branch?: string } & Record<string, unknown>, install?: ResourceSource) {
     const prepared = await this.send(workspace, signal, "prepare", body);
     if (prepared.state !== "prepared" || !prepared.operation_id) return prepared;
     const source = install ?? normalizeResourceSource(z.object(sourceFields).parse(prepared));
     const operation_id = prepared.operation_id;
     if (!this.downloads() || signal.aborted) return stale();
+    if (body.branch && body.branch !== source.branch) {
+      await this.stop(workspace, signal, operation_id, "source_changed");
+      return stale();
+    }
     let pack;
     try { pack = await readGitPackage(source, signal); }
     catch {
@@ -164,15 +168,15 @@ export class ResourceIPC {
     const { workspace_id, subscription_id, revision } = input;
     const key = workspace_id + "/" + subscription_id;
     const running = this.checks.get(key);
-    if (running) return running.result;
+    if (running) return running.branch === input.branch ? running.result : Promise.resolve(stale());
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.controller.signal]);
-    const result = this.fetch(workspace_id, signal, { subscription_id, revision, automatic })
+    const result = this.fetch(workspace_id, signal, { subscription_id, revision, automatic, branch: input.branch })
       .catch(() => failed("internal", "Resource operation unavailable"))
       .finally(() => {
         if (this.checks.get(key)?.controller === controller) this.checks.delete(key);
       });
-    this.checks.set(key, { controller, result });
+    this.checks.set(key, { branch: input.branch, controller, result });
     return result;
   }
 
@@ -186,7 +190,7 @@ export class ResourceIPC {
       const current = card.parse(await this.get(endpoint + "/" + sub, ws));
       if (current.id !== sub || !current.authorized || !current.pending ||
           (input.action === "decision" && input.revision !== current.revision)) return stale();
-      entry = { workspace: ws, source: normalizeResourceSource(current), candidate: current.pending };
+      entry = { workspace: ws, source: normalizeResourceSource({ ...current, branch: current.pending.branch ?? current.branch }), candidate: current.pending };
     }
     if (!entry || entry.workspace !== ws || operation_id !== entry.candidate.operation_id ||
         candidate_id !== entry.candidate.candidate_id || git_commit !== entry.candidate.git_commit ||
@@ -200,7 +204,7 @@ export class ResourceIPC {
       if (head !== git_commit) {
         await this.stop(ws, signal, operation_id, "source_changed");
         if (input.action === "decision" && !entry.restoreId && !signal.aborted) {
-          return this.check({ action: "check", workspace_id: ws, subscription_id: input.subscription_id, revision: input.revision }, false);
+          return this.check({ action: "check", workspace_id: ws, subscription_id: input.subscription_id, revision: input.revision, branch: entry.source.branch }, false);
         }
         return stale();
       }

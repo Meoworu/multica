@@ -21,6 +21,7 @@
     "title": "Paquetes de recursos",
     "add": "Añadir repositorio de Git",
     "repository": "Repositorio",
+    "switch_branch": "Cambiar de rama",
     "branch": "Rama",
     "directory": "Directorio del paquete",
     "trust": "Confío en este origen y permito el acceso a Git",

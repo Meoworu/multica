@@ -14,7 +14,8 @@ type ResourceCommand =
   | { action: "install"; repository: string; branch: string; directory: string; trust: true; auto_update: boolean }
   | { action: "resume"; subscription_id?: string; operation_id: string; candidate_id: string; git_commit: string; manifest_sha256: string; runtime_id: string }
   | { action: "cancel"; operation_id: string; subscription_id?: string }
-  | (SubscriptionRef & { action: "check" | "remove" })
+  | (SubscriptionRef & { action: "check"; branch?: string })
+  | (SubscriptionRef & { action: "remove" })
   | (SubscriptionRef & { action: "toggle"; auto_update: boolean })
   | (SubscriptionRef & {
       action: "decision"; decision: "apply" | "keep"; candidate_id: string;

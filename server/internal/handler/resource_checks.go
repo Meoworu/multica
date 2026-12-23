@@ -27,7 +27,24 @@ func (h *Handler) prepareUpdate(w http.ResponseWriter, r *http.Request, ws, user
 		resourceFailure(w, err)
 		return
 	}
-	req.ResourceSource = service.ResourceSource{Repository: s.Repository, Branch: s.Branch, Directory: s.Directory}
+	target := service.ResourceSource{Repository: s.Repository, Branch: s.Branch, Directory: s.Directory}
+	if req.Branch != "" && req.Branch != s.Branch {
+		target.Branch = req.Branch
+		if _, err := service.NormalizeResourceSource(target); err != nil || req.Automatic || restore {
+			writeResourceError(w, 422, "invalid_source")
+			return
+		}
+		var duplicate bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM resource_subscription WHERE workspace_id=$1 AND repository=$2 AND branch=$3 AND directory=$4)`, ws, s.Repository, target.Branch, s.Directory).Scan(&duplicate); err != nil {
+			resourceFailure(w, err)
+			return
+		}
+		if duplicate {
+			writeResourceError(w, 409, "conflict")
+			return
+		}
+	}
+	req.ResourceSource = target
 	req.Runtime = uuidToString(s.RuntimeID)
 	req.Restore = restore
 	if !restore {
@@ -56,7 +73,7 @@ func (h *Handler) prepareUpdate(w http.ResponseWriter, r *http.Request, ws, user
 		resourceFailure(w, err)
 		return
 	}
-	writeJSON(w, 200, resourceResponse{"state": "prepared", "operation_id": op, "subscription_id": id, "revision": s.Revision, "repository": s.Repository, "branch": s.Branch, "directory": s.Directory})
+	writeJSON(w, 200, resourceResponse{"state": "prepared", "operation_id": op, "subscription_id": id, "revision": s.Revision, "repository": s.Repository, "branch": target.Branch, "directory": s.Directory})
 }
 
 func (h *Handler) ChangeResourceSubscription(w http.ResponseWriter, r *http.Request) {
@@ -113,9 +130,9 @@ func (h *Handler) publishResourceCheck(ws, user pgtype.UUID) {
 
 func finishCheck(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, commit string, result resourceResponse) error {
 	_, err := tx.Exec(ctx, `WITH finished AS (
- UPDATE resource_check SET state=$3,result=$4,candidate=NULL WHERE workspace_id=$1 AND id=$2 RETURNING subscription_id,revision)
+ UPDATE resource_check SET state=$3,result=$4,candidate=NULL WHERE workspace_id=$1 AND id=$2 RETURNING subscription_id,revision,source->>'branch' AS branch)
  UPDATE resource_subscription s SET check_result=COALESCE($4::jsonb->>'code',$3),checked_at=now(),observed_commit=COALESCE(NULLIF($5,''),s.observed_commit)
- FROM finished WHERE s.workspace_id=$1 AND s.id=finished.subscription_id AND s.revision=finished.revision`, ws, id, result["state"], result, commit)
+ FROM finished WHERE s.workspace_id=$1 AND s.id=finished.subscription_id AND s.revision=finished.revision AND s.branch=finished.branch`, ws, id, result["state"], result, commit)
 	if err != nil {
 		return err
 	}

@@ -165,3 +165,39 @@ it("checks only the current admin's grants on background startup", async () => {
     expect(JSON.parse(request.mock.calls[2][1]!.body!)).toEqual({ automatic: true, subscription_id: subscription, revision: 1 });
   } finally { ipc.dispose(); }
 });
+
+it("checks the selected branch again when applying a saved switch after restart", async () => {
+  const branch = "release/test";
+  const preview = { ...pending, branch };
+  request.mockResolvedValueOnce(Response.json({ ...prepared, branch })).mockResolvedValueOnce(Response.json(preview));
+  await expect(setup().ipc.invoke({ action: "check", ...target, branch })).resolves.toMatchObject(preview);
+  expect(JSON.parse(request.mock.calls[0][1]!.body!)).toMatchObject({ branch, automatic: false });
+  expect(readGitPackage).toHaveBeenCalledWith(expect.objectContaining({ branch }), expect.anything());
+  request.mockResolvedValueOnce(Response.json({ ...detail, pending: preview })).mockResolvedValueOnce(Response.json({ state: "applied" }));
+  await expect(setup().ipc.invoke({ action: "decision", ...target, ...candidate, decision: "apply" })).resolves.toMatchObject({ state: "applied" });
+  expect(readGitHead).toHaveBeenCalledWith(expect.objectContaining({ branch }), expect.anything());
+});
+
+it("does not read the previous branch when the server ignores a switch", async () => {
+  const { ipc } = setup();
+  request.mockResolvedValueOnce(Response.json(prepared));
+  await expect(ipc.invoke({ action: "check", ...target, branch: "release/test" })).resolves.toMatchObject({ state: "failed" });
+  expect(readGitPackage).not.toHaveBeenCalled();
+  expect(request.mock.calls.at(-1)?.[0]).toMatch(/\/result$/);
+});
+
+it("refreshes the selected branch instead of applying a stale switch when its head moves", async () => {
+  const { ipc } = setup();
+  const branch = "release/test";
+  const next = "d".repeat(40);
+  vi.mocked(readGitHead).mockResolvedValueOnce(next);
+  vi.mocked(readGitPackage).mockResolvedValueOnce({ ...pack, git_commit: next });
+  request.mockResolvedValueOnce(Response.json({ ...detail, pending: { ...pending, branch } }))
+    .mockResolvedValueOnce(Response.json({ state: "failed" }))
+    .mockResolvedValueOnce(Response.json({ ...prepared, branch }))
+    .mockResolvedValueOnce(Response.json({ ...pending, branch, git_commit: next }));
+  await expect(ipc.invoke({ action: "decision", ...target, ...candidate, decision: "apply" }))
+    .resolves.toMatchObject({ state: "pending", branch, git_commit: next });
+  expect(JSON.parse(request.mock.calls[2][1]!.body!)).toMatchObject({ branch, automatic: false });
+  expect(request.mock.calls.some(([url]) => url.endsWith("/decision"))).toBe(false);
+});

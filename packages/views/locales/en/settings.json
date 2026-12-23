@@ -21,6 +21,7 @@
     "title": "Resource packs",
     "add": "Add Git repository",
     "repository": "Repository",
+    "switch_branch": "Switch branch",
     "branch": "Branch",
     "directory": "Pack directory",
     "trust": "I trust this source and allow Git access",

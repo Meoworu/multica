@@ -40,6 +40,13 @@ describe("resource subscription responses", () => {
     expect(parseResourceSubscription({ ...card, workflow_roles: { flow: [null] } })?.workflow_roles).toEqual({});
   });
 
+  it("retains the target branch separately from the current subscription", () => {
+    const detail = parseResourceSubscription({ ...card, pending: { ...pending, branch: "release/test" } });
+    expect(detail?.branch).toBe("main");
+    expect(detail?.pending?.branch).toBe("release/test");
+    expect(parseResourceOperation({ ...pending, branch: 42 }).branch).toBeUndefined();
+  });
+
   it("rejects malformed identities and revisions", () => {
     for (const data of [null, {}, { ...card, id: "" }, { ...card, revision: 1.5 }]) {
       expect(parseResourceSubscription(data)).toBeNull();

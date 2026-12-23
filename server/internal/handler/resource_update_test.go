@@ -85,3 +85,72 @@ func TestResourceKeepAndManualCheck(t *testing.T) {
 		t.Fatal("manual update changed the switch")
 	}
 }
+
+func TestResourceSwitchBranch(t *testing.T) {
+	for _, variant := range []resourcetest.Variant{resourcetest.Multi, resourcetest.ScriptUpdate} {
+		ws, id := installResourceFixture(t)
+		prepare := func(branch string, automatic bool, status int) map[string]any {
+			return resourceInstallPost(t, ws, "prepare", map[string]any{"subscription_id": id, "revision": 1, "branch": branch, "automatic": automatic}, status)
+		}
+		prepare("../bad", false, 422)
+		prepare("release/test", true, 422)
+		op := prepare("release/test", false, 200)
+		if op["branch"] != "release/test" {
+			t.Fatal(op)
+		}
+		body := resourceInstallCandidate(op["operation_id"], resourcetest.Build(variant))
+		body["git_commit"] = strings.Repeat("c", 40)
+		pending := resourceInstallPost(t, ws, "evaluate", body, 200)
+		if pending["state"] != "pending" || pending["branch"] != "release/test" || dbfx.Count(t, "SELECT count(*) FROM resource_subscription WHERE workspace_id=$1 AND id=$2 AND branch='main' AND revision=1", ws, id) != 1 {
+			t.Fatal(pending)
+		}
+		pending["decision"] = "apply"
+		if got := resourceInstallPost(t, ws, "evaluate", pending, 200); got["state"] != "applied" {
+			t.Fatal(got)
+		}
+		if dbfx.Count(t, "SELECT count(*) FROM resource_subscription s JOIN resource_install i ON i.id=s.current_install_id WHERE s.workspace_id=$1 AND s.id=$2 AND s.branch='release/test' AND s.auto_update AND s.revision=2 AND i.git_commit=$3", ws, id, body["git_commit"]) != 1 {
+			t.Fatal("branch and install did not switch together")
+		}
+		next := resourceInstallPost(t, ws, "prepare", map[string]any{"subscription_id": id, "revision": 2, "automatic": true}, 200)
+		if next["branch"] != "release/test" {
+			t.Fatal(next)
+		}
+	}
+}
+
+func TestResourceSwitchKeepsOriginalSubscription(t *testing.T) {
+	for _, outcome := range []string{"git_failed", "cancelled", "invalid_package", "keep"} {
+		t.Run(outcome, func(t *testing.T) {
+			ws, id := installResourceFixture(t)
+			op := resourceInstallPost(t, ws, "prepare", map[string]any{"subscription_id": id, "revision": 1, "branch": "release/test"}, 200)
+			candidate := resourceInstallCandidate(op["operation_id"], resourcetest.Build(resourcetest.ScriptUpdate))
+			candidate["git_commit"] = strings.Repeat("b", 40)
+			switch outcome {
+			case "invalid_package":
+				candidate["manifest"] = []byte("invalid")
+				resourceInstallPost(t, ws, "evaluate", candidate, 422)
+			case "keep":
+				pending := resourceInstallPost(t, ws, "evaluate", candidate, 200)
+				pending["decision"] = "keep"
+				resourceInstallPost(t, ws, "evaluate", pending, 200)
+			default:
+				if outcome == "cancelled" {
+					resourceInstallPost(t, ws, "evaluate", candidate, 200)
+				}
+				r := newRequest("POST", resourceTestRoute+"/result", map[string]any{"operation_id": op["operation_id"], "code": outcome})
+				r.Header.Set("X-Workspace-ID", ws)
+				w := httptest.NewRecorder()
+				testHandler.ResourceResult(w, r)
+				if w.Code != 200 {
+					t.Fatal(w.Body.String())
+				}
+			}
+			if dbfx.Count(t, `SELECT count(*) FROM resource_subscription WHERE workspace_id=$1 AND id=$2 AND branch='main' AND auto_update AND revision=1 AND check_result='installed' AND observed_commit=$3`, ws, id, strings.Repeat("a", 40)) != 1 {
+				t.Fatal("attempted switch changed the active subscription")
+			}
+			if dbfx.Count(t, `SELECT count(*) FROM resource_check WHERE workspace_id=$1 AND id=$2 AND state IN ('checking','runtime','pending')`, ws, op["operation_id"]) != 0 {
+				t.Fatal("abandoned switch still blocks checks")
+			}
+		})
+	}
+}

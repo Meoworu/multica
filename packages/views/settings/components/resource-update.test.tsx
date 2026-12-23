@@ -61,3 +61,22 @@ describe("Resource updates", () => {
     await waitFor(() => expect(feedback.error).toHaveBeenCalledTimes(2));
   });
 });
+
+it("previews a different branch and cancels without pausing automatic updates", async () => {
+  invoke.mockResolvedValueOnce({ ...pending, branch: "release/test", changes: ["Git · main → release/test"] })
+    .mockResolvedValueOnce({ state: "cancelled" });
+  mountResourceTab(invoke);
+  fireEvent.click(await screen.findByRole("button", { name: "Switch branch" }));
+  const review = await screen.findByRole("button", { name: "Review changes" });
+  expect(review).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Branch" }), { target: { value: "release/test" } });
+  fireEvent.click(review);
+  expect(await screen.findByText("Git · main → release/test")).toBeInTheDocument();
+  expect(invoke).toHaveBeenLastCalledWith({
+    action: "check", workspace_id: "ws-1", subscription_id: "pack", revision: 1, branch: "release/test",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith({
+    action: "cancel", workspace_id: "ws-1", subscription_id: "pack", operation_id: pending.operation_id,
+  }));
+});

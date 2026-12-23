@@ -20,6 +20,12 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		resourceFailure(w, err)
 		return
 	}
+	if source.Branch != s.Branch {
+		if current.ManifestSha256 == req.Digest {
+			diff = nil
+		}
+		diff = append([]string{"Git · " + s.Branch + " → " + source.Branch}, diff...)
+	}
 	local, err := service.ReadLocalResources(ctx, tx, s.WorkspaceID, current, p)
 	if err != nil {
 		var binding service.ResourceBindingError
@@ -55,6 +61,9 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 	if confirm && req.Decision == "" {
 		req.Candidate = uuid.NewString()
 		response := resourceResponse{"state": "pending", "operation_id": op, "subscription_id": s.ID, "revision": s.Revision, "candidate_id": req.Candidate, "manifest_sha256": req.Digest, "git_commit": req.Commit, "changes": diff}
+		if source.Branch != s.Branch {
+			response["branch"] = source.Branch
+		}
 		_, err = tx.Exec(ctx, `UPDATE resource_check SET state='pending',source=$7,candidate=$3,result=$4,candidate_commit=$5,manifest_sha256=$6 WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, op, req, response, req.Commit, req.Digest, source)
 		if err == nil {
 			err = tx.Commit(ctx)
@@ -68,7 +77,10 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		return
 	}
 	response := resourceResponse{"state": "applied", "subscription_id": s.ID, "revision": s.Revision + 1}
-	if req.Decision == "keep" {
+	if req.Decision == "keep" && source.Branch != s.Branch {
+		// Clients that only know the update preview send keep instead of cancel.
+		response = resourceResponse{"state": "cancelled", "subscription_id": s.ID, "revision": s.Revision}
+	} else if req.Decision == "keep" {
 		_, err = tx.Exec(ctx, `UPDATE resource_subscription SET revision=revision+1,auto_update=false,authorized_by=$3,removed_at=NULL,checked_at=now(),check_result='idle' WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, s.ID, user)
 	} else {
 		var objects []service.ResourceObject
@@ -78,7 +90,7 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 			err = service.RecordResourceInstall(ctx, tx, s.WorkspaceID, s.ID, install, req.Commit, req.Manifest, p, objects, upstream)
 		}
 		if err == nil {
-			_, err = tx.Exec(ctx, `UPDATE resource_subscription SET revision=revision+1,current_install_id=$3,authorized_by=$4,removed_at=NULL,auto_update=$5,runtime_id=$6,observed_commit=$7,checked_at=now(),check_result='applied' WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, s.ID, install, user, source.Auto, rt.ID, req.Commit)
+			_, err = tx.Exec(ctx, `UPDATE resource_subscription SET revision=revision+1,branch=$8,current_install_id=$3,authorized_by=$4,removed_at=NULL,auto_update=$5,runtime_id=$6,observed_commit=$7,checked_at=now(),check_result='applied' WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, s.ID, install, user, source.Auto, rt.ID, req.Commit, source.Branch)
 		}
 	}
 	if err == nil {

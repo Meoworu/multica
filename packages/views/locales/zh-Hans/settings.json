@@ -21,6 +21,7 @@
     "title": "资源包管理",
     "add": "添加 Git 仓库",
     "repository": "仓库地址",
+    "switch_branch": "切换分支",
     "branch": "分支",
     "directory": "资源包目录",
     "trust": "我信任此来源并允许访问 Git 仓库",
