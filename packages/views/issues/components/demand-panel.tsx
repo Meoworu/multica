@@ -160,7 +160,7 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
               </details>
             )}
             {d.phase==="preparation" && <p role="status">{preparationMessage(d.blocked_reason || "", d.status)}</p>}
-            {d.status === "blocked" && d.state.interaction && <p>{t($ => $.demand.workspaceRecovery)}</p>}
+            {d.status === "blocked" && d.state.interaction && <p>{d.blocked_reason === "platform_configuration_changed" ? t($ => $.demand.configRecovery) : t($ => $.demand.workspaceRecovery)}</p>}
             {allowed && d.state.manual && d.state.config_digest && (
               <details>
                 <summary>{t($ => $.demand.deliveryPreview)} · {d.branch}</summary>

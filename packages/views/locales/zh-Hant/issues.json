@@ -7,6 +7,8 @@
     "checkDirectory": "請檢查專案的本機目錄，或修改開發目標並選擇目錄。",
     "checkDispatch": "分支已就緒。請檢查負責人、成員權限與前端資源後繼續。",
     "preparingBranch": "等待本機裝置準備分支",
+    "blockHandled": "這次阻塞已處理",
+    "configRecovery": "請檢查 .gitignore 和 .specify/memory/constitution.md 是否有意外變更。首次產生的專案規範可以保留，直接恢復。",
     "workspaceRecovery": "請核對工作目錄、分支和本機變更，修復上述問題後繼續原任務。",
     "deliveryPreview": "本機交付預覽",
     "policyLocal": "包含工作樹中的既有檔案",

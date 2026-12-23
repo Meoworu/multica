@@ -7,6 +7,8 @@
     "checkDirectory": "Vérifiez le répertoire du projet ou modifiez la cible pour en choisir un.",
     "checkDispatch": "Branche prête. Vérifiez le responsable, les droits et les ressources frontend avant de reprendre.",
     "preparingBranch": "Préparation de la branche locale en attente",
+    "blockHandled": "Ce blocage n’est plus actif.",
+    "configRecovery": "Vérifiez les changements inattendus dans .gitignore et .specify/memory/constitution.md. Conservez les nouvelles règles et reprenez.",
     "workspaceRecovery": "Vérifiez le dossier, la branche et les modifications locales. Corrigez le problème puis reprenez cette tâche.",
     "deliveryPreview": "Aperçu de la livraison locale",
     "policyLocal": "Fichier local existant inclus",

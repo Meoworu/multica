@@ -187,6 +187,7 @@ func (s *TaskService) RetryExecution(ctx context.Context, i db.Issue, id, actor 
 	if err != nil {
 		return err
 	}
+	d.State.RecoverWrites = d.canRecoverWrites()
 	d.Status = "preparing"
 	d.BlockedReason = ""
 	if err = d.save(ctx, tx); err != nil {

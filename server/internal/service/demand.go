@@ -264,6 +264,17 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 			return nil, e
 		}
 	}
+	// Older confirmation cards collapsed known daemon errors into a generic
+	// code. Recover only allowlisted reasons, without rewriting the receipt.
+	if d.WorkflowVersion == "direct" && d.Status == "blocked" && d.BlockedReason == "execution_failed" && d.State.LastDirectTask.Valid && len(viewer) > 0 && viewer[0] == d.ActorID {
+		task, err := db.New(tx).GetAgentTask(ctx, d.State.LastDirectTask)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if task.IssueID == issue && task.Status == "failed" {
+			d.BlockedReason = confirmationReason(task.Error.String)
+		}
+	}
 	// A lost daemon reply may leave a finished task attached. A retry
 	// rechecks the approved commit against the actual local history.
 	if d.WorkflowVersion == "direct" && d.TaskID.Valid {

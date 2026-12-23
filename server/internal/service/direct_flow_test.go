@@ -1029,7 +1029,7 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("lost waiting owner")
 					}
 					var count int
-					if err := tx.QueryRow(ctx, `SELECT count(*) FROM comment WHERE workspace_id=$1 AND issue_id=$2 AND source_task_id=$3 AND content LIKE '%demand-question%'`, ws, issueID, d.State.LastDirectTask).Scan(&count); err != nil || count != 1 {
+					if err := tx.QueryRow(ctx, `SELECT count(*) FROM comment WHERE workspace_id=$1 AND issue_id=$2 AND source_task_id=$3 AND content LIKE '%mention://member/%' AND content LIKE '%demand-question%'`, ws, issueID, d.State.LastDirectTask).Scan(&count); err != nil || count != 1 {
 						t.Fatal("missing or duplicate notice", err, count)
 					}
 					i, err := q.GetIssue(ctx, issueID)
@@ -1106,6 +1106,13 @@ func TestDirectFlow(t *testing.T) {
 				}
 				if !squadMode {
 					failure(writer, "member_failed")
+					exec("SAVEPOINT legacy_reason")
+					exec("UPDATE demand_workspace SET blocked_reason='execution_failed' WHERE id=$1", read().ID)
+					exec("UPDATE agent_task_queue SET error='platform_configuration_changed' WHERE id=$1", read().State.LastDirectTask)
+					if view, err := svc.GetDemand(ctx, ws, issueID, actor); err != nil || !strings.Contains(string(view), `"blocked_reason":"platform_configuration_changed"`) {
+						t.Fatal("legacy diagnostic missing", err)
+					}
+					exec("ROLLBACK TO SAVEPOINT legacy_reason")
 					writer = resume("")
 					if !writer.RecoverWrites || writer.PreviousTree != tree || writer.Approval != nil {
 						t.Fatal(writer)

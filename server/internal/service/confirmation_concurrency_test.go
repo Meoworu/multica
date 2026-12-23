@@ -231,50 +231,58 @@ func TestQuestionAnswerVersionAndCancel(t *testing.T) {
 
 func TestQuestionConcurrentExecutionRetry(t *testing.T) {
 	pool := sharedTestPool(t)
-	ctx := t.Context()
-	ws, id, q := dbid.NewV7(), dbid.NewV7(), dbid.NewV7()
-	defer func() {
-		for _, table := range []string{"issue_question_execution", "issue_question_reply", "issue_question", "demand_workspace"} {
-			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE workspace_id=$1", ws); err != nil {
-				t.Error(err)
+	for _, phase := range []string{"planning", "developer", "senior"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			ws, id, q := dbid.NewV7(), dbid.NewV7(), dbid.NewV7()
+			defer func() {
+				for _, table := range []string{"issue_question_execution", "issue_question_reply", "issue_question", "demand_workspace"} {
+					if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE workspace_id=$1", ws); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+			// Leave the agent unavailable so the committed retry remains observable.
+			insert := func(stmt string, args ...any) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, stmt, args...); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-	}()
-	// Leave the agent unavailable so the committed retry remains observable.
-	for _, statement := range []string{
-		`INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,run_id,phase,status,state)
- VALUES($1,$2,$1,$1,$1,$1,'fixture',$1,'direct','FD-1','test','squad',$1,'planning','blocked',jsonb_build_object('agent',$3::uuid))`,
-		`INSERT INTO issue_question(id,workspace_id,issue_id,source,ask_key,digest,actor_id,author_agent,demand_id,run_id,phase,round,question_id,kind,subject_id,subject_revision,step,snapshot,allowed_actions,status,delivery)
- VALUES($3,$2,$1,'direct','ask','digest',$1,$3,$1,$1,'planning',1,'q','demand',$1,1,'planning','{}','{}','answered','sent')`,
-		`INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,reply_id,actor_id,digest,snapshot) VALUES($2,$1,$3,'answer',$1,'digest','{}')`,
-		`INSERT INTO issue_question_execution(workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status) VALUES($2,$1,'answer','planning',$3,1,$3,'failed')`,
-	} {
-		if _, err := pool.Exec(ctx, statement, id, ws, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	svc := TaskService{TxStarter: pool}
-	issue := db.Issue{ID: id, WorkspaceID: ws, ProjectID: id}
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for _, key := range []string{"window1", "window2"} {
-		go func() {
-			<-start
-			results <- svc.RetryExecution(ctx, issue, q, id, protocol.QuestionRetry{Step: "execution", Attempt: 1, RequestID: key})
-		}()
-	}
-	close(start)
-	a, b := <-results, <-results
-	if a != nil {
-		a, b = b, a
-	}
-	if a != nil || !errors.Is(b, ErrDemandConflict) {
-		t.Fatalf("retry results: %v, %v", a, b)
-	}
-	var ok bool
-	if err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(e.attempt=2 AND e.status='waiting' AND e.predecessor=$2 AND e.task_id IS NULL)
+			insert(`INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,run_id,phase,status,blocked_reason,state)
+ VALUES($1,$2,$1,$1,$1,$1,'fixture',$1,'direct','FD-1','test','squad',$1,$4,'blocked','member_failed',jsonb_build_object('agent',$3::uuid,'interaction',true))`, id, ws, q, phase)
+			insert(`INSERT INTO issue_question(id,workspace_id,issue_id,source,ask_key,digest,actor_id,author_agent,demand_id,run_id,phase,round,question_id,kind,subject_id,subject_revision,step,snapshot,allowed_actions,status,delivery)
+ VALUES($3,$2,$1,'direct','ask','digest',$1,$3,$1,$1,$4,1,'q','demand',$1,1,$4,'{}','{}','answered','sent')`, id, ws, q, phase)
+			insert(`INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,reply_id,actor_id,digest,snapshot) VALUES($2,$1,$3,'answer',$1,'digest','{}')`, id, ws, q)
+			insert(`INSERT INTO issue_question_execution(workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status) VALUES($2,$1,'answer',$4,$3,1,$3,'failed')`, id, ws, q, phase)
+			svc := TaskService{TxStarter: pool}
+			issue := db.Issue{ID: id, WorkspaceID: ws, ProjectID: id}
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for _, key := range []string{"window1", "window2"} {
+				go func() {
+					<-start
+					results <- svc.RetryExecution(ctx, issue, q, id, protocol.QuestionRetry{Step: "execution", Attempt: 1, RequestID: key})
+				}()
+			}
+			close(start)
+			a, b := <-results, <-results
+			if a != nil {
+				a, b = b, a
+			}
+			if a != nil || !errors.Is(b, ErrDemandConflict) {
+				t.Fatalf("retry results: %v, %v", a, b)
+			}
+			var ok bool
+			if err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(e.attempt=2 AND e.status='waiting' AND e.predecessor=$2 AND e.task_id IS NULL)
  FROM issue_question_execution e JOIN issue_question_reply r USING(workspace_id,issue_id,reply_id) WHERE e.workspace_id=$1`, ws, q).Scan(&ok); err != nil || !ok {
-		t.Fatalf("retry lost or duplicated: %v", err)
+				t.Fatalf("retry lost or duplicated: %v", err)
+			}
+			var recoverWrites bool
+			if err := pool.QueryRow(ctx, `SELECT coalesce((state->>'recover_writes')::boolean,false) FROM demand_workspace WHERE id=$1`, id).Scan(&recoverWrites); err != nil || recoverWrites != (phase != "planning") {
+				t.Fatalf("unexpected recovery for %s: %t, %v", phase, recoverWrites, err)
+			}
+		})
 	}
 }
 

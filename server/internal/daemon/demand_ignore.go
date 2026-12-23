@@ -23,6 +23,7 @@ type platformFile struct {
 	Selected                     bool
 }
 type platformManifest struct {
+	baselineDigest  string
 	Pending         bool `json:",omitempty"`
 	Run, Head, Tree string
 	Files           []platformFile
@@ -92,6 +93,48 @@ func (w *demandWorkspace) missingRules(ctx context.Context) ([]string, error) {
 	}
 	return rules, nil
 }
+
+// The server pins the initial manifest for the run. Only the working copy
+// passed to QSpec and the temporary Git index includes a newly planned policy.
+func (m *platformManifest) digest() string {
+	if m.baselineDigest != "" {
+		return m.baselineDigest
+	}
+	raw, _ := json.Marshal(m)
+	return demandDigest(raw)
+}
+
+func (w *demandWorkspace) includePolicy(ctx context.Context, c *protocol.DemandContext) error {
+	if w.Config == nil {
+		return nil
+	}
+	policy := w.Config.Files[1]
+	// A resumed planner may rewrite its first, still unaccepted output.
+	// planningAddition only permits an addition relative to the prior tree.
+	if policy.Owner != "absent" && !(c.RoleKey == "planning" && policy.Initial == "" && policy.Selected) {
+		return nil
+	}
+	f, err := w.configFile(constitutionPath)
+	if err != nil || f.Mode != 0 {
+		return errConfig
+	}
+	if f.Digest == "" {
+		return nil
+	}
+	if c.RoleKey != "planning" {
+		if !demandHex.MatchString(c.PreviousTree) {
+			return errConfig
+		}
+		if _, err := w.git(ctx, "cat-file", "-e", c.PreviousTree+":"+constitutionPath); err != nil {
+			return errConfig
+		}
+	}
+	w.Config.baselineDigest = w.Config.digest()
+	f.Initial, f.Owner, f.Selected = "", "existing_untracked", true
+	w.Config.Files[1] = f
+	return nil
+}
+
 func (w *demandWorkspace) verifyConfig(ctx context.Context) error {
 	if w.Config == nil {
 		return nil
@@ -137,6 +180,9 @@ func (w *demandWorkspace) ensureConfig(ctx context.Context, c *protocol.DemandCo
 		}
 		if !saved.Pending {
 			w.Config = &saved
+			if err := w.includePolicy(ctx, c); err != nil {
+				return err
+			}
 			return w.verifyConfig(ctx)
 		}
 		if c.BaseSHA != "" || c.Command == protocol.DemandDeliver {

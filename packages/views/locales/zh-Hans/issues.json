@@ -7,6 +7,8 @@
     "checkDirectory": "请在项目中检查本地目录，或修改开发目标并选择目录。",
     "checkDispatch": "分支已就绪。请检查负责人、成员权限和前端资源后继续。",
     "preparingBranch": "等待本地设备准备分支",
+    "blockHandled": "这次阻塞已处理",
+    "configRecovery": "请检查 .gitignore 和 .specify/memory/constitution.md 是否有意外改动。首次生成的项目规范可以保留，直接恢复。",
     "workspaceRecovery": "核对运行目录、分支和本地改动，修复上方问题后在原任务继续。",
     "deliveryPreview": "本地交付预览",
     "policyLocal": "当前工作树已有，本次纳入",

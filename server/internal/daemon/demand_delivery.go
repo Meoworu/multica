@@ -18,6 +18,38 @@ func (w *demandWorkspace) directCandidate(ctx context.Context, ev map[string]any
 	return w.snapshotCandidate(ctx, ev, "")
 }
 
+// Check the candidate before starting a member. During planning memberCandidate
+// only permits a first policy addition. A retried writer can also continue
+// from business edits already verified against the write ledger.
+func (w *demandWorkspace) checkPreviousCandidate(ctx context.Context, c *protocol.DemandContext) (string, error) {
+	prior := map[string]any{}
+	if err := w.memberCandidate(ctx, c, prior); err != nil {
+		return "", err
+	}
+	tree, diff := prior["tree"].(string), prior["diff"].(string)
+	if tree == c.PreviousTree || (w.Config != nil && c.RoleKey == "planning") {
+		return diff, nil
+	}
+	if !c.RecoverWrites || diff == "" {
+		return "", errCandidate
+	}
+	if w.Config != nil {
+		if _, err := w.git(ctx, "diff", "--quiet", c.PreviousTree, tree, "--", ".gitignore", constitutionPath); err != nil {
+			return "", errConfig
+		}
+	}
+	return diff, nil
+}
+
+// A retry can find the file already written by the interrupted planner.
+func (w *demandWorkspace) planningAddition(ctx context.Context, c *protocol.DemandContext, tree string) bool {
+	if w.Config == nil || c.RoleKey != "planning" || !demandHex.MatchString(c.PreviousTree) {
+		return false
+	}
+	changes, err := w.git(ctx, "diff", "--name-status", "--no-renames", c.PreviousTree, tree, "--")
+	return err == nil && changes == "A\t"+constitutionPath
+}
+
 // Only a UI observer may compare against a pinned tree without claiming ownership.
 func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.DemandContext, ev map[string]any) error {
 	if c.RoleKey == "ui-test" || c.RoleKey == "manual-test" || c.RoleKey == "review" {
@@ -25,6 +57,9 @@ func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.Deman
 			return errCandidate
 		}
 		return w.snapshotCandidate(ctx, ev, c.PreviousTree)
+	}
+	if err := w.includePolicy(ctx, c); err != nil {
+		return err
 	}
 	if err := w.directCandidate(ctx, ev); err != nil {
 		return err
@@ -36,6 +71,9 @@ func (w *demandWorkspace) memberCandidate(ctx context.Context, c *protocol.Deman
 			return errCandidate
 		}
 		ev["diff"] = ""
+		if c.PreviousTree != "" && ev["tree"] != c.PreviousTree && w.planningAddition(ctx, c, ev["tree"].(string)) {
+			return nil
+		}
 	}
 	if c.PreviousTree != "" && ev["tree"] != c.PreviousTree {
 		if !demandHex.MatchString(c.PreviousTree) || ev["diff"] == "" {

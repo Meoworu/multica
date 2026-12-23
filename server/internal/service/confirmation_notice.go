@@ -19,7 +19,7 @@ import (
 
 func confirmationReason(reason string) string {
 	switch reason {
-	case "member_failed", "question_missing", "question_invalid", "analysis_invalid", "result_invalid", "result_missing", "missing_receipt", "candidate_changed", "direct_report_failed":
+	case "platform_configuration_changed", "staged_changes", "unverified_business_changes", "local_edit_conflict", "branch_conflict", "member_failed", "question_missing", "question_invalid", "analysis_invalid", "result_invalid", "result_missing", "missing_receipt", "candidate_changed", "direct_report_failed":
 		return reason
 	}
 	return "execution_failed"

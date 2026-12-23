@@ -78,8 +78,7 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		}
 	}
 	if w.Config != nil {
-		raw, _ := json.Marshal(w.Config)
-		digest := demandDigest(raw)
+		digest := w.Config.digest()
 		if c.ConfigDigest != "" && c.ConfigDigest != digest {
 			return res, errConfig
 		}
@@ -173,12 +172,12 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		return res, errCandidate
 	}
 	if c.PreviousTree != "" {
-		prior := map[string]any{}
-		if w.memberCandidate(ctx, c, prior) != nil || (prior["tree"] != c.PreviousTree && (!c.RecoverWrites || prior["diff"] == "")) {
-			return res, errCandidate
+		diff, err := w.checkPreviousCandidate(ctx, c)
+		if err != nil {
+			return res, err
 		}
 		if c.RoleKey == "review" {
-			if e = w.prepareReview(ctx, c.PreviousTree, prior["diff"].(string)); e != nil {
+			if e = w.prepareReview(ctx, c.PreviousTree, diff); e != nil {
 				return res, e
 			}
 		}
@@ -292,6 +291,9 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 
 	if e = w.memberCandidate(ctx, c, evidence); e != nil {
 		return res, e
+	}
+	if w.Config != nil {
+		evidence["constitution_source"] = w.Config.Files[1].Owner
 	}
 	if c.Materials != nil && c.RoleKey == "materials" {
 		if evidence["diff"] != "" {

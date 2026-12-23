@@ -692,6 +692,13 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	return nil
 }
 
+// Both explicit retry paths must decide before clearing the failure reason.
+// The daemon still checks the recorded edits against the working tree.
+func (d *demandRecord) canRecoverWrites() bool {
+	return d.Status == "blocked" && (d.Phase == "developer" || d.Phase == "senior") &&
+		(d.BlockedReason == "member_failed" || d.BlockedReason == "missing_receipt" || d.BlockedReason == "candidate_changed")
+}
+
 // Start and retry use the same local resource and normal task admission.
 func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype.UUID, op string, r DemandRequest) (json.RawMessage, error) {
 	if op == "start" {
@@ -882,8 +889,7 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 				return nil, err
 			}
 		}
-		// Reconcile the existing failed writer only on an explicit retry.
-		d.State.RecoverWrites = !d.State.Interaction && d.Status == "blocked" && (d.BlockedReason == "member_failed" || d.BlockedReason == "missing_receipt" || d.BlockedReason == "candidate_changed") && (d.Phase == "developer" || d.Phase == "senior")
+		d.State.RecoverWrites = d.canRecoverWrites()
 		if d.Phase == "deliver" && d.State.Approval != nil {
 			d.Status = "delivering"
 		} else {

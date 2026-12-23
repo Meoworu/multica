@@ -1206,22 +1206,23 @@ function CommentRow({
         </div>
       ) : (
         <>
-          <CollapsibleCommentBody
-            commentId={entry.id}
-            content={entry.content ?? ""}
-            highlighted={isHighlighted}
-            hasDraftAnnotations={hasDraftAnnotations}
-            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
-            onOverflowChange={setIsFoldableBody}
-            className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
-          >
-            <div tabIndex={currentUserId ? 0 : undefined} role="group"
-              aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
-              data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
-              <CommentBodyContent issueId={issueId} entry={entry} />
-            </div>
-          </CollapsibleCommentBody>
-                <CommentQuestion id={entry.id}/>
+          <CommentQuestion id={entry.id}>
+            <CollapsibleCommentBody
+              commentId={entry.id}
+              content={entry.content ?? ""}
+              highlighted={isHighlighted}
+              hasDraftAnnotations={hasDraftAnnotations}
+              exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
+              onOverflowChange={setIsFoldableBody}
+              className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+            >
+              <div tabIndex={currentUserId ? 0 : undefined} role="group"
+                aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+                data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
+                <CommentBodyContent issueId={issueId} entry={entry} />
+              </div>
+            </CollapsibleCommentBody>
+          </CommentQuestion>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
           <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
             <SteerReceipts issueId={issueId} entry={entry} />
@@ -1958,22 +1959,23 @@ function CommentCardImpl({
               </div>
             ) : !noticeRun && (
               <>
-                <CollapsibleCommentBody
-                  commentId={entry.id}
-                  content={entry.content ?? ""}
-                  highlighted={isHighlighted}
-                  hasDraftAnnotations={rootHasDraftAnnotations}
-                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
-                  onOverflowChange={setIsRootFoldableBody}
-                  className="pl-8 max-md:pl-0"
-                >
-                  <div tabIndex={currentUserId ? 0 : undefined} role="group"
-                    aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
-                    data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
-                    <CommentBodyContent issueId={issueId} entry={entry} />
-                  </div>
-                </CollapsibleCommentBody>
-                <CommentQuestion id={entry.id}/>
+                <CommentQuestion id={entry.id}>
+                  <CollapsibleCommentBody
+                    commentId={entry.id}
+                    content={entry.content ?? ""}
+                    highlighted={isHighlighted}
+                    hasDraftAnnotations={rootHasDraftAnnotations}
+                    exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
+                    onOverflowChange={setIsRootFoldableBody}
+                    className="pl-8 max-md:pl-0"
+                  >
+                    <div tabIndex={currentUserId ? 0 : undefined} role="group"
+                      aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+                      data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
+                      <CommentBodyContent issueId={issueId} entry={entry} />
+                    </div>
+                  </CollapsibleCommentBody>
+                </CommentQuestion>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
                 <div className="pl-8 max-md:pl-0">
                   <SteerReceipts issueId={issueId} entry={entry} />

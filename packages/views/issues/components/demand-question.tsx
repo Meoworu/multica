@@ -69,8 +69,8 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
   }
   const [draft, setDraft] = useState({ note: "", id: "" });
   return (
-    <div className="space-y-2" id={nested ? undefined : "demand-question"}>
-      <div className="whitespace-pre-wrap break-words" id="demand-question-text">
+    <div className="min-w-0 space-y-3" id={nested ? undefined : "demand-question"}>
+      <div className="whitespace-pre-wrap break-words font-medium" id="demand-question-text">
         <QuestionText text={question} />
       </div>
       {structured && <QuestionChoices question={{questions:structured}} onSubmit={answers=>{
@@ -81,7 +81,7 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
       {analysis&&<>
         {analysis.gate_passed === false && <p role="alert" className="break-words">{analysis.gate_reason} {t($=>$.demand.confirmGateFailed)}</p>}
         <p>{t($=>$.demand.confirmPending,{count:pending.length})}</p>
-        {analysis.findings.map(f=><div key={f.id} className="space-y-1 break-words">
+        {analysis.findings.map(f=><div key={f.id} className="space-y-2 rounded-md bg-muted/40 p-3 break-words">
           <strong>{f.id} · {f.level} · {f.location}</strong>
           <p>{f.impact}</p><p>{f.suggestion}</p>
           {state?.decisions?.[f.id] ? <p>{state.decisions[f.id]==="fix"?t($=>$.demand.confirmFix):t($=>$.demand.confirmIgnore)}</p>:
@@ -94,7 +94,8 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
           <Button size="sm" variant="outline" disabled={needsFix} onClick={()=>decide("ignore")}>{t($=>$.demand.confirmAllIgnore)}</Button>
         </div>}
       </>}
-      {(!structured||cancel)&&<Input
+      {((!analysis && !structured) || cancel) && <Input
+        placeholder={analysis || structured ? t($ => $.demand.supplementNote) : undefined}
         aria-labelledby="demand-question-text"
         value={draft.note}
         maxLength={8192}
@@ -104,10 +105,10 @@ function Answer({ questionId, question, submit, nested,state,cancel }: QuestionP
         onClick={() => submit({ choice: "answer", note: draft.note.trim(), question_id: questionId, reply_id: draft.id })}>
         {t($ => $.demand.replyHere)}
       </Button>}
-      {cancel&&<>
+      {cancel&&<div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={()=>submit({choice:"feedback",question_id:questionId,note:draft.note.trim()})}>{t($=>$.demand.confirmFeedback)}</Button>
         <Button size="sm" variant="outline" onClick={()=>{if(window.confirm(t($=>$.demand.confirmCancel)))cancel()}}>{t($=>$.demand.cancel)}</Button>
-      </>}
+      </div>}
     </div>
   );
 }

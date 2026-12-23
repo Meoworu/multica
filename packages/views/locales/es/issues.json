@@ -7,6 +7,8 @@
     "checkDirectory": "Revisa el directorio del proyecto o edita el destino de desarrollo para elegir uno.",
     "checkDispatch": "Rama lista. Revisa el responsable, los permisos y los recursos de frontend antes de continuar.",
     "preparingBranch": "Esperando la preparación de la rama local",
+    "blockHandled": "Este bloqueo ya no está activo.",
+    "configRecovery": "Revisa los cambios imprevistos en .gitignore y .specify/memory/constitution.md. Puedes conservar las reglas recién creadas y reanudar.",
     "workspaceRecovery": "Comprueba la carpeta, la rama y los cambios locales. Resuelve el problema y reanuda esta tarea.",
     "deliveryPreview": "Vista previa de entrega local",
     "policyLocal": "Se incluye el archivo local existente",

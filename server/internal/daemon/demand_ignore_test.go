@@ -162,3 +162,96 @@ func TestManagedIgnoreRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanningPolicyRecovery(t *testing.T) {
+	for _, mode := range []string{"in_place", "worktree"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			root := directRepo(t)
+			state := t.TempDir()
+			c := &protocol.DemandContext{RoleKey: "product", Interaction: true, ExecutionMode: mode, WorkspaceKey: fixtureRun, Branch: "FD-123", RunID: fixtureRun}
+			if _, err := demandGit(ctx, root, nil, "branch", c.Branch); err != nil {
+				t.Fatal(err)
+			}
+			open := func() *demandWorkspace {
+				w := &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch}, RunID: fixtureRun}
+				if err := w.openManaged(ctx, state, c); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.ensureConfig(ctx, c); err != nil {
+					t.Fatal(err)
+				}
+				return w
+			}
+			w := open()
+			if err := os.MkdirAll(filepath.Join(w.Tree, "specs"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := func(w *demandWorkspace) string {
+				ev := map[string]any{}
+				if err := w.memberCandidate(ctx, c, ev); err != nil {
+					t.Fatal(c.RoleKey, err)
+				}
+				return ev["tree"].(string)
+			}
+			c.BaseSHA = w.BaseSHA
+			c.ConfigDigest = w.Config.digest()
+			c.PreviousTree = snapshot(w)
+			c.RoleKey = "planning"
+			w = open()
+			fakeDirectMember(t, w.Tree, constitutionPath, "new policy")
+			fakeDirectMember(t, w.Tree, ".specify/feature.json", "private")
+			tree := snapshot(w)
+			if tree == c.PreviousTree || !w.planningAddition(ctx, c, tree) {
+				t.Fatal("unexpected planning delta")
+			}
+			w = open()
+			if _, err := w.checkPreviousCandidate(ctx, c); err != nil {
+				t.Fatal("resume", err)
+			}
+			if snapshot(w) != tree || w.Config.digest() != c.ConfigDigest || !w.Config.Files[1].Selected {
+				t.Fatal("retry lost the policy or changed the run digest")
+			}
+			fakeDirectMember(t, w.Tree, constitutionPath, "regenerated policy")
+			regenerated := snapshot(w)
+			if regenerated == tree || w.Config.digest() != c.ConfigDigest {
+				t.Fatal("retry did not refresh only the working policy")
+			}
+			c.PreviousTree = regenerated
+			w = open()
+			fakeDirectMember(t, w.Tree, constitutionPath, "changed after handoff")
+			if err := w.memberCandidate(ctx, c, map[string]any{}); err == nil {
+				t.Fatal("accepted change to an already handed-off policy")
+			}
+			fakeDirectMember(t, w.Tree, constitutionPath, "regenerated policy")
+			tree = regenerated
+			c.RoleKey = "developer"
+			w = open()
+			if snapshot(w) != tree || w.Config.digest() != c.ConfigDigest {
+				t.Fatal("handoff changed candidate")
+			}
+			if staged, err := w.git(ctx, "diff", "--cached", "--name-only"); err != nil || staged != "" {
+				t.Fatal("real index modified")
+			}
+			w.FeatureRel = "specs/FD-123"
+			fakeDirectMember(t, w.Tree, "button", "interrupted")
+			c.RecoverWrites = true
+			if _, err := w.checkPreviousCandidate(ctx, c); err == nil {
+				t.Fatal("resumed unrecorded edit")
+			}
+			record, _ := json.Marshal(map[string]any{"version": 1, "runId": fixtureRun, "checkout": map[string]string{"head": c.BaseSHA, "branch": c.Branch}, "targets": map[string]any{"button": map[string]any{"latest": demandDigest([]byte("interrupted")), "mode": 0}}})
+			fakeDirectMember(t, w.Tree, filepath.Join(w.FeatureRel, "runs", fixtureRun, "flash-baseline.json"), string(record))
+			if _, err := w.checkPreviousCandidate(ctx, c); err != nil {
+				t.Fatal("retry with recorded edits", err)
+			}
+			c.RecoverWrites = false
+			if _, err := w.checkPreviousCandidate(ctx, c); err == nil {
+				t.Fatal("ordinary dispatch accepted interrupted edits")
+			}
+			fakeDirectMember(t, w.Tree, constitutionPath, "overwritten")
+			if err := w.verifyConfig(ctx); err == nil {
+				t.Fatal("accepted overwrite")
+			}
+		})
+	}
+}
