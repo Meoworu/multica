@@ -27,6 +27,9 @@ func (d *demandRecord) acceptMaterialQuestion(ev protocol.DirectEvidence) error 
 	if !slices.Contains([]string{"materials-review", "materials-input", "materials-conflict", "feishu-account", "feishu-auth", "feishu-permission", "ui-save"}, q.Kind) {
 		return ErrDemandInvalid
 	}
+	if ev.FeishuAccount != (q.Kind == "feishu-account") {
+		return ErrDemandInvalid
+	}
 	for _, action := range q.AvailableActions {
 		if !materialAction(action) && !(action == "answer" && ev.FeishuAccount && ev.MaterialWait != nil && ev.MaterialWait.Reason == "feishu-account") {
 			return ErrDemandInvalid

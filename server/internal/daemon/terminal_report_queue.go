@@ -44,6 +44,7 @@ const (
 // untouched and reported on every replay pass; downgrading must never delete a
 // payload merely because the older binary cannot decode it.
 type persistedTerminalTaskReport struct {
+	PendingQuestions      string    `json:"pending_questions,omitempty"`
 	Version               int       `json:"version"`
 	CreatedAt             time.Time `json:"created_at"`
 	Kind                  string    `json:"kind"`
@@ -151,6 +152,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		DurableWorkDir:        report.durableWorkDir,
 		FailureReason:         report.failureReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		PendingQuestions:      report.pendingQuestions,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 	}, nil
@@ -183,6 +185,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		durableWorkDir:        record.DurableWorkDir,
 		failureReason:         record.FailureReason,
 		noToolCallsStarted:    record.NoToolCallsStarted,
+		pendingQuestions:      record.PendingQuestions,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 	}, nil
@@ -461,6 +464,40 @@ func terminalReportPermanentRejection(err error) (int, bool) {
 	}
 }
 
+// Caller holds s.mu. Never checkpoint a different task payload.
+func (s *terminalReportStore) matchingRecord(item pendingTerminalTaskReport) (persistedTerminalTaskReport, error) {
+	path := filepath.Join(s.dir, item.fileName)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return persistedTerminalTaskReport{}, fmt.Errorf("read queued terminal report: %w", err)
+	}
+	record, err := decodePersistedTerminalReport(body)
+	if err != nil {
+		return persistedTerminalTaskReport{}, fmt.Errorf("decode queued terminal report: %w", err)
+	}
+	report, err := record.terminalReport()
+	if err != nil {
+		return persistedTerminalTaskReport{}, fmt.Errorf("validate queued terminal report: %w", err)
+	}
+	if item.fileName != terminalReportFileName(report.taskID) || report != item.report {
+		return persistedTerminalTaskReport{}, errors.New("queued terminal report no longer matches queued payload")
+	}
+
+	return record, nil
+}
+
+func (s *terminalReportStore) checkpointQuestions(report terminalTaskReport, remaining string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := terminalReportFileName(report.taskID)
+	record, err := s.matchingRecord(pendingTerminalTaskReport{fileName: name, report: report})
+	if err != nil {
+		return err
+	}
+	record.PendingQuestions = remaining
+	return writeTerminalReportRecord(s.dir, name, record)
+}
+
 // recordPermanentRejection durably counts explicit server rejections and moves
 // the unchanged original payload to failed/ once both the count and age gates
 // are met. The failed record is intentionally retained indefinitely: automatic
@@ -472,22 +509,10 @@ func (s *terminalReportStore) recordPermanentRejection(item pendingTerminalTaskR
 		return false, err
 	}
 	path := filepath.Join(s.dir, item.fileName)
-	body, err := os.ReadFile(path)
+	record, err := s.matchingRecord(item)
 	if err != nil {
-		return false, fmt.Errorf("read rejected terminal report: %w", err)
+		return false, err
 	}
-	record, err := decodePersistedTerminalReport(body)
-	if err != nil {
-		return false, fmt.Errorf("decode rejected terminal report: %w", err)
-	}
-	report, err := record.terminalReport()
-	if err != nil {
-		return false, fmt.Errorf("validate rejected terminal report: %w", err)
-	}
-	if item.fileName != terminalReportFileName(report.taskID) || report != item.report {
-		return false, errors.New("rejected terminal report no longer matches queued payload")
-	}
-
 	now = now.UTC()
 	if record.FirstPermanentRejectionAt == nil {
 		first := now
@@ -519,7 +544,7 @@ func (s *terminalReportStore) recordPermanentRejection(item pendingTerminalTaskR
 			return false, fmt.Errorf("existing failed terminal report is unreadable: %w", decodeErr)
 		}
 		existingReport, decodeErr := existing.terminalReport()
-		if decodeErr != nil || existingReport != report {
+		if decodeErr != nil || existingReport != item.report {
 			return false, errors.New("failed terminal report conflicts with queued payload")
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -703,7 +728,7 @@ func (d *Daemon) handleTerminalReportDeliveryError(ctx context.Context, item pen
 			sessionRolloutMissing: item.report.sessionRolloutMissing,
 			retiredSessionID:      item.report.retiredSessionID,
 		}
-		if err := d.sendTerminalTaskReport(ctx, fallback, defaultTerminalRetrySchedule); err != nil {
+		if err := d.sendTerminalTaskReport(ctx, &fallback, false, defaultTerminalRetrySchedule); err != nil {
 			d.logger.Error("terminal report quarantine failure compensation was not accepted",
 				"task", item.report.taskID,
 				"error", err,
@@ -773,7 +798,7 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				if !ok {
 					continue
 				}
-				err = d.sendTerminalTaskReport(ctx, item.report, nil)
+				err = d.sendTerminalTaskReport(ctx, &item.report, true, nil)
 				quarantined := false
 				if err == nil {
 					err = d.localDisposition(item.report.taskID, "confirmed")

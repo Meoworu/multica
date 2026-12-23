@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -72,6 +73,9 @@ func (d *demandRecord) changeTechnicalSource(actor pgtype.UUID, r DemandRequest)
 	return true, nil
 }
 
+func choicePhase(phase string) bool {
+	return phase == "developer" || phase == "senior" || phase == "review" || phase == "manual-test"
+}
 func questionPhase(phase string) bool {
 	return phase == "materials" || phase == "product" || phase == "planning"
 }
@@ -79,7 +83,21 @@ func questionPhase(phase string) bool {
 // Store the question and the single human mention in the same transaction.
 // Only the question card carries the full text and authorizes a response.
 func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev protocol.DirectEvidence) (*events.Event, error) {
-	if !questionPhase(d.Phase) || (d.Phase != d.State.RoleKey && !(d.WorkflowVersion == generalVersion && d.Phase == "product" && d.State.RoleKey == "general-product")) || !safeDemandText(ev.Question) || !d.ActorID.Valid || !d.State.Agent.Valid {
+	if choicePhase(d.Phase) {
+		if !d.State.Interaction || ev.FeishuAccount || ev.Confirmation != nil || ev.Plan != nil || ev.Review != nil || ev.Commit != "" || ev.MaterialQuestion != nil || ev.MaterialBasis != nil || ev.MaterialWait != nil {
+			return nil, ErrDemandInvalid
+		}
+		p, err := agentquestion.Normalize(agentquestion.Payload{Questions: ev.Questions})
+		if err != nil || !safeDemandText(agentquestion.RenderQuestion(p)) {
+			return nil, ErrDemandInvalid
+		}
+		conf := &protocol.Confirmation{Version: 1, Kind: "ask", Questions: p.Questions}
+		conf.QuestionDigest = conf.QuestionsDigest(ev.Question)
+		d.State.Confirmation = conf
+	} else if len(ev.Questions) > 0 {
+		return nil, ErrDemandInvalid
+	}
+	if !questionPhase(d.Phase) && !choicePhase(d.Phase) || (d.Phase != d.State.RoleKey && !(d.WorkflowVersion == generalVersion && d.Phase == "product" && d.State.RoleKey == "general-product")) || !safeDemandText(ev.Question) || !d.ActorID.Valid || !d.State.Agent.Valid {
 		return nil, ErrDemandInvalid
 	}
 	if d.Phase == "materials" {
@@ -105,12 +123,37 @@ func (d *demandRecord) ask(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev 
 			return nil, nil
 		}
 		d.State.QuestionID = util.UUIDToString(task)
+		if _, err := d.ensureCard(ctx, tx, task); err != nil {
+			return nil, err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO confirmation_notice(workspace_id,issue_id,demand_id,run_id,question_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, task)
 		return nil, err
 	}
 	d.State.QuestionID = util.UUIDToString(task)
 	d.State.MaterialAttempt = ev.MaterialAttempt
-	return d.postQuestion(ctx, tx, task, dbid.NewV7())
+	if d.WorkflowVersion != "direct" || !d.State.Interaction {
+		return d.postQuestion(ctx, tx, task, dbid.NewV7())
+	}
+	// Persist the question even if inserting its notification fails. A retry
+	// uses the same source task and card, never a second agent execution.
+	card, err := d.ensureCard(ctx, tx, task)
+	if err != nil {
+		return nil, err
+	}
+	if card.CommentID.Valid {
+		return nil, ErrDemandConflict
+	}
+	var event *events.Event
+	err = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		var postErr error
+		event, postErr = d.postNotice(ctx, sp, task, dbid.NewV7(), card.ID)
+		return postErr
+	})
+	if err == nil {
+		return event, nil
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO confirmation_notice(workspace_id,issue_id,demand_id,run_id,question_id,attempts) VALUES($1,$2,$3,$4,$5,1) ON CONFLICT DO NOTHING`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, task)
+	return nil, err
 }
 func (d *demandRecord) postQuestion(ctx context.Context, tx pgx.Tx, task, id pgtype.UUID) (*events.Event, error) {
 	q := db.New(tx)
@@ -121,6 +164,24 @@ func (d *demandRecord) postQuestion(ctx context.Context, tx pgx.Tx, task, id pgt
 	if issue.WorkspaceID != d.WorkspaceID {
 		return nil, ErrDemandForbidden
 	}
+	var card db.IssueQuestion
+	if d.WorkflowVersion == "direct" {
+		card, err = d.ensureCard(ctx, tx, task)
+		if err != nil {
+			return nil, err
+		}
+		if card.CommentID.Valid {
+			return nil, ErrDemandConflict
+		}
+	}
+	return d.postNotice(ctx, tx, task, id, card.ID)
+}
+func (d *demandRecord) postNotice(ctx context.Context, tx pgx.Tx, task, id, ref pgtype.UUID) (*events.Event, error) {
+	q := db.New(tx)
+	issue, err := q.GetIssue(ctx, d.IssueID)
+	if err != nil {
+		return nil, err
+	}
 	notice, err := q.CreateComment(ctx, db.CreateCommentParams{
 		ID: id, IssueID: d.IssueID, WorkspaceID: d.WorkspaceID, AuthorType: "agent", AuthorID: d.State.Agent, Type: "comment", SourceTaskID: task,
 		Content: fmt.Sprintf("[@发起人](mention://member/%s) 请在本任务的[待确认问题卡片](#demand-question-%s)中答复。", util.UUIDToString(d.ActorID), d.State.QuestionID),
@@ -130,6 +191,16 @@ func (d *demandRecord) postQuestion(ctx context.Context, tx pgx.Tx, task, id pgt
 	}
 	fields := commentEventFields(notice.Comment())
 	fields["revision"] = notice.Revision
+	if ref.Valid {
+		tag, err := tx.Exec(ctx, `UPDATE issue_question SET delivery='sent',comment_id=$3 WHERE workspace_id=$1 AND id=$2 AND (comment_id IS NULL OR comment_id=$3) AND status='open'`, d.WorkspaceID, ref, id)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, ErrDemandConflict
+		}
+		fields["question_ref"] = ref.String()
+	}
 	payload := map[string]any{"comment": fields, "issue_title": issue.Title, "issue_status": "awaiting_confirmation", "issue_revision": notice.IssueRevision}
 	AddCommentIssueTouch(payload, notice.IssueUpdatedAt, notice.IssueLastActivityAt)
 	return &events.Event{Type: protocol.EventCommentCreated, WorkspaceID: util.UUIDToString(d.WorkspaceID), ActorType: "agent", ActorID: util.UUIDToString(d.State.Agent), Payload: payload}, nil

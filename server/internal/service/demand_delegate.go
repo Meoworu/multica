@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"os"
 	"strings"
 
@@ -49,7 +52,7 @@ func (s *TaskService) StartDelegatedDemand(ctx context.Context, i db.Issue, c db
 		return false, nil
 	}
 	dev, found, err := delegatedInput(c.Content)
-	if !found || err != nil {
+	if err != nil {
 		return found, err
 	}
 	tx, err := s.TxStarter.Begin(ctx)
@@ -64,11 +67,24 @@ func (s *TaskService) StartDelegatedDemand(ctx context.Context, i db.Issue, c db
  JOIN resource_binding b ON b.workspace_id=i.workspace_id AND b.kind='squad' AND b.object_id=sq.id AND b.package_key='gflight-international-frontend' AND NOT b.withdrawn
  JOIN resource_binding a ON a.workspace_id=i.workspace_id AND a.subscription_id=b.subscription_id AND a.kind='agent' AND a.package_key='materials' AND NOT a.withdrawn
  WHERE i.workspace_id=$1 AND i.id=$2 AND i.assignee_type='squad' AND i.assignee_id=$3 AND i.project_id=$4 AND c.id=$5 AND c.source_task_id=$6 AND c.content=$7 AND a.object_id=$8`, i.WorkspaceID, i.ID, i.AssigneeID, i.ProjectID, c.ID, c.SourceTaskID, c.Content, target).Scan(&actor)
-	tx.Rollback(ctx)
+	defer tx.Rollback(ctx)
+	if errors.Is(err, pgx.ErrNoRows) && !found {
+		return false, nil
+	}
 	if err != nil || !actor.Valid {
 		return true, ErrDemandForbidden
 	}
-	_, err = s.ChangeDemand(ctx, i, actor, "start", DemandRequest{RequestID: c.ID.String(), Entry: "direct", Development: &dev})
+	var saved protocol.Development
+	var auth pgtype.UUID
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT id,revision,pmo,branch,coalesce(tech_doc_url,'') FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND actor_id=$3 AND project_id=$4 AND squad_id=$5 AND active`, i.WorkspaceID, i.ID, actor, i.ProjectID, i.AssigneeID).Scan(&auth, &revision, &saved.PMO, &saved.Branch, &saved.TechDocURL)
+	if err != nil || found && saved != dev {
+		return true, ErrDemandConflict
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return true, err
+	}
+	_, err = s.ChangeDemand(ctx, i, actor, "start", DemandRequest{RequestID: auth.String(), AuthorizationID: auth.String(), Revision: revision, Entry: "direct", Development: &saved})
 	return true, err
 }
 
@@ -85,4 +101,82 @@ func (s *TaskService) WaitingForDemandAnswer(ctx context.Context, i db.Issue) bo
 	var waiting bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version IN ('direct','general-v1') AND status='awaiting_user' AND state->>'question_id'<>'')`, i.WorkspaceID, i.ID).Scan(&waiting)
 	return err != nil || waiting
+}
+
+// Serialize explicit starts before binding a project resource. Delegations can
+// only consume an existing authorization, never create one from comment text.
+func (s *TaskService) authorizeDevelopment(ctx context.Context, i db.Issue, actor pgtype.UUID, v protocol.Development, r DemandRequest) (pgtype.UUID, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	defer tx.Rollback(ctx)
+	var id, owner, project, squad, run pgtype.UUID
+	var saved protocol.Development
+	var version int64
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "demand-"+i.ID.String()); err != nil {
+		return id, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id,actor_id,project_id,squad_id,pmo,branch,coalesce(tech_doc_url,''),revision,run_id FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND active FOR UPDATE`, i.WorkspaceID, i.ID).Scan(&id, &owner, &project, &squad, &saved.PMO, &saved.Branch, &saved.TechDocURL, &version, &run)
+	if err == nil {
+		if owner != actor || project != i.ProjectID || squad != assignedSquad(i) {
+			return id, ErrDemandForbidden
+		}
+		if saved != v || r.AuthorizationID != "" && (id.String() != r.AuthorizationID || version != r.Revision) {
+			return id, ErrDemandConflict
+		}
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return id, err
+	}
+	if r.AuthorizationID != "" {
+		return id, ErrDemandConflict
+	}
+	id = dbid.NewV7()
+	_, err = tx.Exec(ctx, `INSERT INTO development_request(id,workspace_id,issue_id,project_id,actor_id,squad_id,pmo,branch,tech_doc_url,binding,stage)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,jsonb_build_object('request_id',$10::text),'authorized')`, id, i.WorkspaceID, i.ID, i.ProjectID, actor, assignedSquad(i), v.PMO, v.Branch, v.TechDocURL, r.RequestID)
+	if err != nil {
+		return id, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func pendingDevelopment(ctx context.Context, tx pgx.Tx, ws, issue, actor pgtype.UUID) (json.RawMessage, error) {
+	var d demandRecord
+	err := tx.QueryRow(ctx, `SELECT id,revision,project_id,pmo,branch,coalesce(tech_doc_url,''),reason FROM development_request
+ WHERE workspace_id=$1 AND issue_id=$2 AND actor_id=$3 AND active AND run_id IS NULL`, ws, issue, actor).Scan(&d.ID, &d.Revision, &d.ProjectID, &d.PMO, &d.Branch, &d.State.TechDocURL, &d.BlockedReason)
+	if err != nil {
+		return nil, err
+	}
+	d.WorkspaceID, d.IssueID, d.ActorID = ws, issue, actor
+	d.State.AuthorizationID = d.ID.String()
+	d.State.Agent = pgtype.UUID{}
+	d.Status, d.Phase, d.WorkflowVersion, d.Round = "blocked", "binding", "direct", 1
+	return d.view()
+}
+
+func (s *TaskService) blockBinding(ctx context.Context, i db.Issue, actor, agent, id pgtype.UUID, revision int64) (json.RawMessage, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var next int64
+	err = tx.QueryRow(ctx, `UPDATE development_request SET stage='blocked',reason='resource_missing',revision=revision+1 WHERE workspace_id=$1 AND issue_id=$2 AND id=$3 AND actor_id=$4 AND active AND run_id IS NULL AND ($5::bigint=revision OR ($5=0 AND stage='authorized')) RETURNING revision`, i.WorkspaceID, i.ID, id, actor, revision).Scan(&next)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrDemandConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	d := demandRecord{ID: id, WorkspaceID: i.WorkspaceID, IssueID: i.ID, ActorID: actor, Revision: next, Phase: "binding", State: demandState{Agent: agent, AuthorizationID: id.String()}}
+	if err = d.postStep(ctx, tx, "binding", "binding", "resource_missing", []string{"start"}); err != nil {
+		return nil, err
+	}
+	view, err := pendingDevelopment(ctx, tx, i.WorkspaceID, i.ID, actor)
+	if err != nil {
+		return nil, err
+	}
+	return view, tx.Commit(ctx)
 }

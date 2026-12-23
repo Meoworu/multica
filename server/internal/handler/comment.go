@@ -3,8 +3,10 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -67,6 +69,7 @@ type CommentResponse struct {
 	// QuestionAnsweredAt / QuestionAnswerCommentID record the accepted answer
 	// on the question. Like QuickActionID, none of them is settable through a
 	// request field a member controls.
+	QuestionRef             string          `json:"question_ref,omitempty"`
 	Question                json.RawMessage `json:"question,omitempty"`
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
@@ -643,10 +646,32 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	grouped := h.groupReactions(r, commentIDs)
 	groupedAtt := h.groupAttachments(r, commentIDs)
 
+	refs := map[string]string{}
+	if len(commentIDs) > 0 {
+		rows, err := h.DB.Query(r.Context(), `SELECT comment_id::text,id::text FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND comment_id=ANY($3::uuid[])`, issue.WorkspaceID, issue.ID, commentIDs)
+		if err != nil {
+			writeError(w, 500, "cannot load question references")
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var cid, id string
+			if err = rows.Scan(&cid, &id); err != nil {
+				writeError(w, 500, "cannot load question reference")
+				return
+			}
+			refs[cid] = id
+		}
+		if rows.Err() != nil {
+			writeError(w, 500, "cannot load question references")
+			return
+		}
+	}
 	resp := make([]CommentResponse, len(result.Comments))
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		resp[i].QuestionRef = refs[cid]
 		// Attach roots_only orientation stats when present (nil map elsewhere).
 		if st, ok := result.RootStats[cid]; ok {
 			rc := st.ReplyCount
@@ -1832,6 +1857,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// the plausible cause of GH #5388. Mirrors the skill-import sanitization;
 	// normalizing first means all-NUL content is correctly treated as empty.
 	req.Content = sanitizeNullBytes(req.Content)
+	stageOnly := req.Type == "stage_question" && req.Question != nil
+	if stageOnly {
+		req.Type = "comment"
+	}
 	var questionJSON []byte
 	if req.Question != nil {
 		question, encoded, ok := normalizeCommentQuestion(w, req.Question, req.Content)
@@ -2034,10 +2063,66 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var ordinary db.SaveOrdinaryQuestionParams
+	var authorization pgtype.UUID
+	var authRevision int64
+	if questionJSON != nil {
+		if !sourceTaskID.Valid || !issue.CreatorID.Valid || issue.CreatorType != "member" {
+			writeError(w, 403, "missing issue initiator")
+			return
+		}
+		key := dbid.NewV7().String()
+		if idem != nil {
+			key = idem.key.IdempotencyKey
+		}
+		ordinary = db.SaveOrdinaryQuestionParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, ActorID: issue.CreatorID, AuthorAgent: parseUUID(authorID), SourceTask: sourceTaskID, AskKey: sourceTaskID.String() + "/" + key, Snapshot: questionJSON, Digest: fmt.Sprintf("%x", sha256.Sum256(append([]byte(uuidToString(parentID)+"\n"), questionJSON...)))}
+		if task, ok := h.taskFromRequestHeader(r); ok && task.IsLeaderTask {
+			err := h.DB.QueryRow(r.Context(), `SELECT a.id,a.revision,a.actor_id FROM development_request a JOIN squad s ON s.workspace_id=a.workspace_id AND s.id=a.squad_id AND s.leader_id=$3 AND s.archived_at IS NULL
+ WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.squad_id=$4 AND a.actor_id=$5 AND a.active AND a.run_id IS NULL`, issue.WorkspaceID, issue.ID, task.AgentID, task.SquadID, task.OriginatorUserID).Scan(&authorization, &authRevision, &ordinary.ActorID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, 500, "cannot verify authorization")
+				return
+			}
+		}
+		old, e := h.Queries.FindIssueQuestion(r.Context(), db.FindIssueQuestionParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, Source: "agent", AskKey: ordinary.AskKey})
+		if e == nil && old.Delivery == "sent" {
+			if old.Digest != ordinary.Digest || old.AuthorAgent != ordinary.AuthorAgent {
+				writeError(w, 409, "question key already used")
+				return
+			}
+			original, e := h.Queries.GetComment(r.Context(), old.CommentID)
+			if e != nil || original.DeletedAt.Valid || original.IssueID != issue.ID {
+				writeError(w, 409, "question no longer available")
+				return
+			}
+			w.Header().Set("Idempotent-Replayed", "true")
+			writeJSON(w, 200, h.questionCommentResponse(r, original))
+			return
+		}
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			writeError(w, 500, "cannot load question")
+			return
+		}
+	}
 	if h.replayIdempotentComment(w, r, idem) {
 		return
 	}
 
+	staged := questionJSON != nil && idem != nil && len(attachmentIDs) == 0 && os.Getenv("MULTICA_LOCAL_MODE") == "1"
+	if staged {
+		if err := h.stageQuestion(r.Context(), &ordinary, parentID, authorization, authRevision); err != nil {
+			demandFailure(w, err)
+			return
+		}
+	}
+	if stageOnly {
+		if !staged {
+			writeError(w, 409, "question staging unavailable")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"question_id": ordinary.ID.String()})
+		return
+	}
 	var actorSource, actorSourceLabel pgtype.Text
 	if r.Header.Get("X-Actor-Source") == "mcp" {
 		actorSource = pgtype.Text{String: "mcp", Valid: true}
@@ -2068,7 +2153,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var created db.CreateCommentRow
 	var err error
-	if len(attachmentIDs) > 0 {
+	if len(attachmentIDs) > 0 || questionJSON != nil {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
 		// a window in which it can gain a reply and be deleted into a
@@ -2105,6 +2190,20 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
+			if err == nil && questionJSON != nil {
+				ordinary.SubjectID = created.ID
+				ordinary.QuestionID = created.ID.String()
+				if staged {
+					err = finishQuestionDelivery(r.Context(), tx, ordinary.ID, created.ID)
+				} else {
+					_, err = qtx.SaveOrdinaryQuestion(r.Context(), ordinary)
+				}
+				if err == nil && authorization.Valid {
+					var updated pgtype.UUID
+					err = tx.QueryRow(r.Context(), `UPDATE issue_question q SET kind='coordinator',authorization_id=a.id,subject_id=a.id,subject_revision=a.revision FROM development_request a
+ WHERE q.id=$1 AND a.workspace_id=q.workspace_id AND a.issue_id=q.issue_id AND a.id=$2 AND a.revision=$3 AND a.active AND a.run_id IS NULL RETURNING q.id`, ordinary.ID, authorization, authRevision).Scan(&updated)
+				}
+			}
 		}
 		if err == nil {
 			var missing pgtype.UUID
@@ -4538,6 +4637,14 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		})
 		if err != nil {
 			return out, err
+		}
+		if len(reopened) > 0 {
+			_, err = tx.Exec(ctx, `WITH removed AS (
+ DELETE FROM issue_question_reply WHERE workspace_id=$1 AND issue_id=$2 AND comment_id=$3 RETURNING question_id)
+ UPDATE issue_question SET status='open' WHERE workspace_id=$1 AND issue_id=$2 AND source='agent' AND status='answered' AND id IN(SELECT question_id FROM removed)`, workspaceID, target.IssueID, target.ID)
+			if err != nil {
+				return out, err
+			}
 		}
 		out.ReopenedQuestions = reopened
 	}

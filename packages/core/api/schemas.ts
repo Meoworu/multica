@@ -1295,6 +1295,7 @@ export const AgentQuestionItemSchema = z.object({
   description: z.string().optional().catch(undefined),
   options: z.array(AgentQuestionOptionSchema).min(1),
   allow_other: z.boolean().catch(false),
+  allow_supplement: z.boolean().optional().catch(false),
 });
 
 const AgentQuestionSchema = z.object({
@@ -1308,6 +1309,7 @@ const AgentQuestionAnswerSchema = z.object({
     question_id: z.string(),
     option_ids: z.array(z.string()).catch([]),
     other: z.string().optional().catch(undefined),
+    supplement: z.string().optional().catch(undefined),
   })),
 }).nullable().optional().catch(undefined);
 

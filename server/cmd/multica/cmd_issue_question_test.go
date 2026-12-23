@@ -58,7 +58,17 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			if len(keys) == 2 {
+				http.Error(w, "lost receipt", http.StatusBadGateway)
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1", "question": gotBody["question"]})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID+"/comments/idempotent":
+			if r.Header.Get("Idempotency-Key") != keys[0] {
+				t.Error("lookup changed the key")
+			}
+			w.Header().Set("Idempotent-Replayed", "true")
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1", "question": gotBody["question"]})
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)

@@ -121,12 +121,19 @@ export const demandSchema = z.object({
   owner: text,
   active_task_id: text,
   state: z.object({
+    authorization_id:text, actual_directory:text,
     interaction:z.boolean().optional(), upgrade_required:z.boolean().optional(),
     confirm_version:z.number().optional(),
     confirmation:z.object({questions:z.array(AgentQuestionItemSchema).min(1).max(4).optional(),question_digest:z.string().optional(),analysis:analysisSchema.optional()}).optional(),
     decisions:z.record(z.string(),z.enum(["fix","ignore"])).optional(),
     materials: materialStateSchema.optional().catch(undefined),
     general: generalSchema.optional(),
+    ui_session:z.object({
+      session_id:z.string().uuid(),round:z.number().int().positive(),candidate:z.string(),
+      prompt:z.object({id:z.string(),step:z.enum(["login-confirmation","selection","report"]),device:z.string(),
+        lines:z.array(z.string()),actions:z.array(z.string()),cases:z.record(z.string(),z.string()).optional(),
+        report_digest:z.string().optional()}).optional()
+    }).optional(),
     manual: manualSchema.optional(),
     question: text,
     question_id: text,

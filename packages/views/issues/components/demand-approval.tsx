@@ -113,10 +113,12 @@ export function DemandApproval({
     });
   };
   if (item.status === "blocked" && item.phase !== "deliver") return null;
+  const ui=s.interaction && !s.ui_session && <Button variant="outline" size="sm" onClick={()=>decide("start_ui_test")}>{t($=>$.demand.uiStart)}</Button>;
   switch (m.stage) {
     case "choice":
       return (
         <div className="flex flex-wrap gap-2">
+          {ui}
           <Button size="sm" onClick={() => decide("start_manual")}>
             {t(($) => $.demand.startTest)}
           </Button>
@@ -130,7 +132,7 @@ export function DemandApproval({
         </div>
       );
     case "deferred":
-      return <p>{t(($) => $.demand.deferred)}</p>;
+      return <><p>{t(($) => $.demand.deferred)}</p>{ui}<Button size="sm" onClick={()=>decide("start_manual")}>{t($=>$.demand.startTest)}</Button></>;
     case "environment":
     case "paused":
       return (

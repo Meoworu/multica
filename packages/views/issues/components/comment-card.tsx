@@ -74,6 +74,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
+import { CommentQuestion } from "./question-execution";
 import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
 
 const commentActionClassName =
@@ -1220,6 +1221,7 @@ function CommentRow({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
+                <CommentQuestion id={entry.id}/>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
           <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
             <SteerReceipts issueId={issueId} entry={entry} />
@@ -1971,6 +1973,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
+                <CommentQuestion id={entry.id}/>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
                 <div className="pl-8 max-md:pl-0">
                   <SteerReceipts issueId={issueId} entry={entry} />

@@ -123,6 +123,13 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 	if e != nil {
 		return "", errBranch
 	}
+	var upstream, remoteSource string
+	var selected *demandWorkspace
+	if intent != nil && tree == root {
+		if changes, err := git("status", "--porcelain", "-z", "--untracked-files=all", "--", ".gitignore"); err != nil || changes != "" {
+			return "", errors.New("dirty_gitignore")
+		}
+	}
 	args := []string{"checkout", "--no-overwrite-ignore"}
 	if start != "" {
 		if !demandHex.MatchString(start) {
@@ -147,10 +154,23 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 		if e != nil || start == "" || w.fetch(ctx, source, start) != nil {
 			return "", errBranch
 		}
+		selected, remoteSource = &w, source
 		if source == name {
-			args = append(args, "--track", "-b", name, remote+"/"+source)
+			upstream = "refs/remotes/" + remote + "/" + source
+			args = append(args, "--track", "-b", name, upstream)
 		} else {
 			args = append(args, "--no-track", "-b", name, start)
+		}
+	}
+	if selected != nil {
+		latest, err := selected.remoteHead(ctx, remoteSource)
+		if err != nil || latest != start {
+			return "", errBranch
+		}
+		if remoteSource != name {
+			if oid, err := selected.remoteHead(ctx, name); err != nil || oid != "" {
+				return "", errBranch
+			}
 		}
 	}
 	if intent == nil {
@@ -171,9 +191,22 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 			return "", e
 		}
 	}
+	if tip, err := git("rev-parse", "HEAD"); err != nil || tip != head {
+		return "", errBranch
+	}
+	if branch, err := git("symbolic-ref", "--short", "HEAD"); err != nil || branch != current {
+		return "", errBranch
+	}
+	if local {
+		if tip, err := git("rev-parse", "--verify", ref); err != nil || tip != start {
+			return "", errBranch
+		}
+	}
 	if tree != root {
 		args = []string{"worktree", "add"}
-		if !local {
+		if upstream != "" {
+			args = append(args, "--track", "-b", name, tree, upstream)
+		} else if !local {
 			args = append(args, "--no-track", "-b", name, tree, start)
 		} else {
 			args = append(args, tree, name)
@@ -183,6 +216,12 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 	}
 	if _, e = git(args...); e != nil {
 		return "", errors.New("branch_busy_or_checkout_failed")
+	}
+	if upstream != "" {
+		actual, err := demandGit(ctx, tree, nil, "rev-parse", "--symbolic-full-name", "@{upstream}")
+		if err != nil || actual != upstream {
+			return "", errBranch
+		}
 	}
 	return prepareDirect(ctx, tree, name, start)
 }

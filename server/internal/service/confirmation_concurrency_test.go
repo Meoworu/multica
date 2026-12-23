@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -225,5 +226,97 @@ func TestQuestionAnswerVersionAndCancel(t *testing.T) {
 	}
 	if _, err := d.confirmationAction(t.Context(), nil, "cancel", r); !errors.Is(err, ErrDemandConflict) {
 		t.Fatal("cancelled answered question")
+	}
+}
+
+func TestQuestionConcurrentExecutionRetry(t *testing.T) {
+	pool := sharedTestPool(t)
+	ctx := t.Context()
+	ws, id, q := dbid.NewV7(), dbid.NewV7(), dbid.NewV7()
+	defer func() {
+		for _, table := range []string{"issue_question_execution", "issue_question_reply", "issue_question", "demand_workspace"} {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE workspace_id=$1", ws); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	// Leave the agent unavailable so the committed retry remains observable.
+	for _, statement := range []string{
+		`INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,run_id,phase,status,state)
+ VALUES($1,$2,$1,$1,$1,$1,'fixture',$1,'direct','FD-1','test','squad',$1,'planning','blocked',jsonb_build_object('agent',$3::uuid))`,
+		`INSERT INTO issue_question(id,workspace_id,issue_id,source,ask_key,digest,actor_id,author_agent,demand_id,run_id,phase,round,question_id,kind,subject_id,subject_revision,step,snapshot,allowed_actions,status,delivery)
+ VALUES($3,$2,$1,'direct','ask','digest',$1,$3,$1,$1,'planning',1,'q','demand',$1,1,'planning','{}','{}','answered','sent')`,
+		`INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,reply_id,actor_id,digest,snapshot) VALUES($2,$1,$3,'answer',$1,'digest','{}')`,
+		`INSERT INTO issue_question_execution(workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status) VALUES($2,$1,'answer','planning',$3,1,$3,'failed')`,
+	} {
+		if _, err := pool.Exec(ctx, statement, id, ws, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := TaskService{TxStarter: pool}
+	issue := db.Issue{ID: id, WorkspaceID: ws, ProjectID: id}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, key := range []string{"window1", "window2"} {
+		go func() {
+			<-start
+			results <- svc.RetryExecution(ctx, issue, q, id, protocol.QuestionRetry{Step: "execution", Attempt: 1, RequestID: key})
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	if a != nil || !errors.Is(b, ErrDemandConflict) {
+		t.Fatalf("retry results: %v, %v", a, b)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(e.attempt=2 AND e.status='waiting' AND e.predecessor=$2 AND e.task_id IS NULL)
+ FROM issue_question_execution e JOIN issue_question_reply r USING(workspace_id,issue_id,reply_id) WHERE e.workspace_id=$1`, ws, q).Scan(&ok); err != nil || !ok {
+		t.Fatalf("retry lost or duplicated: %v", err)
+	}
+}
+
+func TestQuestionMissingReceiptOnlyBlocksCurrentExecution(t *testing.T) {
+	pool := sharedTestPool(t)
+	for _, tc := range []struct {
+		name, status string
+		epoch        any
+		want         string
+	}{
+		{"before claim", "queued", nil, "unverified"},
+		{"after claim", "running", 3, "unverified"},
+		{"older lease", "running", 2, "running"},
+		{"completed", "completed", 3, "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			d := demandRecord{WorkspaceID: dbid.NewV7(), IssueID: dbid.NewV7(), TaskID: dbid.NewV7(), Epoch: 3, Revision: 8}
+			_, err = tx.Exec(ctx, `INSERT INTO issue_question_execution
+ (workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status,epoch)
+ VALUES ($1,$2,'current','planning',$2,7,$3,$4,$5),
+ ($1,$2,'other','planning',$2,7,$6,'queued',NULL)`, d.WorkspaceID, d.IssueID, d.TaskID, tc.status, tc.epoch, dbid.NewV7())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = d.blockMissingReceipt(ctx, tx); err != nil || d.Status != "blocked" || d.BlockedReason != "missing_receipt" {
+				t.Fatalf("block: %v", err)
+			}
+			var ok bool
+			err = tx.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(CASE
+ WHEN reply_id='other' THEN status='queued' AND expected_revision=7
+ WHEN $3::text='unverified' THEN status=$3 AND reason='missing_receipt' AND due_at IS NULL AND expected_revision=9
+ ELSE status=$3 AND expected_revision=7 END)
+ FROM issue_question_execution WHERE workspace_id=$1 AND issue_id=$2`, d.WorkspaceID, d.IssueID, tc.want).Scan(&ok)
+			if err != nil || !ok {
+				t.Fatalf("incorrect execution state: %v", err)
+			}
+		})
 	}
 }

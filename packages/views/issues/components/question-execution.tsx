@@ -1,0 +1,77 @@
+import { useContext } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { demandOptions, useCardDecision, useRetryQuestion, type DemandInput, type QuestionCard } from "@multica/core/issues";
+import { useActorName } from "@multica/core/workspace/hooks";
+import { Button } from "@multica/ui/components/ui/button";
+import { useT } from "../../i18n";
+import { useLocalDaemonStatus } from "../../platform";
+import { UISessionCard } from "./ui-session-card";
+import { DemandApproval } from "./demand-approval";
+import { DemandMaterials } from "./demand-materials";
+import { DemandQuestion, DemandSource } from "./demand-question";
+
+import { QuestionContext, type Scope } from "./question-context";
+
+export function DiscussionHint(){
+  const scope=useContext(QuestionContext);
+  const {t}=useT("issues");
+  return scope?.items.some(item=>item.can_answer) ? <p className="text-caption text-muted-foreground">{t($=>$.demand.discussion)}</p> : null;
+}
+
+export function CommentQuestion({id}:{id:string}){
+  const scope=useContext(QuestionContext);
+  const card=scope?.items.find(item=>item.comment_id===id);
+  return scope && card && ["demand","binding","blocked","manual","ui"].includes(card.kind) ? <ManagedCard key={card.id} scope={scope} card={card}/> : null;
+}
+
+function ManagedCard({scope,card}:{scope:Scope;card:QuestionCard}) {
+  const {ws,issue,user}=scope;
+  const {t}=useT("issues");
+  const {daemonId}=useLocalDaemonStatus();
+  const query=useQuery({...demandOptions(ws,issue,user),enabled:!!user&&card.can_answer});
+  const d=query.data;
+  const change=useCardDecision(ws,issue);
+  const retry=useRetryQuestion(ws,issue);
+  const {getActorName}=useActorName();
+  const send=(input:DemandInput,op:"decision"|"cancel"|"start"|"resume"="decision")=>{
+    if (!d || change.isPending || !card.can_answer) return;
+    const request_id="reply_id" in input && typeof input.reply_id==="string" ? input.reply_id : crypto.randomUUID();
+    change.mutate({op,input:{...input,request_id,...(d.state.authorization_id&&{authorization_id:d.state.authorization_id}),revision:d.revision,demand_id:d.id,run_id:d.run_id,phase:d.phase}});
+  };
+  const x=card.execution;
+  const successor=scope.items.find(item=>item.id===card.successor_id);
+  const reply=card.reply?.snapshot;
+  const current=card.can_answer && d && d.actor_id===user && d.run_id===card.run_id && (card.kind==="demand"? d.state.question_id===card.question_id && d.status==="awaiting_user": d.revision===card.subject_revision) && (card.kind!=="demand"||d.can_answer!==false) && !d.state.upgrade_required;
+  return <section id={"demand-question-"+(scope.items.find(q=>q.question_id===card.question_id)?.id===card.id?card.question_id:card.id)} tabIndex={-1} className="my-2 space-y-2 rounded-md border p-3 text-body">
+    {current && d ? daemonId && d.daemon_id && daemonId!==d.daemon_id ? t($=>$.demand.confirmDevice) :
+      <fieldset disabled={change.isPending||query.isFetching||query.isError} className="min-w-0 space-y-2">
+        {card.kind==="ui" ? <UISessionCard item={d} card={card}/> : card.kind==="manual" ? <DemandApproval item={d} submit={send}/> :
+        card.kind==="blocked"||card.kind==="binding" ? <>
+          <p>{d.pmo} · {d.branch} · {d.state.actual_directory} {d.blocked_reason}</p>
+          <p>{card.kind==="binding"?t($=>$.demand.unavailable):t($=>$.demand.workspaceRecovery)}</p>
+          <Button size="sm" onClick={()=>card.kind==="binding"?send({entry:"direct",development:{pmo:d.pmo,branch:d.branch,tech_doc_url:d.state.tech_doc_url}},"start"):send({},"resume")}>{t($=>$.demand.resume)}</Button>
+          {card.allowed_actions.includes("return_product") && <Button size="sm" variant="outline" onClick={()=>send({choice:"return_product"},"resume")}>{t($=>$.demand.returnProduct)}</Button>}
+        </> : d.phase==="materials" && d.state.materials ? <DemandMaterials state={d.state.materials} submit={send}/> :
+          <DemandQuestion questionId={card.question_id} question={d.state.question} state={d.state} submit={send}
+            cancel={d.state.confirm_version===1 && ["product","planning"].includes(d.phase)?()=>send({question_id:card.question_id},"cancel"):undefined}/>}
+        {card.kind==="demand" && d.phase==="materials" && !d.state.materials && <DemandSource pmo={d.pmo} branch={d.branch} current={d.state.tech_doc_url} questionId={card.question_id} submit={send}/>}
+        <DiscussionHint/>
+      </fieldset> :
+      <p>{card.snapshot?.question} {card.status==="open"?card.can_answer?t($=>$.demand.confirmChecking):t($=>$.demand.confirmOwner):!reply?t($=>$.comment.question.inactive):null}</p>}
+    {reply && <div role="status">
+      <p>{t($=>$.demand.answerSaved)} · {reply.choice} {reply.note}</p>
+      {reply.selected.length>0 && <p>{reply.selected.join(", ")}</p>}
+      {reply.paths.map(path=><p key={path.path_id}>{path.path_id} · {path.choice} {path.reason}</p>)}
+      {reply.answers.map(a=><p key={a.question_id}>{a.question_id} · {a.option_ids.join(", ")} {a.other} {a.supplement}</p>)}
+      {x && <p>{getActorName("agent",x.target_agent)} · {x.status==="completed"?t($=>$.demand.stepDone):
+        x.status==="unverified"?t($=>$.demand.stepUnverified):
+        x.status==="failed"?t($=>$.demand.failed):x.status==="running"?t($=>$.demand.stepRunning):
+        x.status==="cancelled"||x.status==="needs_input"?t($=>$.comment.question.inactive):
+        x.reason==="predecessor"?t($=>$.demand.waitPrevious):x.reason==="resource"?t($=>$.demand.unavailable):
+        x.reason==="offline"?t($=>$.demand.confirmDevice):t($=>$.demand.stepQueue)}</p>}
+    </div>}
+    {successor?.comment_id && <Button size="sm" onClick={()=>scope.jump(successor.comment_id)}>{t($=>$.demand.next)}</Button>}
+    {x && card.retry_actions.includes("execution") && <Button size="sm" disabled={retry.isPending} onClick={()=>retry.mutate({id:card.id,input:{step:"execution",request_id:crypto.randomUUID(),attempt:x.attempt}})}>{t($=>$.demand.retry)}</Button>}
+    {(change.error||retry.error||query.error) && <p role="alert">{(change.error??retry.error??query.error)?.message}</p>}
+  </section>;
+}

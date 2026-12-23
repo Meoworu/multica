@@ -227,6 +227,15 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 	}
 	done := TaskResult{Status: "completed", BranchName: w.Branch}
 	msg := w.PMO + "\n\nMultica-Demand: " + c.DemandID
+	verified := func(commit string) (TaskResult, error) {
+		if c.Interaction {
+			ev["delivery"] = protocol.DeliveryReceipt{Commit: commit, Parent: a.Head, Tree: a.CandidateTree, Report: a.ReportDigest}
+		}
+		if commit != "" {
+			ev["commit"] = commit
+		}
+		return done, nil
+	}
 	if head != a.Head {
 		// A previous attempt may have committed successfully before losing its receipt.
 		proof, e := w.git(ctx, "log", "-1", "--format=%P%n%T%n%B")
@@ -245,8 +254,7 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 		if _, err = w.git(ctx, "diff", "--cached", "--quiet", head, "--"); err != nil {
 			return failed, errors.New("index_update_failed")
 		}
-		ev["commit"] = head
-		return done, nil
+		return verified(head)
 	}
 	if !w.reviewedInputs(a.SpecDigest, a.BaselineDigest) || !w.designUnchanged(a.DesignDigest) {
 		return failed, errCandidate
@@ -259,7 +267,7 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 		return failed, errors.New("commit_failed")
 	}
 	if current["diff"] == "" {
-		return done, nil
+		return verified("")
 	}
 	// Hold Git's index lock until the CAS succeeds. Never stage unapproved bytes.
 	index, e := w.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
@@ -291,6 +299,9 @@ func (w *demandWorkspace) commitDirect(ctx context.Context, c *protocol.DemandCo
 	if os.Rename(lock, index) != nil {
 		return failed, errors.New("index_update_failed")
 	}
-	ev["commit"] = sha
-	return done, nil
+	actual, e := w.git(ctx, "rev-parse", "HEAD")
+	if e != nil || actual != sha {
+		return failed, errors.New("commit_unverified")
+	}
+	return verified(sha)
 }

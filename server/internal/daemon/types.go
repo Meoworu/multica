@@ -130,7 +130,7 @@ type Task struct {
 	IsLeaderTask                  bool                   `json:"is_leader_task,omitempty"`                   // true when executing in the squad-leader coordinator role
 	LeaderRoleResolved            bool                   `json:"leader_role_resolved,omitempty"`             // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
 	DocsEnabled                   bool                   `json:"docs_enabled,omitempty"`                     // whether the server serves Docs; current servers always send true. Absent on servers predating it, or false where an older server's docs_v1 flag was off: the brief leaves out the `multica doc` and mention://doc lines
-	AgentQuestionsEnabled         bool                   `json:"agent_questions_enabled,omitempty"`         // whether the server takes agent questions (MUL-7067). Absent on older servers: the brief leaves out `multica issue question ask`
+	AgentQuestionsEnabled         bool                   `json:"agent_questions_enabled,omitempty"`          // whether the server takes agent questions (MUL-7067). Absent on older servers: the brief leaves out `multica issue question ask`
 	PriorSessionID                string                 `json:"prior_session_id,omitempty"`                 // Claude session ID from a previous task on this issue
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
@@ -371,12 +371,13 @@ type TaskUsageEntry struct {
 
 // TaskResult is the outcome of executing a task.
 type TaskResult struct {
-	Status     string `json:"status"`
-	Comment    string `json:"comment"`
-	BranchName string `json:"branch_name,omitempty"`
-	EnvType    string `json:"env_type,omitempty"`
-	SessionID  string `json:"session_id,omitempty"` // Claude session ID for future resumption
-	WorkDir    string `json:"work_dir,omitempty"`   // working directory used during execution
+	pendingQuestions string
+	Status           string `json:"status"`
+	Comment          string `json:"comment"`
+	BranchName       string `json:"branch_name,omitempty"`
+	EnvType          string `json:"env_type,omitempty"`
+	SessionID        string `json:"session_id,omitempty"` // Claude session ID for future resumption
+	WorkDir          string `json:"work_dir,omitempty"`   // working directory used during execution
 	// DurableWorkDir replaces WorkDir only after a disposable local worktree
 	// was finalized and its removal was confirmed. Empty keeps WorkDir authoritative.
 	DurableWorkDir     string `json:"durable_work_dir,omitempty"`

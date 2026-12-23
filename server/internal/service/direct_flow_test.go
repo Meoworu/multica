@@ -16,7 +16,7 @@ import (
 )
 
 func TestDirectFlow(t *testing.T) {
-	for _, name := range []string{"single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
+	for _, name := range []string{"single-ui", "single-ui-assigned", "single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
 		squadMode := !strings.HasPrefix(name, "single")
 		managed := strings.HasSuffix(name, "-worktree") || strings.HasSuffix(name, "-in_place")
 		t.Run(name, func(t *testing.T) {
@@ -24,6 +24,9 @@ func TestDirectFlow(t *testing.T) {
 			names := []string{"materials", "developer", "review", "manual-test", "senior", "product"}
 			if name == "confirmation" || managed {
 				names = []string{"materials", "developer", "review", "manual-test", "senior", "planning", "product"}
+			}
+			if strings.HasPrefix(name, "single-ui") {
+				names = append(names, "ui-test")
 			}
 			ctx := t.Context()
 			tx, err := sharedTestPool(t).Begin(ctx)
@@ -129,6 +132,13 @@ func TestDirectFlow(t *testing.T) {
 				if _, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[4].ID); e == nil {
 					t.Fatal("unrelated agent started materials")
 				}
+				if handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID); !handled || e == nil {
+					t.Fatal("agent created authorization")
+				}
+				dev := protocol.Development{PMO: "FD-123", Branch: branch, TechDocURL: "https://example.feishu.cn/docx/a"}
+				if _, e = svc.authorizeDevelopment(ctx, issue, actor, dev, DemandRequest{RequestID: "authorize"}); e != nil {
+					t.Fatal(e)
+				}
 				handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID)
 				if e != nil || !handled {
 					t.Fatal("leader delegation failed", e)
@@ -214,12 +224,31 @@ func TestDirectFlow(t *testing.T) {
 				if e != nil || wait == nil || wait.Reason != "materials-review" {
 					t.Fatal(wait, e)
 				}
-				exec(`UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, c.TaskID)
+				filter := db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID}
+				page, err := svc.QuestionPage(ctx, filter, actor)
+				if err != nil || page.ActionableCount != 1 || len(page.Items) != 1 || !page.Items[0].CanAnswer {
+					t.Fatal("missing card", page, err)
+				}
+				other, err := svc.QuestionPage(ctx, filter, dbid.NewV7())
+				if err != nil || other.ActionableCount != 0 || other.Items[0].Snapshot != nil {
+					t.Fatal("private card exposed", err)
+				}
 				r := DemandRequest{Choice: "confirm_materials", QuestionID: question.QuestionID, ReplyID: "material-confirm", ExpectedSourceRevision: 1, BasisDigest: b.BasisDigest, DemandID: c.DemandID, RunID: c.RunID, Revision: d.Revision, RequestID: "confirm"}
 				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
 					t.Fatal(e)
 				}
+				page, err = svc.QuestionPage(ctx, filter, actor)
+				if err != nil || page.ActionableCount != 0 || page.Items[0].Reply == nil || page.Items[0].Execution == nil || page.Items[0].Execution.Status != "waiting" || readNew().TaskID.Valid {
+					t.Fatal("must wait for previous task", err)
+				}
+				exec(`UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, c.TaskID)
+				if err = svc.advanceQuestion(ctx, ws, issueID, r.ReplyID); err != nil {
+					t.Fatal(err)
+				}
 				once := readNew().TaskID
+				if !once.Valid {
+					t.Fatal("missing queued execution")
+				}
 				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
 					t.Fatal(e)
 				}
@@ -227,6 +256,29 @@ func TestDirectFlow(t *testing.T) {
 					t.Fatal("confirmation replay queued twice")
 				}
 				c = claimNew()
+				if name == "material-v2" {
+					old := c
+					failure := protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("b", 40), Outcome: "failed", Reason: "member_failed", Evidence: json.RawMessage("{}"), ResultDigest: resourceBlobDigest([]byte("{}"))}
+					if err = svc.ReportDemand(ctx, ws, "local-fixture", failure); err != nil {
+						t.Fatal(err)
+					}
+					exec("UPDATE agent_task_queue SET status='failed',completed_at=now() WHERE id=$1", c.TaskID)
+					input := protocol.QuestionRetry{Step: "execution", RequestID: "retry", Attempt: 1}
+					qid := util.MustParseUUID(page.Items[0].ID)
+					if err = svc.RetryExecution(ctx, issue, qid, actor, input); err != nil {
+						t.Fatal(err)
+					}
+					if err = svc.RetryExecution(ctx, issue, qid, actor, input); err != ErrDemandConflict {
+						t.Fatal("duplicate retry", err)
+					}
+					c = claimNew()
+					if c.TaskID == old.TaskID {
+						t.Fatal("reused failed task")
+					}
+					if err = svc.ReportDemand(ctx, ws, "local-fixture", failure); err != ErrDemandConflict || readNew().TaskID.String() != c.TaskID {
+						t.Fatal("old receipt changed the new attempt", err)
+					}
+				}
 				if c.Materials.Approval == nil || c.Materials.HandedOff {
 					t.Fatal("approval not reverified")
 				}
@@ -344,6 +396,11 @@ func TestDirectFlow(t *testing.T) {
 					if e := tx.QueryRow(ctx, "SELECT comment_id IS NOT NULL FROM confirmation_notice WHERE workspace_id=$1 AND demand_id=$2", ws, d.ID).Scan(&sent); e != nil || !sent {
 						t.Fatal("notice not sent", e)
 					}
+					exec("DELETE FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND source='direct' AND question_id=$3", ws, issueID, c.TaskID)
+					page, err := svc.QuestionPage(ctx, db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID, Question: c.TaskID}, actor)
+					if err != nil || len(page.Items) != 1 || !page.Items[0].CanAnswer || page.Items[0].CommentID == "" {
+						t.Fatal("legacy notice recovery", err)
+					}
 					if _, e := svc.ConfirmationHistory(ctx, ws, issueID, dbid.NewV7(), false, 0, "", ""); e != ErrDemandForbidden {
 						t.Fatal("unauthorized history")
 					}
@@ -442,6 +499,9 @@ func TestDirectFlow(t *testing.T) {
 			tree := strings.Repeat("b", 40)
 			run := util.UUIDToString(dbid.NewV7())
 			report := func(c *protocol.DemandContext, ev protocol.DirectEvidence) {
+				if c.Interaction || c.UI != nil {
+					ev.ConfigDigest = strings.Repeat("c", 64)
+				}
 				t.Helper()
 				raw, _ := json.Marshal(ev)
 				e := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Epoch: c.Epoch, Phase: c.Phase, RunID: run, BaseSHA: head, Outcome: "completed", Evidence: raw, ResultDigest: resourceBlobDigest(raw)})
@@ -461,7 +521,7 @@ func TestDirectFlow(t *testing.T) {
 			}
 			resume := func(choice string) *protocol.DemandContext {
 				d := read()
-				_, e := svc.ChangeDemand(ctx, issue, actor, "resume", DemandRequest{Revision: d.Revision, RequestID: "retry", DemandID: util.UUIDToString(d.ID), Choice: choice})
+				_, e := svc.ChangeDemand(ctx, issue, actor, "resume", DemandRequest{AuthorizationID: d.State.AuthorizationID, RunID: d.RunID.String(), Revision: d.Revision, RequestID: "retry", DemandID: util.UUIDToString(d.ID), Choice: choice})
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -723,7 +783,7 @@ func TestDirectFlow(t *testing.T) {
 					t.Helper()
 					d := read()
 					m := d.State.Manual
-					r := DemandRequest{RequestID: choice, ReplyID: util.UUIDToString(dbid.NewV7()), Revision: d.Revision, DemandID: util.UUIDToString(d.ID), RunID: run, Choice: choice, Note: note, Head: head, CandidateTree: tree, ReportDigest: m.ReportDigest, Digest: m.Digest, Round: m.Round}
+					r := DemandRequest{Interaction: d.State.Interaction, RequestID: choice, ReplyID: util.UUIDToString(dbid.NewV7()), Revision: d.Revision, DemandID: util.UUIDToString(d.ID), RunID: run, Choice: choice, Note: note, Head: head, CandidateTree: tree, ReportDigest: m.ReportDigest, Digest: m.Digest, Round: m.Round}
 					if choice == "retest" {
 						r.Selected = []string{"d"}
 					}
@@ -740,6 +800,69 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("replay", choice, e)
 					}
 					return r
+				}
+				if strings.HasPrefix(name, "single-ui") {
+					d := read()
+					d.State.Interaction = true
+					d.State.ExecutionMode = "in_place"
+					d.State.Release = strings.Repeat("a", 64)
+					exec("UPDATE demand_workspace SET state=$2 WHERE id=$1", d.ID, d.State)
+					if name == "single-ui-assigned" {
+						issue.AssigneeID = objects[len(objects)-1].ID
+						exec("UPDATE issue SET assignee_type='agent',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
+						issue, err = q.GetIssue(ctx, issueID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						task, err = svc.EnqueueTaskForIssueByActor(ctx, issue, actor)
+						if err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						act("start_ui_test", "")
+					}
+					c := claim()
+					if c.UI == nil || c.UI.Source != c.TaskID || c.UI.Independent != (name == "single-ui-assigned") {
+						t.Fatal("unbound UI session")
+					}
+					source := c.TaskID
+					for _, step := range []string{"login-confirmation", "selection", "report"} {
+						p := &protocol.UIPrompt{ID: strings.Repeat("a", 32), Step: step, Scope: strings.Repeat("a", 64), Device: "fixture", Lines: []string{"preview"}}
+						var cases []string
+						switch step {
+						case "login-confirmation":
+							p.Actions = []string{"login"}
+						case "selection":
+							p.Actions = []string{"select"}
+							p.Cases = map[string]string{"1": "example"}
+							cases = []string{"1"}
+						case "report":
+							p.Actions = []string{"ack"}
+							p.Report = strings.Repeat("b", 64)
+						}
+						report(c, protocol.DirectEvidence{Tree: tree, Diff: diff, UI: p})
+						d = read()
+						page, e := svc.QuestionPage(ctx, db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID}, actor)
+						if e != nil || len(page.Items) == 0 || !page.Items[0].CanAnswer || page.Items[0].Kind != "ui" {
+							t.Fatal(step, "missing card", e)
+						}
+						a := &protocol.UIAction{Session: c.UI.ID, Round: 1, Step: step, Revision: d.Revision, ReplyID: step, Action: p.Actions[0], Cases: cases, Report: p.Report}
+						r := DemandRequest{Interaction: true, UI: a, QuestionID: page.Items[0].ID, RequestID: step, ReplyID: step, Revision: d.Revision, DemandID: d.ID.String(), RunID: run, Choice: "ui:" + a.Action, Selected: cases, ReportDigest: p.Report, Digest: a.Session, Round: 1, Phase: step}
+						for range 2 {
+							if _, e = svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
+								t.Fatal(step, e)
+							}
+						}
+						c = claim()
+						if c.UI == nil || c.UI.Source != source || c.UI.Action == nil || c.UI.Action.Step != step {
+							t.Fatal(step, "scope changed")
+						}
+					}
+					report(c, protocol.DirectEvidence{Tree: tree, Diff: diff})
+					if after := read(); after.State.Approval != nil || after.State.UI != nil || after.Status != "awaiting_user" {
+						t.Fatal("UI report must not authorize delivery")
+					}
+					return
 				}
 				if squadMode {
 					act("defer_self_test", "")
@@ -881,7 +1004,11 @@ func TestDirectFlow(t *testing.T) {
 					act("retry_commit", "")
 					c = claim()
 				}
-				report(c, protocol.DirectEvidence{Commit: commit, ConfigDigest: strings.Repeat("c", 64), ConstitutionSource: "absent"})
+				delivery := protocol.DirectEvidence{Commit: commit, ConfigDigest: strings.Repeat("c", 64), ConstitutionSource: "absent"}
+				if read().State.Interaction {
+					delivery.Delivery = &protocol.DeliveryReceipt{Commit: commit, Parent: head, Tree: tree, Report: c.Approval.ReportDigest}
+				}
+				report(c, delivery)
 				finished, err := q.GetIssue(ctx, issueID)
 				if err != nil || finished.Status != "done" {
 					t.Fatal("not completed", err)

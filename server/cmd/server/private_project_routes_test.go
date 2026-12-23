@@ -38,10 +38,21 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
-	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
-	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
-	"issue-views/{id}":                 func(f *privateRouteFixture, _ string) string { return f.projectView() },
-	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
+	"projects/{id}":          func(f *privateRouteFixture, _ string) string { return f.projectID },
+	"resources/{resourceId}": func(f *privateRouteFixture, _ string) string { return f.projectResource() },
+	"issue-views/{id}":       func(f *privateRouteFixture, _ string) string { return f.projectView() },
+	"issues/{id}":            func(f *privateRouteFixture, _ string) string { return f.issue() },
+	"questions/{questionID}": func(f *privateRouteFixture, _ string) string {
+		return f.once("question", func() string {
+			c := f.comment()
+			return f.fx.Insert(f.t, "issue_question", dbfx.Cols{
+				"id": uuid.NewString(), "workspace_id": f.fx.WorkspaceID, "issue_id": f.issue(), "source": "agent",
+				"ask_key": c, "digest": "fixture", "actor_id": f.fx.UserID, "author_agent": f.shared.agentID,
+				"phase": "agent", "round": 1, "question_id": c, "kind": "agent", "subject_id": c,
+				"subject_revision": 1, "step": "answer", "snapshot": "{}", "allowed_actions": []string{"answer"}, "comment_id": c,
+			})
+		})
+	},
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },

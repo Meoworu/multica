@@ -1048,6 +1048,26 @@ type DemandWorkspace struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DevelopmentRequest struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	ActorID     pgtype.UUID `json:"actor_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+	ResourceID  pgtype.UUID `json:"resource_id"`
+	Binding     []byte      `json:"binding"`
+	Pmo         string      `json:"pmo"`
+	Branch      string      `json:"branch"`
+	TechDocUrl  pgtype.Text `json:"tech_doc_url"`
+	Revision    int64       `json:"revision"`
+	DemandID    pgtype.UUID `json:"demand_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	Stage       string      `json:"stage"`
+	Reason      string      `json:"reason"`
+	Active      bool        `json:"active"`
+}
+
 type DingtalkBotIdentity struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	InstallationID   pgtype.UUID        `json:"installation_id"`
@@ -1535,6 +1555,65 @@ type IssuePullRequestExclusion struct {
 	ExcludedByType pgtype.Text        `json:"excluded_by_type"`
 	ExcludedByID   pgtype.UUID        `json:"excluded_by_id"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type IssueQuestion struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	Source          string             `json:"source"`
+	AskKey          string             `json:"ask_key"`
+	Digest          string             `json:"digest"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	AuthorAgent     pgtype.UUID        `json:"author_agent"`
+	SourceTask      pgtype.UUID        `json:"source_task"`
+	AuthorizationID pgtype.UUID        `json:"authorization_id"`
+	DemandID        pgtype.UUID        `json:"demand_id"`
+	RunID           pgtype.UUID        `json:"run_id"`
+	Phase           string             `json:"phase"`
+	Round           int32              `json:"round"`
+	QuestionID      string             `json:"question_id"`
+	Version         int32              `json:"version"`
+	Kind            string             `json:"kind"`
+	SubjectID       pgtype.UUID        `json:"subject_id"`
+	SubjectRevision int64              `json:"subject_revision"`
+	Step            string             `json:"step"`
+	Snapshot        []byte             `json:"snapshot"`
+	AllowedActions  []string           `json:"allowed_actions"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	Delivery        string             `json:"delivery"`
+	Status          string             `json:"status"`
+	SuccessorID     pgtype.UUID        `json:"successor_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type IssueQuestionExecution struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	ReplyID          string             `json:"reply_id"`
+	Step             string             `json:"step"`
+	TargetAgent      pgtype.UUID        `json:"target_agent"`
+	ExpectedRevision int64              `json:"expected_revision"`
+	Predecessor      pgtype.UUID        `json:"predecessor"`
+	Attempt          int32              `json:"attempt"`
+	TaskID           pgtype.UUID        `json:"task_id"`
+	Epoch            pgtype.Int8        `json:"epoch"`
+	Status           string             `json:"status"`
+	Reason           string             `json:"reason"`
+	DueAt            pgtype.Timestamptz `json:"due_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IssueQuestionReply struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	QuestionID  pgtype.UUID        `json:"question_id"`
+	ReplyID     string             `json:"reply_id"`
+	ActorID     pgtype.UUID        `json:"actor_id"`
+	Digest      string             `json:"digest"`
+	Snapshot    []byte             `json:"snapshot"`
+	CommentID   pgtype.UUID        `json:"comment_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
 type IssueReaction struct {

@@ -244,6 +244,12 @@ func TestDemandWorkspaceMatrix(t *testing.T) {
 						if w.BaseSHA != expected || mode == "worktree" && (w.Tree == root || git("branch", "--show-current") != "master") {
 							t.Fatal(w)
 						}
+						if source == "remote" {
+							upstream, err := w.git(t.Context(), "rev-parse", "--symbolic-full-name", "@{upstream}")
+							if err != nil || upstream != "refs/remotes/origin/"+name {
+								t.Fatal("missing upstream", upstream, err)
+							}
+						}
 						c.BaseSHA = expected
 						if open().Tree != w.Tree {
 							t.Fatal("lost binding")
@@ -262,7 +268,7 @@ func TestDemandWorkspaceMatrix(t *testing.T) {
 }
 
 func TestManagedBranchGuard(t *testing.T) {
-	for _, kind := range []string{"offline", "busy", "collision", "symlink", "dirty", "tracked", "nested"} {
+	for _, kind := range []string{"offline", "busy", "collision", "symlink", "dirty", "ignore", "tracked", "nested"} {
 		t.Run(kind, func(t *testing.T) {
 			root := directRepo(t)
 			w := &demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: "FD-123"}, RunID: fixtureRun}
@@ -289,6 +295,8 @@ func TestManagedBranchGuard(t *testing.T) {
 				if e := os.Symlink(t.TempDir(), filepath.Join(root, ".specify")); e != nil {
 					t.Fatal(e)
 				}
+			case "ignore":
+				fakeDirectMember(t, root, ".gitignore", "mine\n")
 			case "dirty":
 				fakeDirectMember(t, root, "button", "mine")
 			case "tracked":

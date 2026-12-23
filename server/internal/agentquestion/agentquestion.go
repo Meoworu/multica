@@ -59,7 +59,8 @@ type Question struct {
 	Description string   `json:"description,omitempty"`
 	Options     []Option `json:"options"`
 	// A written answer must be enabled explicitly.
-	AllowOther *bool `json:"allow_other,omitempty"`
+	AllowSupplement bool  `json:"allow_supplement,omitempty"`
+	AllowOther      *bool `json:"allow_other,omitempty"`
 }
 
 // Payload is the structured part of a question comment: 1 to MaxQuestions
@@ -74,6 +75,7 @@ type Payload struct {
 type Answer struct {
 	QuestionID string   `json:"question_id"`
 	OptionIDs  []string `json:"option_ids"`
+	Supplement string   `json:"supplement,omitempty"`
 	Other      string   `json:"other,omitempty"`
 }
 
@@ -153,6 +155,9 @@ func Normalize(p Payload) (Payload, error) {
 			if err := checkText(oat+".description", o.Description, 0, MaxOptionDescriptionRunes); err != nil {
 				return Payload{}, err
 			}
+			if q.AllowSupplement && (q.Description == "" || o.Description == "") {
+				return Payload{}, fmt.Errorf("%s: explain the decision, impact and recommendation", oat)
+			}
 			if o.Recommended {
 				recommended++
 			}
@@ -211,6 +216,13 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 			ids = append(ids, id)
 		}
 		a.OptionIDs = ids
+		a.Supplement = strings.TrimSpace(a.Supplement)
+		if a.Supplement != "" && !q.AllowSupplement {
+			return nil, fmt.Errorf("question %q does not allow a supplement", q.ID)
+		}
+		if err := checkText("supplement", a.Supplement, 0, MaxOtherRunes); err != nil {
+			return nil, err
+		}
 		a.Other = strings.TrimSpace(a.Other)
 		if a.Other != "" && !q.OtherAllowed() {
 			return nil, fmt.Errorf("question %q does not take a written answer", q.ID)

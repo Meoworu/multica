@@ -32,6 +32,7 @@ export interface AgentQuestionItem {
   options: AgentQuestionOption[];
   /** Offers a written answer next to the options. */
   allow_other: boolean;
+  allow_supplement?: boolean;
 }
 
 /**
@@ -48,6 +49,7 @@ export interface AgentQuestionAnswerItem {
   question_id: string;
   option_ids: string[];
   other?: string;
+  supplement?: string;
 }
 
 /** Set on a member's answer to an agent question. */

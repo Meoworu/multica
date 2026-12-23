@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func assignedSquad(i db.Issue) pgtype.UUID {
 }
 
 // Only the explicit development action creates a branch binding.
-func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAgentTaskParams, manual protocol.Development, resource string) error {
+func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAgentTaskParams, manual protocol.Development, resource string, auth pgtype.UUID) error {
 	if !p.Workbench || s.TxStarter == nil || !i.ProjectID.Valid || p.IsLeaderTask.Bool {
 		return nil
 	}
@@ -115,7 +116,7 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	}
 	d, e := demandRead(ctx, tx, i.WorkspaceID, i.ID, true, true)
 	if e == nil && d.Status != "released" {
-		if d.WorkflowVersion != "direct" || d.ProjectID != i.ProjectID || d.ResourceID != rid || d.SubscriptionID != sub {
+		if d.ActorID != p.OriginatorUserID || d.State.AuthorizationID != "" && d.State.AuthorizationID != auth.String() || d.WorkflowVersion != "direct" || d.ProjectID != i.ProjectID || d.ResourceID != rid || d.SubscriptionID != sub {
 			return ErrDemandConflict
 		}
 		if manual.PMO != d.PMO || manual.Branch != d.Branch || manual.TechDocURL != "" && manual.TechDocURL != d.State.TechDocURL {
@@ -150,15 +151,23 @@ func (s *TaskService) bindDirect(ctx context.Context, i db.Issue, p db.CreateAge
 	if v.TechDocURL != "" {
 		input.Sources = append(input.Sources, protocol.MaterialSource{ID: "initial-tech-doc", Type: "tech-doc", URL: v.TechDocURL})
 	}
-	state := demandState{Interaction: interaction, Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1, Materials: &protocol.MaterialState{Version: 2, Input: input}}
+	state := demandState{AuthorizationID: auth.String(), Interaction: interaction, Agent: p.AgentID, RoleKey: role, Squad: assignedSquad(i), TechDocURL: v.TechDocURL, SourceRevision: 1, Materials: &protocol.MaterialState{Version: 2, Input: input}}
 	if state.Interaction {
 		state.ExecutionMode = mode
 		state.WorkspaceKey = util.UUIDToString(run)
 	} else if mode != "in_place" {
 		return ErrDemandForbidden
 	}
+	demandID := dbid.NewV7()
+	tag, e := tx.Exec(ctx, `UPDATE development_request SET demand_id=$3,run_id=$4,resource_id=$5,binding=binding||jsonb_build_object('daemon',$6::text,'mode',$7::text),stage='preparing',revision=revision+1 WHERE workspace_id=$1 AND id=$2 AND active AND run_id IS NULL`, i.WorkspaceID, auth, demandID, run, rid, daemon, mode)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrDemandConflict
+	}
 	_, e = tx.Exec(ctx, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,state,run_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11,$12)`, dbid.NewV7(), i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, state, run)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9,$10,'squad',$11,$12)`, demandID, i.WorkspaceID, i.ID, i.ProjectID, actor, rid, daemon, sub, v.PMO, v.Branch, state, run)
 	if e != nil {
 		return e
 	}
@@ -209,6 +218,12 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 	if e != nil {
 		return nil, ErrDemandForbidden
 	}
+	if role == "ui-test" && (d.State.UI == nil || d.TaskID != t.ID || d.State.UI.Candidate != d.State.CandidateTree) {
+		return nil, ErrDemandForbidden
+	}
+	if d.State.UI != nil && role != "ui-test" {
+		return nil, ErrDemandConflict
+	}
 	if !control {
 		if d.State.ConfirmVersion == 1 && (d.confirmationStage() || role == "product" || role == "planning") && d.TaskID != t.ID {
 			return nil, ErrDemandConflict
@@ -257,7 +272,13 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		}
 		d.State.Approval = nil
 	}
+	if role == "ui-test" && d.State.UI.Source == "" {
+		d.State.UI.Source = t.ID.String()
+	}
 	d.Epoch++
+	if _, e = tx.Exec(ctx, `UPDATE issue_question_execution SET status='running',epoch=$3,updated_at=now() WHERE workspace_id=$1 AND task_id=$2 AND status='queued'`, d.WorkspaceID, t.ID, d.Epoch); e != nil {
+		return nil, e
+	}
 	d.State.ClaimRevision = d.Revision + 1
 	d.BlockedReason = ""
 	if e = d.save(ctx, tx); e != nil {
@@ -285,6 +306,7 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		c.ReviewedSpec = d.State.Review.SpecDigest
 		c.ReviewedBaseline = d.State.Review.BaselineDigest
 	}
+	c.UI = d.State.UI
 	c.TechDocURL = d.State.TechDocURL
 	c.SourceRevision = d.State.SourceRevision
 	c.QuestionID = d.State.QuestionID
@@ -343,6 +365,9 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	if !uniqueJSON(r.Evidence, &ev) || len(ev.Diff) > 512*1024 {
 		return ErrDemandInvalid
 	}
+	if ev.UI != nil && d.Phase != "ui-test" {
+		return ErrDemandInvalid
+	}
 	if d.State.Interaction && r.Outcome == "completed" {
 		if len(ev.ConfigDigest) != 64 || !demandSHA.MatchString(ev.ConfigDigest) || d.State.ConfigDigest != "" && d.State.ConfigDigest != ev.ConfigDigest {
 			return ErrDemandConflict
@@ -353,7 +378,7 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	if ev.FeishuAccount && ev.MaterialAttempt == "" && d.State.Materials == nil {
 		return ErrDemandInvalid
 	}
-	if ev.MaterialAttempt != "" && (r.Outcome != "completed" || ev.Question == "" || d.Phase != "materials") || ev.Question != "" && (r.Outcome != "completed" || !questionPhase(d.Phase)) {
+	if ev.MaterialAttempt != "" && (r.Outcome != "completed" || ev.Question == "" || d.Phase != "materials") || ev.Question != "" && (r.Outcome != "completed" || !questionPhase(d.Phase) && !choicePhase(d.Phase)) || len(ev.Questions) > 0 && ev.Question == "" {
 		return ErrDemandInvalid
 	}
 	if r.BaseSHA != "" {
@@ -390,6 +415,12 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 	}
 	switch r.Outcome {
 	case "prepared":
+		if ev.ActualDirectory != "" {
+			if !filepath.IsAbs(ev.ActualDirectory) || filepath.Clean(ev.ActualDirectory) != ev.ActualDirectory || ev.ActualBranch != d.Branch || d.State.ActualDirectory != "" && d.State.ActualDirectory != ev.ActualDirectory {
+				return ErrDemandConflict
+			}
+			d.State.ActualDirectory = ev.ActualDirectory
+		}
 		if d.BaseSHA == "" || d.Phase == "deliver" {
 			return ErrDemandInvalid
 		}
@@ -398,8 +429,9 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 			r.Reason = confirmationReason(r.Reason)
 		}
 		d.blockDirect(r.Reason)
-		if (d.Phase == "deliver" || d.Phase == "manual-test") && (r.Reason == "candidate_changed" || r.Reason == "staged_changes" || r.Reason == "unverified_business_changes") {
+		if (d.Phase == "deliver" || d.Phase == "manual-test" || d.Phase == "ui-test") && (r.Reason == "candidate_changed" || r.Reason == "staged_changes" || r.Reason == "unverified_business_changes") {
 			d.State.Approval = nil
+			d.State.UI = nil
 			d.Phase = "developer"
 			d.State.Review = nil
 			if m := d.State.Manual; m != nil {
@@ -435,6 +467,12 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		if d.Phase == "deliver" {
 			if d.State.Approval == nil || ev.Commit != "" && !demandSHA.MatchString(ev.Commit) || (ev.Commit == "") != (d.State.Diff == "") {
 				return ErrDemandConflict
+			}
+			if d.State.Interaction {
+				a := d.State.Approval
+				if ev.Delivery == nil || *ev.Delivery != (protocol.DeliveryReceipt{Commit: ev.Commit, Parent: a.Head, Tree: a.CandidateTree, Report: a.ReportDigest}) || a.CandidateTree != d.State.CandidateTree || a.Head != d.State.Head || d.State.Manual == nil || a.ReportDigest != d.State.Manual.ReportDigest || d.State.Manual.FinalAction != "confirm_local" {
+					return ErrDemandConflict
+				}
 			}
 			d.State.Commit = ev.Commit
 			d.State.AcceptanceResult = "passed"
@@ -473,10 +511,32 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 					m.HandedOff = true
 					materialHandoff = true
 				}
+				if choicePhase(d.Phase) {
+					d.State.Confirmation = nil
+				}
 				d.State.QuestionID = ""
 				d.State.MaterialAttempt = ""
 				d.State.FeishuQuestion = false
 				switch d.Phase {
+				case "ui-test":
+					ui := d.State.UI
+					if err := d.acceptUI(ev.UI); err != nil {
+						return err
+					}
+					if ev.UI == nil && !ui.Independent {
+						switch ui.Action.Action {
+						case "manual":
+							d.State.Manual.Stage = "collecting"
+							nextRole = "manual-test"
+						case "repair":
+							m := d.State.Manual
+							m.Stage = "repair"
+							m.Repairing = true
+							m.Feedback = strings.Join(ui.Prompt.Lines, "\n")
+							d.State.Review = nil
+							nextRole = "developer"
+						}
+					}
 				case "review":
 					if err := d.finishReview(ev.Review, task); err != nil {
 						return err
@@ -525,7 +585,7 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		d.TaskID = next.ID
 		d.Status = "preparing"
 	}
-	if r.Outcome == "completed" && d.Phase == "review" && d.State.Review.Verdict == "PASS" && d.State.Manual.Repairing {
+	if r.Outcome == "completed" && r.Phase == "review" && d.Phase == "review" && d.State.Review != nil && d.State.Review.Verdict == "PASS" && d.State.Manual != nil && d.State.Manual.Repairing {
 		if err := d.selectDirectRole(ctx, tx, "manual-test"); err != nil {
 			return err
 		}
@@ -539,6 +599,19 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 		}
 		d.TaskID = next.ID
 		d.Status = "preparing"
+	}
+	if r.Outcome != "prepared" {
+		result, reason := "completed", ""
+		if d.Status == "awaiting_user" {
+			result = "needs_input"
+		}
+		if r.Outcome == "failed" {
+			result = "failed"
+			reason = confirmationReason(r.Reason)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE issue_question_execution SET status=$4,reason=$5,expected_revision=$6,updated_at=now(),due_at=NULL WHERE workspace_id=$1 AND task_id=$2 AND epoch=$3 AND status='running'`, d.WorkspaceID, task, d.Epoch, result, reason, d.Revision+1); err != nil {
+			return err
+		}
 	}
 	if tracked || d.State.Interaction {
 		result := r.Outcome
@@ -592,7 +665,17 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 		if e != nil || !CanMemberInvokeAgent(ctx, s.Queries, a, actor, i.WorkspaceID) {
 			return nil, ErrDemandForbidden
 		}
-		if e = s.bindDirect(ctx, i, db.CreateAgentTaskParams{Workbench: true, AgentID: aid, RuntimeID: a.RuntimeID, OriginatorUserID: actor}, v, r.ResourceID); e != nil {
+		auth, e := s.authorizeDevelopment(ctx, i, actor, v, r)
+		if e != nil {
+			return nil, e
+		}
+		if r.Choice == "authorize" {
+			return s.GetDemand(ctx, i.WorkspaceID, i.ID, actor)
+		}
+		if e = s.bindDirect(ctx, i, db.CreateAgentTaskParams{Workbench: true, AgentID: aid, RuntimeID: a.RuntimeID, OriginatorUserID: actor}, v, r.ResourceID, auth); e != nil {
+			if errors.Is(e, ErrDemandForbidden) {
+				return s.blockBinding(ctx, i, actor, aid, auth, r.Revision)
+			}
 			return nil, e
 		}
 	}
@@ -611,7 +694,27 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	if op != "start" && d.State.Interaction && !r.Interaction {
 		return nil, fmt.Errorf("%w: upgrade for frontend_interaction_v1", ErrDemandConflict)
 	}
+	if op == "start" && (d.TaskID.Valid || d.State.LastDirectTask.Valid) {
+		return d.view()
+	}
+	if op == "resume" && d.State.AuthorizationID != "" && (r.AuthorizationID != d.State.AuthorizationID || r.RunID != d.RunID.String()) {
+		return nil, ErrDemandConflict
+	}
 	before := d.Status
+	var card db.IssueQuestion
+	secret := d.State.FeishuQuestion
+	if op == "decision" && d.Status == "awaiting_user" && d.State.QuestionID != "" && r.QuestionID == d.State.QuestionID && r.Choice != "feedback" {
+		card, e = db.New(tx).FindIssueQuestion(ctx, db.FindIssueQuestionParams{WorkspaceID: d.WorkspaceID, IssueID: i.ID, Source: "direct", AskKey: d.questionKey()})
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return nil, e
+		}
+		if card.ID.Valid && card.Delivery != "sent" {
+			if d.State.Interaction {
+				return nil, ErrDemandConflict
+			}
+			card = db.IssueQuestion{}
+		}
+	}
 	action := d.confirmationStage() && (op == "decision" || op == "cancel")
 	if action && d.State.Interaction && op == "decision" && (r.Choice == "answer" || r.Choice == "resolve_analysis") {
 		if r.Phase != d.Phase || strings.TrimSpace(r.ReplyID) == "" || len(r.ReplyID) > 128 {
@@ -631,6 +734,9 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 			return d.view()
 		}
 	}
+	if r.Choice == "start_ui_test" && r.ReplyID == "" {
+		r.ReplyID = r.RequestID
+	}
 	if op == "decision" && !action {
 		replay, err := d.replay(ctx, tx, r)
 		if err != nil {
@@ -643,7 +749,12 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	if op != "start" && (r.DemandID != util.UUIDToString(d.ID) || r.Revision != d.Revision) {
 		return nil, ErrDemandConflict
 	}
-	if d.TaskID.Valid {
+	if op != "start" && d.State.Interaction {
+		if err := d.checkConfirmationIssue(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	if d.TaskID.Valid && !card.ID.Valid {
 		previous, err := db.New(tx).GetAgentTask(ctx, d.TaskID)
 		if err != nil || !previous.CompletedAt.Valid {
 			return nil, ErrDemandConflict
@@ -677,20 +788,53 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 			}
 			d.State.Choice = r.Choice
 		}
+		if r.Choice == "return_product" {
+			if !d.State.Interaction || d.State.ConfirmVersion != 1 || d.Status != "blocked" || (d.Phase != "developer" && d.Phase != "senior") || d.State.UI != nil || d.State.OldRun != "" {
+				return nil, ErrDemandConflict
+			}
+			if err := d.selectDirectRole(ctx, tx, "product"); err != nil {
+				return nil, err
+			}
+			d.State.Approval = nil
+			d.State.Manual = nil
+			d.State.Review = nil
+			d.State.Confirmation = nil
+			d.State.Decisions = nil
+			d.State.QuestionID = ""
+			d.State.Question = ""
+			d.State.Answer = ""
+			d.State.Blocks = 0
+			d.State.RecoverWrites = false
+			d.Phase = "product"
+			d.Status = "preparing"
+			d.BlockedReason = ""
+			break
+		}
 		if d.Phase == "developer" && d.State.RoleKey != "developer" {
 			if err := d.selectDirectRole(ctx, tx, "developer"); err != nil {
 				return nil, err
 			}
 		}
 		// Only the owner-initiated retry may reconcile a failed writer.
-		d.State.RecoverWrites = d.Status == "blocked" && (d.BlockedReason == "member_failed" || d.BlockedReason == "missing_receipt" || d.BlockedReason == "candidate_changed") && (d.Phase == "developer" || d.Phase == "senior")
+		d.State.RecoverWrites = !d.State.Interaction && d.Status == "blocked" && (d.BlockedReason == "member_failed" || d.BlockedReason == "missing_receipt" || d.BlockedReason == "candidate_changed") && (d.Phase == "developer" || d.Phase == "senior")
 		if d.Phase == "deliver" && d.State.Approval != nil {
 			d.Status = "delivering"
 		} else {
 			d.Status = "preparing"
 		}
 	case "decision":
-		if action {
+		if r.UI != nil {
+			enqueue, e = d.decideUI(ctx, tx, r)
+		} else if d.State.UI != nil {
+			return nil, ErrDemandConflict
+		} else if r.Choice == "start_ui_test" {
+			enqueue, e = d.startUI(r)
+		} else if choicePhase(d.Phase) && d.State.Confirmation != nil && d.Status == "awaiting_user" {
+			if !card.ID.Valid || r.Choice != "answer" || r.Phase != d.Phase || r.RunID != d.RunID.String() {
+				return nil, ErrDemandConflict
+			}
+			enqueue, e = d.confirmationAction(ctx, tx, op, r)
+		} else if action {
 			if err := d.checkConfirmationIssue(ctx, tx); err != nil {
 				return nil, err
 			}
@@ -722,7 +866,9 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 			role := "manual-test"
 			original := d.State.Agent
 			restore := action || r.Choice == "answer" || r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc" || materialAction(r.Choice)
-			if restore {
+			if r.UI != nil || r.Choice == "start_ui_test" {
+				role = "ui-test"
+			} else if restore {
 				role = d.Phase
 			} else if r.Choice == "repair" {
 				role = "developer"
@@ -761,8 +907,15 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 			return nil, e
 		}
 	}
+	deferred := enqueue && card.ID.Valid
+	if deferred {
+		d.TaskID = pgtype.UUID{}
+		if r.ReplyID == "" {
+			r.ReplyID = r.RequestID
+		}
+	}
 	var task db.AgentTaskQueue
-	if enqueue {
+	if enqueue && !deferred {
 		// A deferred session was assigned directly to the tester. Restore the original
 		// squad for the repair so member mentions retain the same dispatch policy.
 		if (op == "decision" && r.Choice == "repair" || op == "resume" && d.Phase == "developer" && d.State.RoleKey == "manual-test") && d.State.Squad.Valid && i.AssigneeType.String == "agent" {
@@ -785,6 +938,11 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 		}
 		d.TaskID = task.ID
 	}
+	if op == "decision" && !action && !deferred && r.Choice != "save_manual_draft" && r.ReplyID != "" {
+		if e = d.saveStepReply(ctx, tx, r); e != nil {
+			return nil, e
+		}
+	}
 	if op == "decision" && !action && r.Choice == "save_manual_draft" {
 		_, e = tx.Exec(ctx, `UPDATE demand_workspace SET state=$3 WHERE workspace_id=$1 AND id=$2`, d.WorkspaceID, d.ID, d.State)
 	} else {
@@ -792,6 +950,11 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	}
 	if e != nil {
 		return nil, e
+	}
+	if deferred {
+		if e = d.saveCardReply(ctx, tx, card, r, card.SourceTask, secret); e != nil {
+			return nil, e
+		}
 	}
 	if op == "decision" && !action {
 		if d.State.Interaction && (materialAction(r.Choice) || r.Choice == "submit_manual_batch") {
@@ -806,7 +969,14 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	if e = tx.Commit(ctx); e != nil {
 		return nil, e
 	}
-	if enqueue {
+	if deferred {
+		// The answer is committed. A failed enqueue remains eligible for the next sweep.
+		if err := s.advanceQuestion(ctx, i.WorkspaceID, i.ID, r.ReplyID); err == nil {
+			if view, err := s.GetDemand(ctx, i.WorkspaceID, i.ID, actor); err == nil {
+				return view, nil
+			}
+		}
+	} else if enqueue {
 		s.publishDeferredWorkflowHandoff(ctx, task)
 	}
 	return d.view()

@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { QuestionContext } from "./question-context";
+import { useContext, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleHelp, CornerUpLeft, Loader2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
@@ -28,6 +30,7 @@ const OTHER = "__other__";
 interface Draft {
   selected: string[];
   other: string;
+  supplement?:string;
 }
 
 /** The question a comment carries, or null for a plain or deleted comment. */
@@ -52,6 +55,7 @@ function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswe
     question_id: question.id,
     option_ids: draft.selected.filter((id) => id !== OTHER),
     ...(other ? { other } : {}),
+    ...(question.allow_supplement && draft.supplement?.trim() ? {supplement:draft.supplement.trim()} : {}),
   };
 }
 
@@ -86,13 +90,20 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
   const { getActorName } = useActorName();
   const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const answer = useAnswerCommentQuestion(issueId);
+  const scope=useContext(QuestionContext);
+  const card=scope?.items.find(item=>item.comment_id===entry.id);
+  const last=useRef<{key:string;id:string}|null>(null);
+  if(card && !card.can_answer) return <p>{t($=>$.comment.question.inactive)}</p>;
   return <QuestionChoices question={question} pending={answer.isPending} footer={<>
     <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
     <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>
   </>} onSubmit={answers => {
-    answer.mutateAsync({ commentId: entry.id, answers }).then(
+    const key=JSON.stringify([card?.id,card?.subject_revision,answers]);
+    if(last.current?.key!==key) last.current={key,id:crypto.randomUUID()};
+    const coord=scope && card && (card.kind==="coordinator"||card.kind==="agent")?{ws:scope.ws,issue:issueId,id:card.id,authorization_id:card.authorization_id,revision:card.subject_revision,reply_id:last.current.id}:undefined;
+    answer.mutateAsync({ commentId: entry.id, answers,...(coord && {coord}) }).then(
       (result) => {
-        // Saved, but the agent did not start: a reply in the thread starts it.
+        // A saved answer may still be waiting for its agent.
         if (result?.agent_started === false) {
           toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
         }
@@ -257,6 +268,13 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
             </OptionRow>
           )}
         </div>
+        {current.allow_supplement && <label className="block text-caption">
+          {t($=>$.demand.supplementNote)}
+          <Textarea disabled={pending} value={draft?.supplement??""} maxLength={2000} onChange={e=>{
+            const supplement=e.target.value;
+            setDrafts(prev=>({...prev,[current.id]:{...(prev[current.id]??{selected:[],other:""}),supplement}}));
+          }}/>
+        </label>}
       </div>
 
       <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
@@ -372,6 +390,7 @@ function answerLabels(question: AgentQuestionItem, answer: AgentQuestionAnswerIt
   if (!answer) return [];
   const labels = question.options.filter((o) => answer.option_ids.includes(o.id)).map((o) => o.label);
   if (answer.other) labels.push(answer.other);
+  if(answer.supplement)labels.push(answer.supplement);
   return labels;
 }
 

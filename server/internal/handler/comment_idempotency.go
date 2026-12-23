@@ -66,6 +66,9 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return nil, false
 	}
+	return newCommentReceipt(issue, parentID, commentType, authorType, authorID, key), true
+}
+func newCommentReceipt(issue db.Issue, parentID pgtype.UUID, commentType, authorType, authorID, key string) *commentIdempotency {
 	payload, _ := json.Marshal(struct {
 		IssueID  string `json:"issue_id"`
 		ParentID string `json:"parent_id"`
@@ -82,7 +85,7 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		issueID:       issue.ID,
 		fingerprint:   sum[:],
 		issueRevision: issue.Revision,
-	}, true
+	}
 }
 
 // claim records the receipt inside the comment's transaction. It must run

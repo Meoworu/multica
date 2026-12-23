@@ -1268,9 +1268,9 @@ function collectThreadCommentIds(
 export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
-      api.answerCommentQuestion(commentId, answers),
-    onSettled:()=>qc.invalidateQueries({predicate:query=>query.queryKey[2]==="pending-questions"}),
+    mutationFn: ({ commentId, answers,coord }: { commentId: string; answers: AgentQuestionAnswerItem[];coord?:Parameters<typeof api.answerCommentQuestion>[2] }) =>
+      api.answerCommentQuestion(commentId, answers,coord),
+    onSettled:()=>qc.invalidateQueries({predicate:query=>query.queryKey[2]==="pending-questions" || query.queryKey[3]===issueId && query.queryKey[4]==="questions"}),
     onSuccess: ({ question, answer }) => {
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });

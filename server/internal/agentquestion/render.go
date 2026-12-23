@@ -81,6 +81,10 @@ func RenderAnswer(p Payload, answers []Answer) string {
 			b.WriteString(id)
 			b.WriteString("`)")
 		}
+		if a.Supplement != "" {
+			b.WriteString("\n- Supplement: ")
+			b.WriteString(escapeInline(a.Supplement))
+		}
 		if a.Other != "" {
 			b.WriteString("\n- Other: ")
 			b.WriteString(escapeInline(a.Other))

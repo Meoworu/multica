@@ -27,6 +27,10 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   starts your next run. It names each question title and the chosen option
   labels and ids (`- Current filter (`filtered`)`), or `- Other: ...` for a
   written answer. A plain reply under the question is discussion: it neither
-  answers nor starts you. Only someone who may start you can answer; if the
+  answers nor starts you. Only the issue initiator with permission to start you can answer; if the
   answer is deleted, the question opens again.
-- Questions and answers cannot be edited; delete and ask again.
+- Explain each option’s impact and the reason for any recommendation.
+  Set allow_supplement to true for optional notes alongside selected options.
+  Never preselect a recommendation or treat a note as approval.
+- On failure retain the file, parent and Idempotency-Key. Retry the identical
+  request from the original run. Never switch to a text reply.

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Agent questions (MUL-7067). `issue question ask` posts a comment that the
@@ -140,19 +143,45 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	}
 	var result map[string]any
 	respHeaders, err := client.PostJSONWithHeaders(ctx, "/api/issues/"+issueRef.ID+"/comments", body, headers, &result)
+	replayed := false
+	if err != nil && idempotencyKey != "" && commentAddDeliveryUncertain(err) {
+		// The POST may have used up the transport deadline. Reconcile with a
+		// fresh deadline, retaining the CLI cancellation and original task token.
+		parent := cmd.Context()
+		if parent == nil {
+			parent = context.Background()
+		}
+		reconcile, stop := context.WithTimeout(parent, cli.APITimeout())
+		defer stop()
+		endpoint := "/api/issues/" + url.PathEscape(issueRef.ID) + "/comments/idempotent"
+		if parentID != "" {
+			endpoint += "?parent_id=" + url.QueryEscape(parentID)
+		}
+		var saved map[string]any
+		h, lookupErr := client.GetJSONWithRequestHeaders(reconcile, endpoint, headers, &saved)
+		var rejection *cli.HTTPError
+		if lookupErr == nil && h.Get("Idempotent-Replayed") == "true" && saved["question"] != nil {
+			replayed, result, err = true, saved, nil
+		} else if client.TaskID != "" && errors.As(lookupErr, &rejection) && rejection.StatusCode == http.StatusNotFound && strings.Contains(rejection.Body, "no comment has been posted with this Idempotency-Key") {
+			respHeaders, err = client.PostJSONWithHeaders(reconcile, "/api/issues/"+issueRef.ID+"/comments", body, headers, &result)
+		}
+	}
 	if err != nil {
 		if idempotencyKey != "" && commentAddDeliveryUncertain(err) {
-			fmt.Fprintln(os.Stderr, "The question may have been posted. Rerunning this exact command is safe: the server returns the question already posted instead of posting it twice.")
+			if e := cli.RetainQuestion(protocol.QuestionEnvelope{Task: client.TaskID, Issue: issueRef.ID, Parent: parentID, Key: idempotencyKey, Payload: normalized}); e != nil {
+				fmt.Fprintln(os.Stderr, "Could not retain the question in the task directory.")
+			}
+			fmt.Fprintln(os.Stderr, "Retain the input file and original idempotency key. The question may have been posted. Rerunning this exact command is safe: the server returns the question already posted instead of posting it twice.")
 		}
 		return fmt.Errorf("ask question: %w", err)
 	}
 	if _, ok := result["question"]; !ok {
 		// A server without agent questions ignores the field and keeps only
 		// the text, which would leave the person without the questions.
-		return errors.New("this Multica server does not support questions; post them as a normal comment with `multica issue comment add` instead")
+		return errors.New("this Multica server does not support questions; keep the original file and key, upgrade the server and retry")
 	}
 
-	if respHeaders.Get("Idempotent-Replayed") == "true" {
+	if replayed || respHeaders.Get("Idempotent-Replayed") == "true" {
 		fmt.Fprintf(os.Stderr, "Question was already posted to issue %s by an earlier attempt; not posted again.\n", issueRef.Display)
 	} else {
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueRef.Display)

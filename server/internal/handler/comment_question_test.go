@@ -9,9 +9,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func exportQuestionBody(parentID string) map[string]any {
@@ -92,6 +95,15 @@ func TestAgentQuestionAnswerStartsTheAskingAgent(t *testing.T) {
 		t.Fatalf("expected one follow-up run for the asking agent, got %d", queued)
 	}
 
+	// A lost response must not create another reply or another run.
+	req := newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer", map[string]any{
+		"reply_id": answered.ReplyID, "answers": []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}},
+	})
+	var replay AnswerCommentQuestionResponse
+	testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", question.ID)).Want(http.StatusOK).JSON(&replay)
+	if replay.Answer.ID != answered.Answer.ID {
+		t.Fatal("replay replaced answer")
+	}
 	// The first answer wins; a second submit gets the question as it stands.
 	resp := answerQuestion(t, question.ID, []map[string]any{
 		{"question_id": "scope", "option_ids": []string{"all"}},
@@ -517,5 +529,74 @@ func TestQuestionWithBlockerDefers(t *testing.T) {
 	promote()
 	if questionTaskCount(t, f.issueID, f.agentID) != 1 {
 		t.Fatal("did not resume")
+	}
+}
+
+func TestQuestionDeliveryAfterRunExit(t *testing.T) {
+	t.Setenv("MULTICA_LOCAL_MODE", "1")
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM issue_question WHERE issue_id=$1", f.issueID)
+	ctx := t.Context()
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := exportQuestionBody(f.triggerID)
+	body["type"] = "stage_question"
+	var staged struct {
+		ID string `json:"question_id"`
+	}
+	for range 2 {
+		request := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		request.Header.Set("Idempotency-Key", "ask-"+f.taskID)
+		testutil.Call(t, testHandler.CreateComment, withURLParam(request, "id", f.issueID)).Want(http.StatusAccepted).JSON(&staged)
+	}
+	p, err := testHandler.Queries.FindIssueQuestion(ctx, db.FindIssueQuestionParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, Source: "agent", AskKey: f.taskID + "/ask-" + f.taskID})
+	if err != nil || p.ID.String() != staged.ID || p.CommentID.Valid || p.Delivery != "pending" {
+		t.Fatalf("invalid stage: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", f.taskID)
+	req := newRequest("POST", "/api/issues/"+f.issueID+"/questions/"+p.ID.String()+"/retry", nil)
+	retry := protocol.QuestionRetry{Step: "delivery", Attempt: 1, RequestID: "retry"}
+	if _, err = testHandler.retryStagedQuestion(req, issue, p.ID, dbid.NewV7(), retry); err == nil {
+		t.Fatal("unauthorized delivery")
+	}
+	for range 2 {
+		if ok, e := testHandler.retryStagedQuestion(req, issue, p.ID, issue.CreatorID, retry); !ok || e != nil {
+			t.Fatalf("retry: %t %v", ok, e)
+		}
+	}
+	var count int
+	if err = testPool.QueryRow(ctx, "SELECT count(*) FROM comment WHERE issue_id=$1 AND source_task_id=$2 AND parent_id=$3 AND question IS NOT NULL", issue.ID, p.SourceTask, f.triggerID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("unexpected delivery count %d: %v", count, err)
+	}
+}
+
+func TestQuestionTerminalEnvelopeScope(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM issue_question WHERE issue_id=$1", f.issueID)
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := protocol.QuestionEnvelope{Task: f.taskID, Issue: f.issueID, Parent: f.triggerID, Key: "offline"}
+	data, _ := json.Marshal(exportQuestionBody(f.triggerID)["question"])
+	if err = json.Unmarshal(data, &q.Payload); err != nil {
+		t.Fatal(err)
+	}
+	foreign := q
+	foreign.Issue = dbid.NewV7().String()
+	foreign.Key = "wrong-issue"
+	r := newRequest("POST", "/api/daemon/tasks/"+f.taskID+"/pending-questions", nil)
+	for range 2 {
+		if err = testHandler.stageTaskEnvelopes(r, task, testWorkspaceID, []protocol.QuestionEnvelope{q, foreign}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var valid bool
+	if err = testPool.QueryRow(t.Context(), `SELECT count(*)=1 AND bool_and(ask_key=$2 AND delivery='pending' AND comment_id IS NULL) FROM issue_question WHERE issue_id=$1`, f.issueID, f.taskID+"/offline").Scan(&valid); err != nil || !valid {
+		t.Fatalf("outbox replay crossed issue or sent without authorization: %v", err)
 	}
 }

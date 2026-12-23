@@ -64,7 +64,7 @@ func (d *Daemon) demandReport(ctx context.Context, t Task, w *demandWorkspace, o
 	defer cancel()
 	path := "/api/daemon/tasks/" + url.PathEscape(t.ID) + "/demand"
 	err := d.client.postJSON(ctx, path, r, nil)
-	if err != nil && c.ConfirmVersion == 1 && outcome != "prepared" && ctx.Err() == nil {
+	if err != nil && (c.ConfirmVersion == 1 || c.Interaction) && outcome != "prepared" && ctx.Err() == nil {
 		return d.client.postJSON(ctx, path, r, nil)
 	}
 	return err

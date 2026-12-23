@@ -100,6 +100,11 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 				return nil, err
 			}
 		}
+		if !memberHandoff && !source.Valid && !handoff && !d.TaskID.Valid {
+			if _, err = d.assignedUI(ctx, tx, task); err != nil {
+				return nil, err
+			}
+		}
 		if memberHandoff || task.ID == d.TaskID || (source.Valid && source == d.State.LastDirectTask) ||
 			(!source.Valid && handoff && d.Status != "released") {
 			return d.claimDirect(ctx, tx, task, daemonID, slices.Contains(capabilities, protocol.ConfirmationCapability))

@@ -135,3 +135,29 @@ it("reports only the device mismatch and hides the answer on another device", ()
   expect(screen.queryByText("private question")).toBeNull();
   expect(state.access).toHaveBeenCalledWith("w", "i", "device_mismatch", expect.any(String));
 });
+
+it("leaves a linked question in its comment only", () => {
+  state.demand={id:"id",workflow_version:"direct",daemon_id:"local",actor_id:"u",
+    status:"awaiting_user",phase:"product",revision:3,run_id:"run",
+    state:{question_id:"linked",question:"Choose scope"}};
+  renderWithI18n(<DemandPanel {...panel.props} inlineQuestions={["linked"]}/>);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByText("Choose scope")).toBeNull();
+});
+
+it("keeps an unsupported interaction read-only",()=>{
+  state.demand={workflow_version:"direct",actor_id:"u",status:"blocked",daemon_id:"local",phase:"binding",
+    blocked_reason:"Update required",state:{upgrade_required:true}};
+  renderWithI18n(panel);
+  expect(screen.getByText("Update required")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("binds explicit UI testing to the reviewed candidate without approving delivery",()=>{
+  state.demand={id:"d",workflow_version:"direct",actor_id:"u",daemon_id:"local",phase:"review",
+    status:"awaiting_user",revision:4,run_id:"run",state:{interaction:true,manual:{stage:"choice",round:1},candidate_tree:"tree",head:"head"}};
+  renderWithI18n(panel);
+  fireEvent.click(screen.getByRole("button",{name:"Start UI test"}));
+  expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({op:"decision",
+    input:expect.objectContaining({choice:"start_ui_test",head:"head",candidate_tree:"tree",revision:4,reply_id:expect.any(String)})}));
+});

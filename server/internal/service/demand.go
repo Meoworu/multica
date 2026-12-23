@@ -30,6 +30,8 @@ type FindingDecision struct {
 	Action string `json:"action"`
 }
 type DemandRequest struct {
+	UI                     *protocol.UIAction        `json:"-"`
+	AuthorizationID        string                    `json:"authorization_id,omitempty"`
 	DraftRevision          int                       `json:"draft_revision,omitempty"`
 	FinalAction            string                    `json:"final_action,omitempty"`
 	Paths                  []manualChoice            `json:"paths,omitempty"`
@@ -115,6 +117,9 @@ type demandRecord struct {
 }
 
 type demandState struct {
+	UI                 *protocol.UISession      `json:"ui_session,omitempty"`
+	AuthorizationID    string                   `json:"authorization_id,omitempty"`
+	ActualDirectory    string                   `json:"actual_directory,omitempty"`
 	ConfigDigest       string                   `json:"config_digest,omitempty"`
 	ConstitutionSource string                   `json:"constitution_source,omitempty"`
 	Interaction        bool                     `json:"interaction,omitempty"`
@@ -214,6 +219,15 @@ func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
  AND kind='demand' AND current_setting('multica.metrics', true)='on'`, d.WorkspaceID, d.IssueID, fmt.Sprintf("%s:%d", d.ID.String(), d.Revision), d.Round, d.TaskID)
 	}
 	if err == nil && (d.WorkflowVersion == "direct" || d.WorkflowVersion == generalVersion) {
+		if d.State.AuthorizationID != "" {
+			_, err = tx.Exec(ctx, `UPDATE development_request SET stage=$3,reason=$4,active=$3<>'released',revision=revision+1 WHERE workspace_id=$1 AND demand_id=$2 AND active`, d.WorkspaceID, d.ID, d.Status, d.BlockedReason)
+			if err != nil {
+				return err
+			}
+		}
+		if err = d.syncStep(ctx, tx); err != nil {
+			return err
+		}
 		return d.projectStatus(ctx, tx)
 	}
 	return err
@@ -229,6 +243,11 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 	}
 	defer tx.Rollback(ctx)
 	d, err := demandRead(ctx, tx, ws, issue, true, true)
+	if len(viewer) > 0 && (errors.Is(err, pgx.ErrNoRows) || err == nil && d.Status == "released") {
+		if pending, e := pendingDevelopment(ctx, tx, ws, issue, viewer[0]); !errors.Is(e, pgx.ErrNoRows) {
+			return pending, e
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +261,10 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 		if d.confirmationStage() {
 			d.ReceiptPending = task.CompletedAt.Valid
 		} else if task.CompletedAt.Valid {
+			if e = d.blockMissingReceipt(ctx, tx); e != nil {
+				return nil, e
+			}
 			d.TaskID = pgtype.UUID{}
-			d.blockDirect("missing_receipt")
 			if e = d.save(ctx, tx); e != nil {
 				return nil, e
 			}

@@ -49,7 +49,7 @@ func TestFeishuAccount(t *testing.T) {
 	c.WorkspaceID = "other"
 	check("")
 	c.WorkspaceID = "w"
-	for _, name := range []string{"git.user", "Display Name"} {
+	for _, name := range []string{"git.user", "Display Name", "zhixiang", ".wu", "wu.", "a..b", "a@example.org", "a.b@example.org"} {
 		if err := os.WriteFile(git, []byte("[user]\n name = "+name+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}

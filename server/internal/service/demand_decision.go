@@ -26,7 +26,7 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 		return d.changeTechnicalSource(actor, r)
 	}
 	if r.Choice == "answer" {
-		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || !questionPhase(d.Phase) || s.QuestionID == "" || r.QuestionID != s.QuestionID || !safeDemandText(r.Note) || r.Development != nil {
+		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || (!questionPhase(d.Phase) && !(choicePhase(d.Phase) && s.Confirmation != nil && len(s.Confirmation.Questions) > 0)) || s.QuestionID == "" || r.QuestionID != s.QuestionID || !safeDemandText(r.Note) || r.Development != nil {
 			return false, ErrDemandInvalid
 		}
 		if s.FeishuQuestion && !protocol.ValidFeishuUser(strings.TrimSpace(r.Note)) {
@@ -51,6 +51,11 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			d.Status = "awaiting_user"
 		}
 		return false, nil
+	}
+	if m.Stage == "deferred" && d.Status == "deferred" && r.Choice == "start_manual" {
+		m.Stage = "collecting"
+		d.Status = "preparing"
+		return true, nil
 	}
 	switch m.Stage {
 	case "choice":

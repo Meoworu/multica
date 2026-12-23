@@ -22,7 +22,7 @@ func globalFeishuUser(ctx context.Context) string {
 	cmd.Dir = string(filepath.Separator)
 	out, err := cmd.Output()
 	name := strings.TrimSpace(string(out))
-	if err != nil || !protocol.ValidFeishuUser(name) {
+	if err != nil || !protocol.ValidFeishuUser(name) || !strings.Contains(name, ".") || strings.ContainsAny(name, "@") || strings.HasSuffix(name, ".") || strings.Contains(name, "..") {
 		return ""
 	}
 	return name

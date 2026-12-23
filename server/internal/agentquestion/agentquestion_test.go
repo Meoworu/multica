@@ -213,3 +213,27 @@ func TestRenderAnswerNeutralizesMentions(t *testing.T) {
 		t.Fatal("answer body must never read as a /note")
 	}
 }
+
+func TestSupplementIndependent(t *testing.T) {
+	q := scopeQuestion()
+	q.AllowSupplement = true
+	q.Description = "Decide the export scope."
+	p := normalized(t, q)
+	a := Answer{QuestionID: q.ID, OptionIDs: []string{"filtered"}, Supplement: " Only paid orders "}
+	got, err := NormalizeAnswers(p, []Answer{a})
+	if err != nil || got[0].Supplement != "Only paid orders" || !strings.Contains(RenderAnswer(p, got), "Only paid orders") {
+		t.Fatal(got, err)
+	}
+	for _, invalid := range []Answer{{QuestionID: q.ID, Supplement: "only"}, {QuestionID: q.ID, OptionIDs: a.OptionIDs, Supplement: strings.Repeat("x", 2001)}} {
+		if _, err = NormalizeAnswers(p, []Answer{invalid}); err == nil {
+			t.Fatal("invalid supplement")
+		}
+	}
+	q.Options[0].Description = ""
+	if _, err = Normalize(Payload{Questions: []Question{q}}); err == nil {
+		t.Fatal("missing recommendation reason")
+	}
+	if _, err = NormalizeAnswers(normalized(t, scopeQuestion()), []Answer{a}); err == nil {
+		t.Fatal("disabled supplement")
+	}
+}

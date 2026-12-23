@@ -32,7 +32,15 @@ func (s *TaskService) RunConfirmations(ctx context.Context, pool *pgxpool.Pool) 
 		select {
 		case <-ctx.Done():
 			return
+		case prev := <-s.questionWake:
+			if err := s.scanQuestions(ctx, pool, prev); err != nil {
+				slog.Warn("question wake failed")
+			}
+			continue
 		case <-ticker.C:
+			if err := s.scanQuestions(ctx, pool, pgtype.UUID{}); err != nil {
+				slog.Warn("question scan failed")
+			}
 		}
 		for i := 0; i < 32; i++ {
 			err := s.sweepConfirmation(ctx, pool)
@@ -60,8 +68,8 @@ func (s *TaskService) sweepConfirmationFor(ctx context.Context, pool TxStarter, 
 	var ws, id pgtype.UUID
 	e = tx.QueryRow(ctx, `SELECT d.workspace_id,d.id FROM demand_workspace d
  LEFT JOIN agent_task_queue t ON t.id=d.active_task_id
- WHERE ($1::uuid IS NULL OR d.workspace_id=$1) AND d.workflow_version='direct' AND d.state->>'confirm_version'='1' AND d.phase IN ('product','planning')
- AND (t.completed_at<now()-interval '30 seconds' OR EXISTS(SELECT FROM confirmation_notice n WHERE n.workspace_id=d.workspace_id AND n.demand_id=d.id AND n.due_at<=now()))
+ WHERE ($1::uuid IS NULL OR d.workspace_id=$1) AND d.workflow_version='direct'
+ AND ((d.state->>'confirm_version'='1' AND d.phase IN ('product','planning') AND t.completed_at<now()-interval '30 seconds') OR EXISTS(SELECT FROM confirmation_notice n WHERE n.workspace_id=d.workspace_id AND n.demand_id=d.id AND n.due_at<=now()))
  ORDER BY d.updated_at LIMIT 1 FOR NO KEY UPDATE OF d SKIP LOCKED`, workspace).Scan(&ws, &id)
 	if e != nil {
 		return e
@@ -70,14 +78,16 @@ func (s *TaskService) sweepConfirmationFor(ctx context.Context, pool TxStarter, 
 	if e != nil {
 		return e
 	}
-	if d.TaskID.Valid {
+	if d.TaskID.Valid && d.confirmationStage() {
 		var expired bool
 		if e = tx.QueryRow(ctx, "SELECT completed_at IS NOT NULL AND completed_at<now()-interval '30 seconds' FROM agent_task_queue WHERE id=$1", d.TaskID).Scan(&expired); e != nil {
 			return e
 		}
 		if expired {
 			before := d.Status
-			d.blockDirect("missing_receipt")
+			if e = d.blockMissingReceipt(ctx, tx); e != nil {
+				return e
+			}
 			if e = d.logConfirmation(ctx, tx, "lost:"+util.UUIDToString(d.TaskID), "", "timeout", before, "missing_receipt"); e != nil {
 				return e
 			}

@@ -28,6 +28,7 @@ func TestTerminalReportStoreRoundTripAndPermissions(t *testing.T) {
 	report := terminalTaskReport{
 		kind:                  terminalTaskReportComplete,
 		taskID:                "task-private",
+		pendingQuestions:      `[{"Key":"pending"}]`,
 		output:                "private final answer",
 		branchName:            "agent/private",
 		sessionID:             "session-private",

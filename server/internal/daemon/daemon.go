@@ -278,15 +278,16 @@ const (
 // reportTerminalTask gives the durable outbox one insertion point without
 // revisiting every task exit when it is added.
 type terminalTaskReport struct {
-	kind           terminalTaskReportKind
-	taskID         string
-	output         string
-	branchName     string
-	errorMessage   string
-	sessionID      string
-	workDir        string
-	durableWorkDir string
-	failureReason  string
+	pendingQuestions string
+	kind             terminalTaskReportKind
+	taskID           string
+	output           string
+	branchName       string
+	errorMessage     string
+	sessionID        string
+	workDir          string
+	durableWorkDir   string
+	failureReason    string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
@@ -7275,6 +7276,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionID:             result.SessionID,
 			workDir:               result.WorkDir,
 			durableWorkDir:        result.DurableWorkDir,
+			pendingQuestions:      result.pendingQuestions,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		})
@@ -7320,6 +7322,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			pendingQuestions:      result.pendingQuestions,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
@@ -7372,7 +7375,7 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), terminalTaskReportTimeout)
 	defer cancel()
-	err := d.sendTerminalTaskReport(ctx, report, defaultTerminalRetrySchedule)
+	err := d.sendTerminalTaskReport(ctx, &report, persisted, defaultTerminalRetrySchedule)
 	if err != nil {
 		quarantined := false
 		if persisted {
@@ -7424,9 +7427,14 @@ func (d *Daemon) terminalReportClock() time.Time {
 	return time.Now()
 }
 
-func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
+func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report *terminalTaskReport, persisted bool, schedule []time.Duration) error {
 	if d.terminalReportSend != nil {
-		return d.terminalReportSend(ctx, report, schedule)
+		return d.terminalReportSend(ctx, *report, schedule)
+	}
+	if report.pendingQuestions != "" {
+		if err := d.syncPendingQuestions(ctx, report, persisted); err != nil {
+			return err
+		}
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
@@ -7436,7 +7444,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 		}
 		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule, d.metricRepository(ctx, dir))
 	case terminalTaskReportFail:
-		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
+		return d.client.failTaskWithRetrySchedule(ctx, *report, schedule)
 	default:
 		return fmt.Errorf("unsupported terminal task report kind %d", report.kind)
 	}
@@ -9990,6 +9998,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	if task.IssueID != "" && taskTempDir != "" && task.Demand == nil {
+		agentEnv["MULTICA_QUESTION_OUTBOX"] = taskTempDir
+		defer func() {
+			if e := reconcileTaskQuestions(ctx, taskTempDir, task, agentToken, d.cfg.ServerBaseURL, &taskResult.pendingQuestions); e != nil {
+				taskLog.Warn("question reconciliation incomplete", "error", e)
+			}
+		}()
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}

@@ -170,6 +170,11 @@ func (d *demandRecord) confirmationAction(ctx context.Context, tx pgx.Tx, op str
 		return false, ErrDemandConflict
 	}
 	if op == "cancel" {
+		if d.ID.Valid {
+			if _, err := tx.Exec(ctx, `UPDATE issue_question SET status='cancelled' WHERE workspace_id=$1 AND issue_id=$2 AND demand_id=$3 AND run_id=$4 AND question_id=$5 AND status='open'`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, s.QuestionID); err != nil {
+				return false, err
+			}
+		}
 		d.Status = "released"
 		s.AcceptanceResult = "cancelled"
 		s.Question = ""
@@ -229,7 +234,7 @@ func reportDigest(r protocol.DemandReport) string {
 }
 
 func (d *demandRecord) checkConfirmationIssue(ctx context.Context, tx pgx.Tx) error {
-	if !d.confirmationStage() {
+	if !d.confirmationStage() && !(d.WorkflowVersion == "direct" && d.State.Interaction) {
 		return nil
 	}
 	var status string

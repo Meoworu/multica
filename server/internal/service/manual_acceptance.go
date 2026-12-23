@@ -55,7 +55,11 @@ func (d *demandRecord) recordReply(ctx context.Context, tx pgx.Tx, r DemandReque
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO manual_acceptance_event(workspace_id,issue_id,run_id,reply_id,actor_id,digest,payload) VALUES($1,$2,$3,$4,$5,$6,$7)`, d.WorkspaceID, d.IssueID, d.RunID, r.ReplyID, d.ActorID, manualHash(r), map[string]any{"request": r, "receipt": receipt})
+	digest := manualHash(r)
+	if d.State.FeishuQuestion {
+		r.Note = ""
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO manual_acceptance_event(workspace_id,issue_id,run_id,reply_id,actor_id,digest,payload) VALUES($1,$2,$3,$4,$5,$6,$7)`, d.WorkspaceID, d.IssueID, d.RunID, r.ReplyID, d.ActorID, digest, map[string]any{"request": r, "receipt": receipt})
 	return err
 }
 func (d *demandRecord) seal(ctx context.Context, tx pgx.Tx) error {

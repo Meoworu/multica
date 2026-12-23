@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -101,7 +102,16 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if e != nil {
 		return res, e
 	}
-	if e = d.demandReport(ctx, t, w, "prepared", "", map[string]any{}); e != nil {
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	if source, err := d.demandSource(t); err != nil || source != w.Source {
+		return res, errOwnership
+	}
+	if _, err := prepareDirect(ctx, w.Tree, c.Branch, w.BaseSHA); err != nil {
+		return res, err
+	}
+	if e = d.demandReport(ctx, t, w, "prepared", "", map[string]any{"actual_directory": w.Tree, "actual_branch": w.Branch}); e != nil {
 		return res, e
 	}
 	if c.Materials != nil && c.RoleKey == "materials" && c.Materials.Approval != nil {
@@ -163,6 +173,18 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 	if c.Interaction {
 		env["QSPEC_INTERACTION"] = protocol.InteractionCapability
 	}
+	if c.RoleKey == "ui-test" {
+		if c.UI == nil || c.UI.Candidate != c.PreviousTree || c.UI.Source == "" {
+			return res, errCandidate
+		}
+		raw, err := json.Marshal(c.UI)
+		if err != nil {
+			return res, err
+		}
+		env["QSPEC_UI_SESSION"] = string(raw)
+		env["UI_SESSION_MODE"] = "multica"
+		env["RUN_ID"] = c.RunID
+	}
 	env["QSPEC_AGENT_ROLE"] = c.RoleKey
 	env["QSPEC_AGENT_TASK"] = c.TaskID
 	env["QSPEC_QUESTION_ID"] = c.QuestionID
@@ -196,7 +218,8 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 			env["QSPEC_SOURCE_REVISION"] = fmt.Sprint(c.SourceRevision)
 		}
 	}
-	if c.RoleKey == "product" || c.RoleKey == "planning" || c.RoleKey == "materials" {
+	stageChoice := c.Interaction && (c.RoleKey == "developer" || c.RoleKey == "senior" || c.RoleKey == "review" || c.RoleKey == "manual-test")
+	if stageChoice || c.RoleKey == "product" || c.RoleKey == "planning" || c.RoleKey == "materials" {
 		if filepath.Base(c.TaskID) != c.TaskID || c.TaskID == "" {
 			return res, errRun
 		}
@@ -288,7 +311,19 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 				evidence["question"] = string(b)
 				return res, nil
 			}
-			evidence["question"] = string(b)
+			if stageChoice {
+				var payload agentquestion.Payload
+				if json.Unmarshal(b, &payload) != nil {
+					return res, errors.New("question_invalid")
+				}
+				payload, err = agentquestion.Normalize(payload)
+				if err != nil || payload.Text == "" {
+					return res, errors.New("question_invalid")
+				}
+				evidence["question"], evidence["questions"] = payload.Text, payload.Questions
+			} else {
+				evidence["question"] = string(b)
+			}
 		}
 	}
 	if c.ConfirmVersion == 1 {
@@ -324,6 +359,20 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		if e != nil || after != reviewed {
 			return res, errCandidate
 		}
+	}
+	if c.RoleKey == "ui-test" {
+		var result struct {
+			Session string             `json:"session_id"`
+			Task    string             `json:"task_id"`
+			Prompt  *protocol.UIPrompt `json:"prompt"`
+		}
+		if demandRead(filepath.Join(w.runDir(), "ui-card-"+c.TaskID+".json"), &result) != nil || result.Session != c.UI.ID || result.Task != c.TaskID {
+			return res, errors.New("ui_receipt_missing")
+		}
+		evidence["ui_prompt"] = result.Prompt
+	}
+	if evidence["questions"] != nil {
+		return res, nil
 	}
 	return res, w.manualEvidence(c, evidence)
 }
