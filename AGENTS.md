@@ -10,6 +10,13 @@ Multica is a task management platform where people and agents collaborate on iss
 - To draw a missing icon in `@multica/ui/icons`, follow `.agents/skills/multica-icons/SKILL.md`.
 - When superseding a community PR or crediting an external contributor, add their ID-based GitHub noreply `Co-authored-by:` trailer to a branch commit via `scripts/co-author` (not only the PR description); see [CONTRIBUTING.md](CONTRIBUTING.md#crediting-co-authors).
 
+## Multica Local development
+
+- For Local design, implementation and review, check the relevant code and tests on the latest [upstream main](https://github.com/multica-ai/multica/tree/main) against the integrated revision. Reuse existing entry points, permissions, dispatch and recovery. No merge or upgrade is required. If offline, identify the local revision used.
+- Implement only the gap required by the current feature. Avoid speculative abstractions, separate authorization stores, duplicate state machines and parallel dispatch paths. Honor explicit user intent within its original scope without asking twice.
+- Default to no additional permission checks, approvals, confirmations or blocking validation. Add a restriction only for an explicit requirement or a concrete risk of unauthorized access, data loss or duplicate execution. Explain why existing controls are insufficient and use the least disruptive option. Preserve access boundaries and required commit and release approvals. Prefer automatic recovery or a warning when safe.
+- For dispatch or recovery changes, test existing squad handoffs, direct assignments and retries. Existing callers must not fail solely because a new field or record is absent. When blocking is necessary, surface the reason and a recovery action.
+
 ## Package Boundaries
 
 Dependency direction is `views -> core + ui` (`core` and `ui` stay independent); `apps/web` and `apps/desktop` own framework/Electron wiring; `apps/mobile` is independent and imports only types and pure utility subpaths from `@multica/core`. ESLint enforces the `packages/core`, `packages/ui`, `packages/views`, and `apps/mobile` import/store/storage rules.
