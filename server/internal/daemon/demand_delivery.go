@@ -86,6 +86,22 @@ func (w *demandWorkspace) snapshotCandidate(ctx context.Context, ev map[string]a
 		// Broad git add rejects ignored directory pathspecs on some Git versions.
 		// Enumerate only visible business changes against the temporary index.
 		filters := []string{"--", ".", ":(exclude)specs", ":(exclude).specify", ":(exclude).multica", ":(exclude).gitignore", ":(exclude).agents", ":(exclude).claude", ":(exclude).codex", ":(exclude).tars", ":(exclude).qfe", ":(exclude).env*"}
+		if w.bindingDir != "" {
+			var protected map[string]string
+			file := filepath.Join(w.bindingDir, "protected.json")
+			if _, err := os.Lstat(file); !os.IsNotExist(err) {
+				if demandRead(file, &protected) != nil {
+					return errors.New("local_edit_baseline_unavailable")
+				}
+				for name, baseline := range protected {
+					current, err := localEditFingerprint(w.Tree, name)
+					if err != nil || current != baseline {
+						return errors.New("local_edit_conflict")
+					}
+					filters = append(filters, ":(exclude,literal)"+name)
+				}
+			}
+		}
 		for _, prefix := range [][]string{{"diff", "--name-only", "--no-renames", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
 			paths, err := git(append(prefix, filters...)...)
 			if err != nil {

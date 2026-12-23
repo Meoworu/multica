@@ -28,6 +28,7 @@ func TestManagedIgnore(t *testing.T) {
 			fakeDirectMember(t, root, constitutionPath, "policy")
 			fakeDirectMember(t, root, ".specify/config", "private")
 			c := &protocol.DemandContext{Interaction: true, ExecutionMode: mode, WorkspaceKey: fixtureRun, Branch: w.Branch, RunID: fixtureRun}
+			fakeDirectMember(t, root, "button", "unrelated local edit")
 			state := t.TempDir()
 			if e := w.openManaged(t.Context(), state, c); e != nil {
 				t.Fatal(e)
@@ -53,6 +54,19 @@ func TestManagedIgnore(t *testing.T) {
 			}
 			if git("diff", "--cached", "--name-only") != "" {
 				t.Fatal("index modified")
+			}
+			if got := git("show", ev["tree"].(string)+":button"); got != "original" {
+				t.Fatal("user edit in delivery", got)
+			}
+			if body, e := os.ReadFile(filepath.Join(root, "button")); e != nil || string(body) != "unrelated local edit" {
+				t.Fatal("user edit lost", e)
+			}
+			if mode == "in_place" {
+				fakeDirectMember(t, root, "button", "user edit plus member edit")
+				if err := w.directCandidate(t.Context(), map[string]any{}); err == nil || err.Error() != "local_edit_conflict" {
+					t.Fatal("overlapping edit silently excluded", err)
+				}
+				fakeDirectMember(t, root, "button", "unrelated local edit")
 			}
 			files := git("ls-tree", "-r", "--name-only", ev["tree"].(string))
 			if strings.Contains(files, constitutionPath) != (mode == "in_place") || strings.Contains(files, ".specify/config") {

@@ -2077,10 +2077,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		ordinary = db.SaveOrdinaryQuestionParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, ActorID: issue.CreatorID, AuthorAgent: parseUUID(authorID), SourceTask: sourceTaskID, AskKey: sourceTaskID.String() + "/" + key, Snapshot: questionJSON, Digest: fmt.Sprintf("%x", sha256.Sum256(append([]byte(uuidToString(parentID)+"\n"), questionJSON...)))}
 		if task, ok := h.taskFromRequestHeader(r); ok && task.IsLeaderTask {
-			err := h.DB.QueryRow(r.Context(), `SELECT a.id,a.revision,a.actor_id FROM development_request a JOIN squad s ON s.workspace_id=a.workspace_id AND s.id=a.squad_id AND s.leader_id=$3 AND s.archived_at IS NULL
- WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.squad_id=$4 AND a.actor_id=$5 AND a.active AND a.run_id IS NULL`, issue.WorkspaceID, issue.ID, task.AgentID, task.SquadID, task.OriginatorUserID).Scan(&authorization, &authRevision, &ordinary.ActorID)
+			err := h.DB.QueryRow(r.Context(), `SELECT a.id,a.revision,a.actor_id FROM development_request a JOIN issue i ON i.id=a.issue_id AND i.workspace_id=a.workspace_id AND i.project_id=a.project_id
+ JOIN squad s ON s.workspace_id=i.workspace_id AND s.id=i.assignee_id AND s.leader_id=$3 AND s.archived_at IS NULL
+ WHERE a.workspace_id=$1 AND a.issue_id=$2 AND i.assignee_type='squad' AND i.assignee_id=$4 AND a.active AND a.demand_id IS NULL`, issue.WorkspaceID, issue.ID, task.AgentID, task.SquadID).Scan(&authorization, &authRevision, &ordinary.ActorID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				writeError(w, 500, "cannot verify authorization")
+				writeError(w, 500, "cannot verify development target")
 				return
 			}
 		}
@@ -2201,7 +2202,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				if err == nil && authorization.Valid {
 					var updated pgtype.UUID
 					err = tx.QueryRow(r.Context(), `UPDATE issue_question q SET kind='coordinator',authorization_id=a.id,subject_id=a.id,subject_revision=a.revision FROM development_request a
- WHERE q.id=$1 AND a.workspace_id=q.workspace_id AND a.issue_id=q.issue_id AND a.id=$2 AND a.revision=$3 AND a.active AND a.run_id IS NULL RETURNING q.id`, ordinary.ID, authorization, authRevision).Scan(&updated)
+ WHERE q.id=$1 AND a.workspace_id=q.workspace_id AND a.issue_id=q.issue_id AND a.id=$2 AND a.revision=$3 AND a.active AND a.demand_id IS NULL RETURNING q.id`, ordinary.ID, authorization, authRevision).Scan(&updated)
 				}
 			}
 		}
@@ -2703,6 +2704,12 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 // infrastructure error that stays an unclassified internal error rather than
 // leaking the raw message.
 func commentEnqueueFailureReason(err error) DispatchReasonCode {
+	if errors.Is(err, service.ErrDemandConflict) || errors.Is(err, service.ErrDemandInvalid) {
+		return DispatchReasonCode("development_target_conflict")
+	}
+	if errors.Is(err, service.ErrDemandForbidden) {
+		return ReasonProjectAccessBlocked
+	}
 	if errors.Is(err, service.ErrAttributionFailClosed) {
 		return ReasonAttributionBlocked
 	}

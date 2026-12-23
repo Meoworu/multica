@@ -131,7 +131,16 @@ func (h *Handler) IssueDemand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Interaction = r.Header.Get("X-Multica-Interaction") == protocol.InteractionCapability
-	data, err := h.TaskService.ChangeDemand(ctx, issue, member.UserID, op, req)
+	var data json.RawMessage
+	var err error
+	if req.Entry != "general" && (op == "start" || op == "edit" || op == "redevelop" || op == "resume" && req.Choice == "") {
+		data, err = h.TaskService.RequestDevelopment(ctx, issue, member.UserID, op, req)
+		if err == nil {
+			h.notifyDevelopment(r, issue)
+		}
+	} else {
+		data, err = h.TaskService.ChangeDemand(ctx, issue, member.UserID, op, req)
+	}
 	if err != nil {
 		demandFailure(w, err)
 		return

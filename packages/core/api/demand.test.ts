@@ -53,3 +53,9 @@ it("keeps permission hints and strips non-diagnostic fields from history", () =>
   expect(history).toHaveLength(1);
   expect(JSON.stringify(history)).not.toContain("private");
 });
+
+it("reads preparation independently of a running agent", () => {
+  const preparation = {actual_directory:"/repo",actual_branch:"feature/a",head:sha,reason:""};
+  expect(parseDemand({...raw,status:"ready",preparation},id,id)?.preparation).toEqual(preparation);
+  expect(parseDemand({...raw,preparation:42},id,id)?.preparation).toBeNull();
+});

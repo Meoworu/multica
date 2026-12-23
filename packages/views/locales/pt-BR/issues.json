@@ -1,5 +1,12 @@
 {
   "demand": {
+    "pmo": "PMO",
+    "editTarget": "Editar destino",
+    "redevelop": "Reiniciar desenvolvimento",
+    "checkTarget": "Verifique o PMO, o nome completo da branch e a URL do documento técnico.",
+    "checkDirectory": "Verifique o diretório do projeto ou edite o destino de desenvolvimento para escolher um.",
+    "checkDispatch": "Branch pronta. Verifique o responsável, as permissões e os recursos de frontend antes de continuar.",
+    "preparingBranch": "Aguardando a preparação da branch local",
     "workspaceRecovery": "Confira a pasta, a branch e as alterações locais. Resolva o problema e retome esta tarefa.",
     "deliveryPreview": "Prévia da entrega local",
     "policyLocal": "Arquivo local existente incluído",

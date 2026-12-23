@@ -115,6 +115,9 @@ export const demandSchema = z.object({
   round: z.number().int().positive(),
   pmo: text,
   branch: text,
+  preparation: z.object({
+    actual_directory: text, actual_branch: text, head: text, reason: text,
+  }).nullish().catch(null),
   status: text,
   phase: text,
   blocked_reason: text,
@@ -157,7 +160,7 @@ export type GeneralDecision =
   | { choice: "accept" }
   | { choice: "revise"; revision_kind: "requirement" | "defect"; note: string };
 
-export type DemandOperation = "start" | "decision" | "resume" | "cancel";
+export type DemandOperation = "edit" | "redevelop" | "start" | "decision" | "resume" | "cancel";
 export type DemandInput = MaterialChange | Record<
   string,
   string | string[] | z.infer<typeof draftPath>[] | AgentQuestionAnswerItem[] | {finding_id:string;action:string}[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }

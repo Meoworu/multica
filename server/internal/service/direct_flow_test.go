@@ -15,6 +15,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+func developmentFixture(t *testing.T, tx pgx.Tx, workspace, project pgtype.UUID, mode string) {
+	t.Helper()
+	if _, err := tx.Exec(t.Context(), `INSERT INTO project_resource(workspace_id,project_id,resource_type,resource_ref) VALUES($1,$2,'local_directory',jsonb_build_object('daemon_id','local-fixture','local_path','/tmp/fixture','execution_mode',$3::text))`, workspace, project, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDirectFlow(t *testing.T) {
 	for _, name := range []string{"single-ui", "single-ui-assigned", "single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
 		squadMode := !strings.HasPrefix(name, "single")
@@ -49,7 +56,7 @@ func TestDirectFlow(t *testing.T) {
 			exec(`INSERT INTO workspace(id,name,slug,issue_prefix)VALUES($1,'preview',$2,'DMD')`, ws, util.UUIDToString(ws))
 			exec(`INSERT INTO member(workspace_id,user_id,role) VALUES($1,$2,'owner')`, ws, actor)
 			exec(`INSERT INTO project(id,workspace_id,title,status,priority) VALUES($1,$2,'preview','planned','none')`, project, ws)
-			exec(`INSERT INTO project_resource(workspace_id,project_id,resource_type,resource_ref) VALUES($1,$2,'local_directory','{"daemon_id":"local-fixture","local_path":"/tmp/fixture","execution_mode":"in_place"}')`, ws, project)
+			developmentFixture(t, tx, ws, project, "in_place")
 			exec(`INSERT INTO issue(id,workspace_id,project_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,$3,'preview','in_progress','none',$4,'member',3,1)`, issueID, ws, project, actor)
 			exec(`INSERT INTO agent_runtime(id,workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES($1,$2,'local-fixture','fixture','local','codex','online','test','{}',now(),'private',$3)`, runtime, ws, actor)
 			exec(`UPDATE agent_runtime SET metadata='{"capabilities":["materials_confirmation_v2"]}' WHERE id=$1`, runtime)
@@ -100,6 +107,396 @@ func TestDirectFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			if name == "single-in_place" || name == "single-worktree" {
+				rt, e := q.GetAgentRuntime(ctx, runtime)
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Run("lease-and-resource-recovery", func(t *testing.T) {
+					child, err := tx.Begin(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer child.Rollback(ctx)
+					svc := NewTaskService(db.New(child), child, nil, events.New())
+					if err = saveDevelopment(ctx, child, issue, actor, protocol.Development{PMO: "FD-77"}, "create", ""); err != nil {
+						t.Fatal(err)
+					}
+					claim := func() *protocol.DevelopmentPreparation {
+						t.Helper()
+						cmd, e := svc.ClaimDevelopment(ctx, rt)
+						if e != nil || cmd == nil {
+							t.Fatal(cmd, e)
+						}
+						return cmd
+					}
+					first := claim()
+					if name == "single-in_place" {
+						other := dbid.NewV7()
+						if _, err = child.Exec(ctx, `INSERT INTO issue(id,workspace_id,project_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,$3,'other','in_progress','none',$4,'member',4,2)`, other, ws, project, actor); err != nil {
+							t.Fatal(err)
+						}
+						second, err := db.New(child).GetIssue(ctx, other)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = saveDevelopment(ctx, child, second, actor, protocol.Development{PMO: "FD-78"}, "other", ""); err != nil {
+							t.Fatal(err)
+						}
+						if cmd, err := svc.ClaimDevelopment(ctx, rt); err != nil || cmd != nil {
+							t.Fatal("directory already occupied", cmd, err)
+						}
+						view, err := svc.GetDemand(ctx, ws, other, actor)
+						if err != nil || !strings.Contains(string(view), "directory_busy") {
+							t.Fatal(string(view), err)
+						}
+						if err = CancelIssueConfirmation(ctx, child, second, actor); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if _, err = child.Exec(ctx, `UPDATE development_request SET binding=binding||jsonb_build_object('until',now()-interval '1 second') WHERE issue_id=$1`, issueID); err != nil {
+						t.Fatal(err)
+					}
+					next := claim()
+					if next.Revision <= first.Revision || next.Context.RunID != first.Context.RunID {
+						t.Fatal(next)
+					}
+					report := func(c *protocol.DevelopmentPreparation) {
+						t.Helper()
+						if e := svc.ReportDevelopment(ctx, rt, protocol.PreparationResult{ID: c.ID, Revision: c.Revision, Head: strings.Repeat("a", 40), Directory: "/tmp/fixture", Branch: c.Context.Branch}); e != nil {
+							t.Fatal(e)
+						}
+					}
+					report(first)
+					if _, err = child.Exec(ctx, `UPDATE project_resource SET resource_ref=resource_ref||'{"local_path":"/tmp/other"}' WHERE project_id=$1`, project); err != nil {
+						t.Fatal(err)
+					}
+					report(next)
+					view, err := svc.GetDemand(ctx, ws, issueID, actor)
+					if err != nil || !strings.Contains(string(view), "resource_changed") {
+						t.Fatal(string(view), err)
+					}
+					resume := DemandRequest{RequestID: "continue", DemandID: next.ID, Revision: first.Revision}
+					if _, err = svc.RequestDevelopment(ctx, issue, actor, "resume", resume); err != ErrDemandConflict {
+						t.Fatal("stale resume", err)
+					}
+					resume.Revision = next.Revision
+					if _, err = svc.RequestDevelopment(ctx, issue, actor, "resume", resume); err != nil {
+						t.Fatal(err)
+					}
+					fresh := claim()
+					if fresh.ID == first.ID || !strings.Contains(string(fresh.Resource), "/tmp/other") {
+						t.Fatal(fresh)
+					}
+					if err = CancelIssueConfirmation(ctx, child, issue, actor); err != nil {
+						t.Fatal(err)
+					}
+					report(fresh)
+					if svc.DevelopmentWaiting(ctx, issue) {
+						t.Fatal("cancelled preparation still active")
+					}
+				})
+				for _, scenario := range []string{"close-ready", "backlog", "agent", "developer", "resume-operator", "document"} {
+					t.Run(scenario, func(t *testing.T) {
+						child, err := tx.Begin(ctx)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer child.Rollback(ctx)
+						q := db.New(child)
+						svc := NewTaskService(q, child, nil, events.New())
+						must := func(err error) {
+							t.Helper()
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+						run := func(sql string, args ...any) { t.Helper(); _, err := child.Exec(ctx, sql, args...); must(err) }
+						target := objects[3].ID
+						if scenario == "agent" {
+							run("DELETE FROM resource_binding WHERE object_id=$1", target)
+						}
+						if scenario == "document" {
+							target = objects[2].ID
+						}
+						if scenario != "close-ready" {
+							run("UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", issueID, target)
+						}
+						if scenario == "backlog" {
+							run("UPDATE issue SET status='backlog' WHERE id=$1", issueID)
+						}
+						i, err := q.GetIssue(ctx, issueID)
+						must(err)
+						must(saveDevelopment(ctx, child, i, actor, protocol.Development{PMO: "FD-42"}, "create", ""))
+						cmd, err := svc.ClaimDevelopment(ctx, rt)
+						must(err)
+						if cmd == nil {
+							t.Fatal("expected preparation")
+						}
+						if scenario == "resume-operator" {
+							run("UPDATE development_request SET actor_id=$2 WHERE issue_id=$1", issueID, dbid.NewV7())
+							run("UPDATE development_request SET stage='blocked',reason='dispatch_unavailable',binding=binding||jsonb_build_object('result',$2::jsonb) WHERE issue_id=$1", issueID, protocol.PreparationResult{Directory: "/tmp/fixture", Branch: "FD-42", Head: strings.Repeat("a", 40)})
+							_, err = svc.RequestDevelopment(ctx, i, actor, "resume", DemandRequest{RequestID: "other-member", DemandID: cmd.ID, Revision: cmd.Revision})
+							must(err)
+							_, err = svc.ClaimDevelopment(ctx, rt)
+							must(err)
+						} else {
+							result := protocol.PreparationResult{ID: cmd.ID, Revision: cmd.Revision, Directory: "/tmp/fixture", Branch: "FD-42", Head: strings.Repeat("a", 40)}
+							for range 2 {
+								must(svc.ReportDevelopment(ctx, rt, result))
+							}
+						}
+						if scenario == "backlog" {
+							var n int
+							must(child.QueryRow(ctx, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issueID).Scan(&n))
+							if n != 0 {
+								t.Fatal("parked issue started agent")
+							}
+							run("UPDATE issue SET status='in_progress' WHERE id=$1", issueID)
+							_, err = svc.ClaimDevelopment(ctx, rt)
+							must(err)
+						}
+						if scenario == "close-ready" {
+							run("UPDATE issue SET status='done' WHERE id=$1", issueID)
+							i.Status = "done"
+							_, err = StopClosedIssueWakeups(ctx, q, i)
+							must(err)
+							if svc.DevelopmentWaiting(ctx, i) {
+								t.Fatal("terminal issue owns checkout")
+							}
+							return
+						}
+						var first pgtype.UUID
+						must(child.QueryRow(ctx, "SELECT id FROM agent_task_queue WHERE issue_id=$1", issueID).Scan(&first))
+						pending, err := q.GetAgentTask(ctx, first)
+						must(err)
+						if pending.AgentID != target || pending.OriginatorUserID != actor {
+							t.Fatal("wrong assignee or operator")
+						}
+						if scenario == "document" {
+							d, err := demandRead(ctx, child, ws, issueID, true, true)
+							must(err)
+							d.Phase = "planning"
+							d.State.Materials.HandedOff = true
+							d.State.CandidateTree = strings.Repeat("b", 40)
+							must(d.save(ctx, child))
+							req := DemandRequest{RequestID: "edit-doc", DemandID: d.ID.String(), Revision: d.Revision, Development: &protocol.Development{PMO: d.PMO, Branch: d.Branch, TechDocURL: "https://example.feishu.cn/docx/new"}}
+							for range 2 {
+								_, err = svc.RequestDevelopment(ctx, i, actor, "edit", req)
+								must(err)
+							}
+							if stale, err := svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.MaterialsCapability, protocol.InteractionCapability, protocol.ConfirmationCapability); err == nil || stale != nil {
+								t.Fatal("stale task admitted")
+							}
+							_, err = svc.ClaimDevelopment(ctx, rt)
+							must(err)
+							next, err := demandRead(ctx, child, ws, issueID, true, true)
+							must(err)
+							if next.TaskID.Valid || next.RunID != d.RunID || next.State.CandidateTree != "" || next.State.SourceRevision <= d.State.SourceRevision {
+								t.Fatal("stale evidence or checkout changed")
+							}
+							run("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", first)
+							for range 2 {
+								_, err = svc.ClaimDevelopment(ctx, rt)
+								must(err)
+							}
+							next, err = demandRead(ctx, child, ws, issueID, true, true)
+							must(err)
+							if !next.TaskID.Valid || next.TaskID == first || next.RunID != d.RunID || next.Phase != "materials" {
+								t.Fatal("document refresh did not resume")
+							}
+							return
+						}
+						if _, err = svc.ClaimDemand(ctx, ws, pending, "local-fixture"); err == nil {
+							t.Fatal("old daemon accepted")
+						}
+						c, err := svc.ClaimDemand(ctx, ws, pending, "local-fixture", protocol.PreparedAgentCapability)
+						must(err)
+						if c == nil || !c.ValidExecutionVersion() || !c.PreparedAgent || c.RunID != cmd.Context.RunID || c.Branch != "FD-42" {
+							t.Fatal("wrong prepared assignment", c)
+						}
+						var count int
+						must(child.QueryRow(ctx, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issueID).Scan(&count))
+						if count != 1 {
+							t.Fatal(count)
+						}
+						if scenario == "agent" {
+							run("UPDATE issue SET assignee_id=$2 WHERE id=$1", issueID, objects[2].ID)
+							_, err = svc.ClaimDevelopment(ctx, rt)
+							must(err)
+							must(child.QueryRow(ctx, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issueID).Scan(&count))
+							if count != 1 {
+								t.Fatal("old writer still running")
+							}
+							run("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", first)
+							_, err = svc.ClaimDevelopment(ctx, rt)
+							must(err)
+							attached, err := demandRead(ctx, child, ws, issueID, true, true)
+							must(err)
+							if attached.State.Agent != objects[2].ID || attached.RunID.String() != cmd.Context.RunID {
+								t.Fatal("wrong reassignment")
+							}
+							i.Status = "done"
+							run("UPDATE issue SET status='done' WHERE id=$1", issueID)
+							_, err = StopClosedIssueWakeups(ctx, q, i)
+							must(err)
+							released, err := demandRead(ctx, child, ws, issueID, true, true)
+							must(err)
+							if released.Status != "released" || released.TaskID.Valid {
+								t.Fatal("closed run still owns branch")
+							}
+							run("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", attached.TaskID)
+							raw, err := svc.GetDemand(ctx, ws, i.ID, actor)
+							must(err)
+							if !strings.Contains(string(raw), `"status":"released"`) {
+								t.Fatal("late completion reactivated closed issue", string(raw))
+							}
+						}
+					})
+				}
+				for _, entry := range []string{"manual", "quick"} {
+					for _, owner := range []string{"member", "agent", "squad", ""} {
+						t.Run(entry+"/"+owner, func(t *testing.T) {
+							child, e := tx.Begin(ctx)
+							if e != nil {
+								t.Fatal(e)
+							}
+							defer child.Rollback(ctx)
+							q := db.New(child)
+							svc := NewTaskService(q, child, nil, events.New())
+							var assigned pgtype.UUID
+							switch owner {
+							case "agent":
+								assigned = objects[2].ID
+							case "squad":
+								assigned = squad
+							case "member":
+								assigned = actor
+							}
+							issues := NewIssueService(q, child, events.New(), nil, svc)
+							created, e := issues.Create(ctx, IssueCreateParams{
+								WorkspaceID: ws, ProjectID: project, Title: entry, Status: "in_progress", Priority: "none",
+								CreatorType: "member", CreatorID: actor,
+								AssigneeType: pgtype.Text{String: owner, Valid: owner != ""}, AssigneeID: assigned,
+								Development: &protocol.Development{PMO: "FD-447631"},
+							}, IssueCreateOpts{})
+							if e != nil || created.AssignedTaskID.Valid {
+								t.Fatal("create before readiness", e)
+							}
+							i := created.Issue
+							issueID := i.ID
+							if !svc.DevelopmentWaiting(ctx, i) {
+								t.Fatal("missing readiness gate")
+							}
+							cmd, e := svc.ClaimDevelopment(ctx, rt)
+							if e != nil || cmd == nil || cmd.Context.Branch != "FD-447631" || !strings.HasSuffix(name, cmd.Context.ExecutionMode) {
+								t.Fatal(cmd, e)
+							}
+							if dup, e := svc.ClaimDevelopment(ctx, rt); e != nil || dup != nil {
+								t.Fatal(dup, e)
+							}
+							var count int
+							check := func(want int) {
+								t.Helper()
+								if e := child.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1`, i.ID).Scan(&count); e != nil || count != want {
+									t.Fatal(count, want, e)
+								}
+							}
+							check(0)
+							result := protocol.PreparationResult{ID: cmd.ID, Revision: cmd.Revision, Directory: "/tmp/fixture", Head: strings.Repeat("a", 40), Branch: cmd.Context.Branch}
+							for range 2 {
+								if e = svc.ReportDevelopment(ctx, rt, result); e != nil {
+									t.Fatal(e)
+								}
+							}
+							if owner == "" && entry == "quick" {
+								check(0)
+								if _, e = child.Exec(ctx, `UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1`, issueID, objects[2].ID); e != nil {
+									t.Fatal(e)
+								}
+								for range 2 {
+									if cmd, err := svc.ClaimDevelopment(ctx, rt); err != nil || cmd != nil {
+										t.Fatal("reassignment must reuse ready branch", cmd, err)
+									}
+								}
+								check(1)
+								return
+							}
+							if owner == "agent" || owner == "squad" {
+								check(1)
+								if entry == "quick" {
+									d, e := demandRead(ctx, child, ws, i.ID, true, true)
+									if e != nil {
+										t.Fatal(e)
+									}
+									d.Status = "released"
+									d.State.AcceptanceResult = "passed"
+									d.TaskID = pgtype.UUID{}
+									if e = d.save(ctx, child); e != nil {
+										t.Fatal(e)
+									}
+									i, e = q.GetIssue(ctx, i.ID)
+									if e != nil || i.Status != "done" {
+										t.Fatal(i.Status, e)
+									}
+									for range 2 {
+										if _, e = svc.RequestDevelopment(ctx, i, actor, "redevelop", DemandRequest{RequestID: "new-run", Revision: d.Revision, DemandID: d.ID.String()}); e != nil {
+											t.Fatal(e)
+										}
+									}
+									fresh, e := svc.ClaimDevelopment(ctx, rt)
+									if e != nil || fresh == nil || fresh.Context.RunID == cmd.Context.RunID {
+										t.Fatal(fresh, e)
+									}
+									check(1)
+									return
+								}
+							} else {
+								check(0)
+							}
+							raw, e := svc.GetDemand(ctx, ws, i.ID, actor)
+							if e != nil || !strings.Contains(string(raw), "/tmp/fixture") {
+								t.Fatal(string(raw), e)
+							}
+							var before demandRecord
+							if e = json.Unmarshal(raw, &before); e != nil {
+								t.Fatal(e)
+							}
+							if !assigned.Valid {
+								doc := protocol.Development{PMO: before.PMO, TechDocURL: "https://example.feishu.cn/docx/a"}
+								updated, err := svc.RequestDevelopment(ctx, i, actor, "edit", DemandRequest{RequestID: "document", DemandID: before.ID.String(), Revision: before.Revision, Development: &doc})
+								if err != nil {
+									t.Fatal(err)
+								}
+								if err = json.Unmarshal(updated, &before); err != nil || before.ID.String() != cmd.ID || before.Status != "ready" || before.State.TechDocURL != doc.TechDocURL {
+									t.Fatal(string(updated), err)
+								}
+							}
+							req := DemandRequest{RequestID: "edit-branch", DemandID: before.ID.String(), Revision: before.Revision, Development: &protocol.Development{PMO: "FD-447631", Branch: "feature/edited"}}
+							for range 2 {
+								if _, e := svc.RequestDevelopment(ctx, i, actor, "edit", req); e != nil {
+									t.Fatal(e)
+								}
+							}
+							if e := svc.ReportDevelopment(ctx, rt, result); e != nil {
+								t.Fatal(e)
+							}
+							if before.TaskID.Valid {
+								if stale, e := svc.ClaimDevelopment(ctx, rt); e != nil || stale != nil {
+									t.Fatal("concurrent write", stale, e)
+								}
+								if _, e := child.Exec(ctx, `UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, before.TaskID); e != nil {
+									t.Fatal(e)
+								}
+							}
+							replacement, e := svc.ClaimDevelopment(ctx, rt)
+							if e != nil || replacement == nil || replacement.Context.Branch != "feature/edited" || replacement.Context.RunID == cmd.Context.RunID {
+								t.Fatal(replacement, e)
+							}
+						})
+					}
+				}
+			}
 			issue.AssigneeID = objects[2].ID
 			issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 			branch := "FD-123"
@@ -132,11 +529,31 @@ func TestDirectFlow(t *testing.T) {
 				if _, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[4].ID); e == nil {
 					t.Fatal("unrelated agent started materials")
 				}
-				if handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID); !handled || e == nil {
-					t.Fatal("agent created authorization")
+				for range 2 {
+					if handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID); !handled || e == nil {
+						t.Fatal("agent comment alone cannot create user intent")
+					}
 				}
 				dev := protocol.Development{PMO: "FD-123", Branch: branch, TechDocURL: "https://example.feishu.cn/docx/a"}
-				if _, e = svc.authorizeDevelopment(ctx, issue, actor, dev, DemandRequest{RequestID: "authorize"}); e != nil {
+				req := DemandRequest{RequestID: "user-continue", Entry: "direct", Development: &dev}
+				if managed {
+					for range 2 {
+						if _, e = svc.RequestDevelopment(ctx, issue, actor, "resume", req); e != nil {
+							t.Fatal(e)
+						}
+					}
+					rt, e := q.GetAgentRuntime(ctx, runtime)
+					if e != nil {
+						t.Fatal(e)
+					}
+					cmd, e := svc.ClaimDevelopment(ctx, rt)
+					if e != nil || cmd == nil {
+						t.Fatal(cmd, e)
+					}
+					if e = svc.ReportDevelopment(ctx, rt, protocol.PreparationResult{ID: cmd.ID, Revision: cmd.Revision, Directory: "/tmp/fixture", Head: strings.Repeat("a", 40), Branch: branch}); e != nil {
+						t.Fatal(e)
+					}
+				} else if _, e = svc.ChangeDemand(ctx, issue, actor, "start", req); e != nil {
 					t.Fatal(e)
 				}
 				handled, e := svc.StartDelegatedDemand(ctx, issue, c.Comment(), objects[2].ID)

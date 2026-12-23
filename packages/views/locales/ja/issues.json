@@ -1,5 +1,12 @@
 {
   "demand": {
+    "pmo": "PMO",
+    "editTarget": "開発対象を変更",
+    "redevelop": "開発を再開",
+    "checkTarget": "PMO、ブランチの正式名、技術資料の URL を確認してください。",
+    "checkDirectory": "プロジェクトのディレクトリを確認するか、開発対象を編集して選択してください。",
+    "checkDispatch": "ブランチは準備済みです。担当者、権限、フロントエンドのリソースを確認して再開してください。",
+    "preparingBranch": "ローカル端末でブランチを準備中",
     "workspaceRecovery": "作業ディレクトリ、ブランチ、ローカルの変更を確認し、問題を解決してからこのタスクを再開してください。",
     "deliveryPreview": "ローカル納品のプレビュー",
     "policyLocal": "既存のローカルファイルを含む",

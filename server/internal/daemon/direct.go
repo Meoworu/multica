@@ -19,6 +19,22 @@ import (
 // Called with the ordinary directory lock held. Control actions never launch a CLI.
 func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot int, log *slog.Logger) (res TaskResult, err error) {
 	c := t.Demand
+	if c.PreparedAgent {
+		root, e := d.demandSource(t)
+		if e != nil {
+			return res, e
+		}
+		w := demandWorkspace{demandIdentity: demandIdentity{Source: root, Tree: root, Branch: c.Branch, PMO: c.PMO, Issue: c.IssueID}, RunID: c.RunID}
+		if e = w.openManaged(ctx, d.cfg.LocalStateDir, c); e != nil {
+			return res, e
+		}
+		t.directEnv = map[string]string{
+			"QSPEC_MULTICA_WORKSPACE": w.Tree, "QSPEC_AGENT_TASK": t.ID,
+			"QSPEC_MULTICA_BRANCH": c.Branch, "QSPEC_MULTICA_ISSUE": c.IssueID,
+			"QSPEC_MULTICA_RUN": c.RunID, "QSPEC_TECH_DOC_URL": c.TechDocURL,
+		}
+		return d.runner.run(ctx, t, provider, slot, log)
+	}
 	var w *demandWorkspace
 	evidence := map[string]any{}
 	defer func() {
@@ -80,6 +96,9 @@ func (d *Daemon) runDirect(ctx context.Context, t Task, provider string, slot in
 		return res, errOwnership
 	}
 	expected := c.BaseSHA
+	if expected == "" {
+		expected = c.PreparedHead
+	}
 	if c.Interaction {
 		expected = w.BaseSHA
 	}

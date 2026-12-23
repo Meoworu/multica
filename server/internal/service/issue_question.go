@@ -102,11 +102,11 @@ func (s *TaskService) QuestionPage(ctx context.Context, p db.ListIssueQuestionsP
  AND i.status NOT IN ('done','closed','cancelled') AND (
  (q.source='agent' AND c.question_answered_at IS NULL AND c.question IS NOT NULL
  AND NOT EXISTS(SELECT FROM demand_workspace w WHERE w.workspace_id=i.workspace_id AND w.issue_id=i.id AND w.status NOT IN ('released','done'))
- AND ((q.kind='agent' AND i.creator_id=$3 AND i.creator_type='member') OR (q.kind='coordinator' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.actor_id=$3 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.run_id IS NULL)))) OR
+ AND ((q.kind='agent' AND i.creator_id=$3 AND i.creator_type='member') OR (q.kind='coordinator' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)))) OR
  (d.actor_id=$3 AND i.project_id=d.project_id AND d.phase=q.phase AND (
  (q.source='direct' AND d.status='awaiting_user' AND d.state->>'question_id'=q.question_id) OR
  (q.source='step' AND d.revision=q.subject_revision AND d.status IN ('blocked','awaiting_user','verifying','deferred'))))
- OR (q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.actor_id=$3 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.run_id IS NULL))))`, p.WorkspaceID, p.IssueID, actor).Scan(&active)
+ OR (q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL))))`, p.WorkspaceID, p.IssueID, actor).Scan(&active)
 	if err != nil {
 		return page, err
 	}

@@ -125,7 +125,7 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 	}
 	var upstream, remoteSource string
 	var selected *demandWorkspace
-	if intent != nil && tree == root {
+	if intent != nil && tree == root && current != name {
 		if changes, err := git("status", "--porcelain", "-z", "--untracked-files=all", "--", ".gitignore"); err != nil || changes != "" {
 			return "", errors.New("dirty_gitignore")
 		}
@@ -184,7 +184,10 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 			return "", errors.New("tracked_specs")
 		}
 	} else {
-		if e = preflightManaged(ctx, root, start); e != nil {
+		if tree == root {
+			e = preflightManaged(ctx, root, start)
+		}
+		if e != nil {
 			return "", e
 		}
 		if e = intent(start); e != nil {
@@ -233,12 +236,8 @@ func preflightManaged(ctx context.Context, root, start string) error {
 			return errors.New("tracked_runtime_files")
 		}
 	}
-	if changes, e := git("status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude)specs", ":(exclude).multica", ":(exclude).specify"); e != nil || changes != "" {
-		return errors.New("dirty_workspace")
-	}
-	if changes, e := git("status", "--porcelain", "-z", "--untracked-files=no", "--", ".specify"); e != nil || changes != "" {
-		return errors.New("dirty_workspace")
-	}
+	// Checkout itself rejects overwritten tracked and untracked files. Also
+	// protect ignored files and exclude pre-existing edits from later delivery.
 	for _, dir := range []string{"specs", ".multica", ".specify"} {
 		path := filepath.Join(root, dir)
 		if _, e := os.Lstat(path); os.IsNotExist(e) {

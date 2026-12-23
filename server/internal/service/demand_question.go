@@ -73,6 +73,37 @@ func (d *demandRecord) changeTechnicalSource(actor pgtype.UUID, r DemandRequest)
 	return true, nil
 }
 
+func (d *demandRecord) replaceDevelopmentDocument(url string) {
+	input := d.State.Materials.Input
+	sources := make([]protocol.MaterialSource, 0, len(input.Sources)+1)
+	for _, src := range input.Sources {
+		if src.ID != "initial-tech-doc" {
+			sources = append(sources, src)
+		}
+	}
+	if url != "" {
+		sources = append(sources, protocol.MaterialSource{ID: "initial-tech-doc", Type: "tech-doc", URL: url})
+	}
+	input.Sources = sources
+	input.SourceRevision = max(input.SourceRevision, d.State.SourceRevision) + 1
+	// Keep the checkout, configuration and unrelated input sources. Decisions
+	// and delivery candidates are scoped to the previous material basis.
+	s := &d.State
+	s.UI, s.Manual, s.Approval, s.Review, s.Confirmation, s.Decisions = nil, nil, nil, nil, nil, nil
+	s.ReviewHistory = nil
+	s.CandidateTree, s.Head, s.Diff, s.Acceptance, s.AcceptanceResult, s.Commit = "", "", "", "", "", ""
+	s.Previous, s.Opinion, s.OldRun, s.OldIssue, s.Choice = "", "", "", "", ""
+	s.Blocks, s.RecoverWrites = 0, false
+	s.Planner, s.LastDirectTask = pgtype.UUID{}, pgtype.UUID{}
+	s.RoleKey, d.Phase, d.BlockedReason = "materials", "materials", ""
+	d.State.Materials = &protocol.MaterialState{Version: 2, Input: input}
+	d.State.SourceRevision = input.SourceRevision
+	d.State.TechDocURL = url
+	d.State.Question, d.State.Answer, d.State.QuestionID, d.State.MaterialAttempt = "", "", "", ""
+	d.State.FeishuQuestion = false
+	d.Status = "preparing"
+}
+
 func choicePhase(phase string) bool {
 	return phase == "developer" || phase == "senior" || phase == "review" || phase == "manual-test"
 }

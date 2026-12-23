@@ -60,6 +60,7 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
+	Development   *protocol.Development
 	BlockedBy     []pgtype.UUID
 	WorkspaceID   pgtype.UUID
 	Title         string
@@ -605,6 +606,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
+	if p.Development != nil {
+		if err := saveDevelopment(ctx, tx, issue, p.CreatorID, *p.Development, issue.ID.String(), ""); err != nil {
+			return IssueCreateResult{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
 	}
@@ -642,7 +648,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
-	if opts.AssignedAgentRunFireAt.IsZero() {
+	if p.Development == nil && opts.AssignedAgentRunFireAt.IsZero() {
 		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
 	}
 	// Creating an issue already assigned to an agent is the member delegating

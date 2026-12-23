@@ -5091,6 +5091,9 @@ func (d *Daemon) runRuntimeHeartbeat(ctx context.Context, rid string) {
 // runHeartbeatTick returns true when the HTTP heartbeat hit a transient
 // failure that should count toward stale idle-connection cleanup.
 func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
+	if d.cfg.LocalControl {
+		go d.claimDevelopment(ctx, rid)
+	}
 	// Skip HTTP heartbeat for runtimes that successfully acked a recent
 	// WebSocket heartbeat. The WS path keeps last_seen_at fresh and delivers
 	// actions, so the HTTP write would be a duplicate DB update. If the WS
@@ -5214,6 +5217,9 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	if kind == protocol.PendingWorkKindEnvironmentCommand {
 		if ctx := d.recoveryContext(); ctx.Err() == nil {
 			d.environments.claimCommands(ctx, runtimeID)
+			if d.cfg.LocalControl {
+				go d.claimDevelopment(ctx, runtimeID)
+			}
 		}
 		return
 	}

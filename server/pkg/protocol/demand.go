@@ -16,17 +16,38 @@ const (
 	DemandVersion          = 1
 	GeneralCapability      = "general_v1"
 
-	DemandExecute = "execute"
-	DemandDeliver = "deliver"
+	PreparedAgentCapability = "prepared_agent_v1"
+	DemandExecute           = "execute"
+	DemandDeliver           = "deliver"
 )
 
 // DemandContext is server issued. The daemon resolves paths from the original grant.
+// DevelopmentPreparation is claimed by a local device independently of agent tasks.
+type DevelopmentPreparation struct {
+	ID       string          `json:"id"`
+	Revision int64           `json:"revision"`
+	Context  DemandContext   `json:"context"`
+	Resource json.RawMessage `json:"resource"`
+}
+
+type PreparationResult struct {
+	ID        string `json:"id"`
+	Revision  int64  `json:"revision"`
+	Directory string `json:"actual_directory"`
+	Branch    string `json:"actual_branch"`
+	Head      string `json:"head"`
+	Reason    string `json:"reason"`
+}
+
 type Development struct {
 	TechDocURL string `json:"tech_doc_url,omitempty"`
 	PMO        string `json:"pmo"`
 	Branch     string `json:"branch"`
 }
 type DemandContext struct {
+	PreparedAgent      bool              `json:"prepared_agent,omitempty"`
+	PreviousWorkspace  string            `json:"previous_workspace,omitempty"`
+	PreparedHead       string            `json:"prepared_head,omitempty"`
 	UI                 *UISession        `json:"ui_session,omitempty"`
 	ConfigDigest       string            `json:"config_digest,omitempty"`
 	Interaction        bool              `json:"interaction,omitempty"`

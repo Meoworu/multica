@@ -190,8 +190,8 @@ func (q *Queries) ListIssueQuestions(ctx context.Context, arg ListIssueQuestions
 
 const lockCoordinatorQuestion = `-- name: LockCoordinatorQuestion :one
 SELECT q.id FROM issue_question q JOIN development_request a ON a.workspace_id=q.workspace_id AND a.issue_id=q.issue_id AND a.id=q.authorization_id
-WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.id=$3 AND q.actor_id=$4 AND a.actor_id=q.actor_id AND a.revision=$5 AND q.subject_revision=a.revision
-AND a.id::text=$6::text AND a.active AND a.run_id IS NULL AND q.kind='coordinator' AND q.status='open'
+WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.id=$3 AND q.actor_id=$4 AND a.revision=$5 AND q.subject_revision=a.revision
+AND a.id::text=$6::text AND a.active AND a.demand_id IS NULL AND q.kind='coordinator' AND q.status='open'
 FOR UPDATE OF a,q
 `
 
@@ -261,6 +261,39 @@ func (q *Queries) LockIssueQuestion(ctx context.Context, arg LockIssueQuestionPa
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const releaseClosedDevelopment = `-- name: ReleaseClosedDevelopment :exec
+WITH closing AS (
+    SELECT w.id,w.active_task_id
+    FROM demand_workspace w JOIN development_request a
+      ON a.workspace_id=w.workspace_id AND a.issue_id=w.issue_id AND a.demand_id=w.id
+    WHERE a.workspace_id=$1::uuid AND a.issue_id=$2::uuid
+      AND a.active AND a.binding ? 'run' AND w.workflow_version='direct' AND w.status<>'released'
+    FOR NO KEY UPDATE OF w NOWAIT
+), retired AS (
+    UPDATE demand_workspace w
+    SET status='released', active_task_id=NULL, revision=w.revision+1, updated_at=now(), blocked_reason='issue_closed'
+    FROM closing WHERE w.id=closing.id
+    RETURNING w.id,closing.active_task_id
+)
+UPDATE development_request a
+SET active=false, stage='released', revision=a.revision+1, reason='issue_closed',
+    binding=a.binding||jsonb_strip_nulls(jsonb_build_object('wait_task',
+        (SELECT r.active_task_id FROM retired r WHERE r.id=a.demand_id)))
+WHERE a.workspace_id=$1::uuid AND a.issue_id=$2::uuid
+  AND a.active AND a.binding ? 'run'
+  AND (a.run_id IS NULL OR a.demand_id IN (SELECT id FROM retired))
+`
+
+type ReleaseClosedDevelopmentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ReleaseClosedDevelopment(ctx context.Context, arg ReleaseClosedDevelopmentParams) error {
+	_, err := q.db.Exec(ctx, releaseClosedDevelopment, arg.WorkspaceID, arg.IssueID)
+	return err
 }
 
 const saveOrdinaryQuestion = `-- name: SaveOrdinaryQuestion :one

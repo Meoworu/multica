@@ -22,8 +22,11 @@ export function demandOptions(workspaceId: string, issueId: string,userId?:strin
     structuralSharing: (previous, incoming) => {
       const old = demandSchema.safeParse(previous);
       const next = demandSchema.safeParse(incoming);
-      return old.success && next.success && old.data.id === next.data.id &&
-        old.data.revision > next.data.revision ? previous : incoming;
+      if (!old.success || !next.success || old.data.id !== next.data.id) return incoming;
+      // Preparation and the attached run have separate revision sequences.
+      if (old.data.phase === "preparation" && next.data.phase !== "preparation") return incoming;
+      if (old.data.phase !== "preparation" && next.data.phase === "preparation") return previous;
+      return old.data.revision > next.data.revision ? previous : incoming;
     },
     enabled: !!workspaceId && !!issueId && !!userId,
     retry: false,

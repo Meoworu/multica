@@ -27,9 +27,16 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 	}
 	defer tx.Rollback(ctx)
 	var marker struct {
-		Key string `json:"managed_workspace"`
+		Key      string `json:"managed_workspace"`
+		Prepared string `json:"prepared_assignment"`
 	}
 	_ = json.Unmarshal(task.Context, &marker)
+	if marker.Prepared != "" {
+		if !slices.Contains(capabilities, protocol.PreparedAgentCapability) {
+			return nil, ErrDemandConflict
+		}
+		return claimPreparedAgent(ctx, tx, ws, task, daemonID, marker.Prepared)
+	}
 	d, err := demandRead(ctx, tx, ws, task.IssueID, true, true)
 	if marker.Key != "" && (err != nil || !d.State.Interaction || d.State.WorkspaceKey != marker.Key || d.WorkflowVersion != "direct") {
 		return nil, ErrDemandConflict
@@ -53,6 +60,9 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 		return d.claimGeneral(ctx, tx, task, daemonID)
 	}
 	if d.WorkflowVersion == "direct" {
+		if d.State.DocumentWriter.Valid {
+			return nil, ErrDemandConflict
+		}
 		// Only server-stamped handoffs and retries of the bound run may follow
 		// an explicit start. User-controlled comments and notes are not evidence.
 		var meta struct {

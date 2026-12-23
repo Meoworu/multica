@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // An issue write that could have started a run but did not names why, so the
@@ -176,4 +177,13 @@ func TestWillEnqueueRunReusesUnstartedRunOnPromotion(t *testing.T) {
 func inTriage(cols testutil.Cols) testutil.Cols {
 	cols["triage_state"] = "pending"
 	return cols
+}
+
+func TestDevelopmentTarget(t *testing.T) {
+	for _, branch := range []string{" ", "refs/heads/wrong", "main", "feature..bad"} {
+		stage, reason, dev := developmentTarget(protocol.Development{PMO: "FD-447631", Branch: branch})
+		if stage != "blocked" || reason == "" || dev.Branch != branch {
+			t.Fatal(stage, reason, dev)
+		}
+	}
 }

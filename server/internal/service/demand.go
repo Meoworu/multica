@@ -80,43 +80,47 @@ type DemandRequest struct {
 }
 
 type demandRecord struct {
-	ReceiptPending     bool        `json:"receipt_pending,omitempty"`
-	CanAnswer          *bool       `json:"can_answer,omitempty"`
-	AccessReason       string      `json:"access_reason,omitempty"`
-	NotificationStatus string      `json:"notification_status,omitempty"`
-	ID                 pgtype.UUID `json:"id"`
-	WorkspaceID        pgtype.UUID `json:"workspace_id"`
-	IssueID            pgtype.UUID `json:"issue_id"`
-	ProjectID          pgtype.UUID `json:"project_id"`
-	ActorID            pgtype.UUID `json:"actor_id"`
-	CycleID            pgtype.UUID `json:"cycle_id"`
-	ResourceID         pgtype.UUID `json:"resource_id"`
-	DaemonID           string      `json:"daemon_id"`
-	SubscriptionID     pgtype.UUID `json:"subscription_id"`
-	SnapshotID         pgtype.UUID `json:"snapshot_id"`
-	WorkflowVersion    string      `json:"workflow_version"`
-	Preview            bool        `json:"preview"`
-	PMO                string      `json:"pmo"`
-	RequestedBranch    string      `json:"requested_branch"`
-	Branch             string      `json:"branch"`
-	Remote             string      `json:"remote"`
-	BaseSHA            string      `json:"base_sha"`
-	RunID              pgtype.UUID `json:"run_id"`
-	FeatureRel         string      `json:"feature_rel"`
-	Phase              string      `json:"phase"`
-	Owner              string      `json:"owner"`
-	Status             string      `json:"status"`
-	Revision           int64       `json:"revision"`
-	TaskID             pgtype.UUID `json:"active_task_id"`
-	Epoch              int64       `json:"lease_epoch"`
-	BlockedReason      string      `json:"blocked_reason"`
-	ResumeStatus       string      `json:"resume_status"`
-	Round              int         `json:"round"`
-	Attempt            int         `json:"attempt"`
-	State              demandState `json:"state"`
+	Preparation        *protocol.PreparationResult `json:"preparation,omitempty"`
+	ReceiptPending     bool                        `json:"receipt_pending,omitempty"`
+	CanAnswer          *bool                       `json:"can_answer,omitempty"`
+	AccessReason       string                      `json:"access_reason,omitempty"`
+	NotificationStatus string                      `json:"notification_status,omitempty"`
+	ID                 pgtype.UUID                 `json:"id"`
+	WorkspaceID        pgtype.UUID                 `json:"workspace_id"`
+	IssueID            pgtype.UUID                 `json:"issue_id"`
+	ProjectID          pgtype.UUID                 `json:"project_id"`
+	ActorID            pgtype.UUID                 `json:"actor_id"`
+	CycleID            pgtype.UUID                 `json:"cycle_id"`
+	ResourceID         pgtype.UUID                 `json:"resource_id"`
+	DaemonID           string                      `json:"daemon_id"`
+	SubscriptionID     pgtype.UUID                 `json:"subscription_id"`
+	SnapshotID         pgtype.UUID                 `json:"snapshot_id"`
+	WorkflowVersion    string                      `json:"workflow_version"`
+	Preview            bool                        `json:"preview"`
+	PMO                string                      `json:"pmo"`
+	RequestedBranch    string                      `json:"requested_branch"`
+	Branch             string                      `json:"branch"`
+	Remote             string                      `json:"remote"`
+	BaseSHA            string                      `json:"base_sha"`
+	RunID              pgtype.UUID                 `json:"run_id"`
+	FeatureRel         string                      `json:"feature_rel"`
+	Phase              string                      `json:"phase"`
+	Owner              string                      `json:"owner"`
+	Status             string                      `json:"status"`
+	Revision           int64                       `json:"revision"`
+	TaskID             pgtype.UUID                 `json:"active_task_id"`
+	Epoch              int64                       `json:"lease_epoch"`
+	BlockedReason      string                      `json:"blocked_reason"`
+	ResumeStatus       string                      `json:"resume_status"`
+	Round              int                         `json:"round"`
+	Attempt            int                         `json:"attempt"`
+	State              demandState                 `json:"state"`
 }
 
 type demandState struct {
+	DocumentWriter     pgtype.UUID              `json:"document_writer"`
+	PreviousWorkspace  string                   `json:"previous_workspace,omitempty"`
+	PreparedHead       string                   `json:"prepared_head,omitempty"`
 	UI                 *protocol.UISession      `json:"ui_session,omitempty"`
 	AuthorizationID    string                   `json:"authorization_id,omitempty"`
 	ActualDirectory    string                   `json:"actual_directory,omitempty"`
@@ -191,7 +195,7 @@ func (d *demandRecord) view() (json.RawMessage, error) {
 func demandRead(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, byIssue, lock bool) (*demandRecord, error) {
 	stmt := "SELECT to_jsonb(d) FROM demand_workspace d WHERE workspace_id=$1 AND id=$2"
 	if byIssue {
-		stmt = "SELECT to_jsonb(d) FROM demand_workspace d WHERE workspace_id=$1 AND issue_id=$2 ORDER BY created_at DESC LIMIT 1"
+		stmt = "SELECT to_jsonb(d) FROM demand_workspace d WHERE workspace_id=$1 AND issue_id=$2 ORDER BY (status <> 'released') DESC, created_at DESC,id DESC LIMIT 1"
 	}
 	if lock {
 		stmt += " FOR NO KEY UPDATE"
@@ -250,6 +254,15 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 	}
 	if err != nil {
 		return nil, err
+	}
+	if d.WorkflowVersion == "direct" {
+		var result *protocol.PreparationResult
+		e := tx.QueryRow(ctx, `SELECT binding->'result' FROM development_request WHERE workspace_id=$1 AND demand_id=$2`, ws, d.ID).Scan(&result)
+		if e == nil {
+			d.Preparation = result
+		} else if !errors.Is(e, pgx.ErrNoRows) {
+			return nil, e
+		}
 	}
 	// A lost daemon reply may leave a finished task attached. A retry
 	// rechecks the approved commit against the actual local history.

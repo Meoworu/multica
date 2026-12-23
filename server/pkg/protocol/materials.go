@@ -10,6 +10,9 @@ func (c *DemandContext) ValidExecutionVersion() bool {
 	if c == nil {
 		return false
 	}
+	if c.PreparedAgent {
+		return c.Direct && !c.General && c.Interaction && c.Command == DemandExecute && c.Version == DemandVersion && c.Materials == nil && c.PreparedHead != "" && c.RunID != "" && c.RunID == c.WorkspaceKey && (c.ExecutionMode == "in_place" || c.ExecutionMode == "worktree")
+	}
 	if c.Interaction && (c.Materials == nil || c.RunID == "" || c.WorkspaceKey != c.RunID || c.ExecutionMode != "in_place" && c.ExecutionMode != "worktree") {
 		return false
 	}

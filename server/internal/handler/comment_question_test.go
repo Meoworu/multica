@@ -211,7 +211,7 @@ func TestAgentQuestionDiscussionDoesNotStartTheAgent(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
 
 	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
-		"content":   "let me check with finance first",
+		"content":   "Can we discuss FD-447631 before making a decision?",
 		"parent_id": question.ID,
 	})
 	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated)

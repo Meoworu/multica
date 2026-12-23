@@ -6,6 +6,13 @@ import (
 	"testing"
 )
 
+func TestPreparationProjection(t *testing.T) {
+	raw := json.RawMessage(`{"phase":"preparation","status":"ready","preparation":{"actual_directory":"/fixture","actual_branch":"feature/a"}}`)
+	if string(demandClientView(raw, "")) != string(raw) {
+		t.Fatal("preparation hidden before first assignment")
+	}
+}
+
 func TestInteractionClientProjection(t *testing.T) {
 	raw := json.RawMessage(`{"revision":7,"status":"verifying","state":{"interaction":true,"manual":{"stage":"path"}}}`)
 	var legacy struct {

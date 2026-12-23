@@ -77,7 +77,7 @@ func (s *TaskService) StartDelegatedDemand(ctx context.Context, i db.Issue, c db
 	var saved protocol.Development
 	var auth pgtype.UUID
 	var revision int64
-	err = tx.QueryRow(ctx, `SELECT id,revision,pmo,branch,coalesce(tech_doc_url,'') FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND actor_id=$3 AND project_id=$4 AND squad_id=$5 AND active`, i.WorkspaceID, i.ID, actor, i.ProjectID, i.AssigneeID).Scan(&auth, &revision, &saved.PMO, &saved.Branch, &saved.TechDocURL)
+	err = tx.QueryRow(ctx, `SELECT id,revision,pmo,branch,coalesce(tech_doc_url,'') FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND project_id=$3 AND active`, i.WorkspaceID, i.ID, i.ProjectID).Scan(&auth, &revision, &saved.PMO, &saved.Branch, &saved.TechDocURL)
 	if err != nil || found && saved != dev {
 		return true, ErrDemandConflict
 	}
@@ -104,25 +104,28 @@ func (s *TaskService) WaitingForDemandAnswer(ctx context.Context, i db.Issue) bo
 }
 
 // Serialize explicit starts before binding a project resource. Delegations can
-// only consume an existing authorization, never create one from comment text.
-func (s *TaskService) authorizeDevelopment(ctx context.Context, i db.Issue, actor pgtype.UUID, v protocol.Development, r DemandRequest) (pgtype.UUID, error) {
+// only consume a user-selected target, never infer one from comment text.
+func (s *TaskService) resolveDevelopment(ctx context.Context, i db.Issue, actor pgtype.UUID, v protocol.Development, r DemandRequest) (pgtype.UUID, error) {
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
 	defer tx.Rollback(ctx)
-	var id, owner, project, squad, run pgtype.UUID
+	var id, project pgtype.UUID
 	var saved protocol.Development
-	var version int64
+	var stage, key string
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "demand-"+i.ID.String()); err != nil {
 		return id, err
 	}
-	err = tx.QueryRow(ctx, `SELECT id,actor_id,project_id,squad_id,pmo,branch,coalesce(tech_doc_url,''),revision,run_id FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND active FOR UPDATE`, i.WorkspaceID, i.ID).Scan(&id, &owner, &project, &squad, &saved.PMO, &saved.Branch, &saved.TechDocURL, &version, &run)
+	err = tx.QueryRow(ctx, `SELECT id,project_id,pmo,branch,coalesce(tech_doc_url,''),stage,coalesce(binding->>'run','') FROM development_request WHERE workspace_id=$1 AND issue_id=$2 AND active FOR UPDATE`, i.WorkspaceID, i.ID).Scan(&id, &project, &saved.PMO, &saved.Branch, &saved.TechDocURL, &stage, &key)
 	if err == nil {
-		if owner != actor || project != i.ProjectID || squad != assignedSquad(i) {
+		if project != i.ProjectID {
 			return id, ErrDemandForbidden
 		}
-		if saved != v || r.AuthorizationID != "" && (id.String() != r.AuthorizationID || version != r.Revision) {
+		if key != "" && (stage == "pending" || stage == "claiming" || stage == "retry" || stage == "blocked") {
+			return id, ErrDemandConflict
+		}
+		if saved != v || r.AuthorizationID != "" && id.String() != r.AuthorizationID {
 			return id, ErrDemandConflict
 		}
 		return id, nil
@@ -135,7 +138,7 @@ func (s *TaskService) authorizeDevelopment(ctx context.Context, i db.Issue, acto
 	}
 	id = dbid.NewV7()
 	_, err = tx.Exec(ctx, `INSERT INTO development_request(id,workspace_id,issue_id,project_id,actor_id,squad_id,pmo,branch,tech_doc_url,binding,stage)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,jsonb_build_object('request_id',$10::text),'authorized')`, id, i.WorkspaceID, i.ID, i.ProjectID, actor, assignedSquad(i), v.PMO, v.Branch, v.TechDocURL, r.RequestID)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,jsonb_build_object('request_id',$10::text),'requested')`, id, i.WorkspaceID, i.ID, i.ProjectID, actor, assignedSquad(i), v.PMO, v.Branch, v.TechDocURL, r.RequestID)
 	if err != nil {
 		return id, err
 	}
@@ -144,8 +147,13 @@ func (s *TaskService) authorizeDevelopment(ctx context.Context, i db.Issue, acto
 
 func pendingDevelopment(ctx context.Context, tx pgx.Tx, ws, issue, actor pgtype.UUID) (json.RawMessage, error) {
 	var d demandRecord
-	err := tx.QueryRow(ctx, `SELECT id,revision,project_id,pmo,branch,coalesce(tech_doc_url,''),reason FROM development_request
- WHERE workspace_id=$1 AND issue_id=$2 AND actor_id=$3 AND active AND run_id IS NULL`, ws, issue, actor).Scan(&d.ID, &d.Revision, &d.ProjectID, &d.PMO, &d.Branch, &d.State.TechDocURL, &d.BlockedReason)
+	var stage string
+	var binding struct {
+		Run    string                      `json:"run"`
+		Result *protocol.PreparationResult `json:"result"`
+	}
+	err := tx.QueryRow(ctx, `SELECT id,revision,project_id,pmo,branch,coalesce(tech_doc_url,''),CASE WHEN changed THEN 'resource_changed' ELSE reason END,CASE WHEN changed THEN 'blocked' ELSE stage END,binding,actor_id FROM development_request a CROSS JOIN LATERAL (SELECT a.resource_id IS NOT NULL AND NOT EXISTS(SELECT FROM project_resource p WHERE p.id=a.resource_id AND p.project_id=a.project_id AND p.resource_ref=a.binding->'resource') AS changed) availability
+ WHERE workspace_id=$1 AND issue_id=$2 AND active AND run_id IS NULL`, ws, issue).Scan(&d.ID, &d.Revision, &d.ProjectID, &d.PMO, &d.Branch, &d.State.TechDocURL, &d.BlockedReason, &stage, &binding, &actor)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +161,29 @@ func pendingDevelopment(ctx context.Context, tx pgx.Tx, ws, issue, actor pgtype.
 	d.State.AuthorizationID = d.ID.String()
 	d.State.Agent = pgtype.UUID{}
 	d.Status, d.Phase, d.WorkflowVersion, d.Round = "blocked", "binding", "direct", 1
+	if binding.Run != "" {
+		d.Phase = "preparation"
+		d.Status = stage
+		if stage == "assigned" {
+			var completed bool
+			var result string
+			if err := tx.QueryRow(ctx, `SELECT t.id,t.completed_at IS NOT NULL,t.status FROM development_request a JOIN agent_task_queue t ON t.id::text=a.binding->>'assigned_task' AND t.issue_id=a.issue_id WHERE a.id=$1`, d.ID).Scan(&d.TaskID, &completed, &result); err != nil {
+				return nil, err
+			}
+			d.Status = "active"
+			if completed {
+				d.TaskID = pgtype.UUID{}
+				d.Status = "ready"
+				if result != "completed" {
+					d.Status, d.BlockedReason = "blocked", "dispatch_unavailable"
+				}
+			}
+		}
+		d.Preparation = binding.Result
+		if d.Preparation == nil {
+			d.Preparation = &protocol.PreparationResult{}
+		}
+	}
 	return d.view()
 }
 
@@ -163,7 +194,7 @@ func (s *TaskService) blockBinding(ctx context.Context, i db.Issue, actor, agent
 	}
 	defer tx.Rollback(ctx)
 	var next int64
-	err = tx.QueryRow(ctx, `UPDATE development_request SET stage='blocked',reason='resource_missing',revision=revision+1 WHERE workspace_id=$1 AND issue_id=$2 AND id=$3 AND actor_id=$4 AND active AND run_id IS NULL AND ($5::bigint=revision OR ($5=0 AND stage='authorized')) RETURNING revision`, i.WorkspaceID, i.ID, id, actor, revision).Scan(&next)
+	err = tx.QueryRow(ctx, `UPDATE development_request SET stage='blocked',reason='resource_missing',revision=revision+1 WHERE workspace_id=$1 AND issue_id=$2 AND id=$3 AND active AND run_id IS NULL AND ($4::bigint=revision OR ($4=0 AND stage IN ('authorized','requested'))) RETURNING revision`, i.WorkspaceID, i.ID, id, revision).Scan(&next)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrDemandConflict
 	}

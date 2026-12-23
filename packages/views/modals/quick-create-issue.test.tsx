@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+const mockDevelopmentCreate = vi.hoisted(() => vi.fn());
 const mockQuickCreateIssue = vi.hoisted(() => vi.fn());
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
@@ -201,6 +202,7 @@ vi.mock("@multica/core/api", () => ({
   api: {
     createCommentSubIssue: mockCreateCommentSubIssue,
     quickCreateIssue: mockQuickCreateIssue,
+    createIssue: mockDevelopmentCreate,
     uploadFile: mockApiUploadFile,
   },
   ApiError,
@@ -278,6 +280,7 @@ vi.mock("@multica/core/runtimes", async (importOriginal) => ({
 
 vi.mock("../issues/components/pickers/assignee-picker", () => ({
   canAssignAgent: () => true,
+  AssigneePicker: () => null,
 }));
 
 vi.mock("../common/actor-avatar", () => ({
@@ -685,6 +688,25 @@ describe("AgentCreatePanel", () => {
     expect(screen.getByTestId("project-picker")).toHaveTextContent("Project proj-1");
     expect(screen.getByTestId("priority-picker")).toHaveTextContent("Priority high");
     expect(screen.getByTestId("due-date-picker")).toHaveTextContent("Due date 2026-08-01");
+  });
+
+  it("saves a development prompt even when no filing agent is available", async () => {
+    vi.stubGlobal("desktopAPI", { resourceSubscription: vi.fn() });
+    try {
+      mockAgentsData.list = [];
+      mockProjectsQuery.data = [{ id: "proj-1", title: "Web", icon: null }];
+      const user = userEvent.setup();
+      renderPanel({ onClose:vi.fn(), data:{project_id:"proj-1"}, isExpanded:false, setIsExpanded:vi.fn() });
+      const editor = screen.getByPlaceholderText(/Tell the agent/);
+      await user.clear(editor);
+      await user.type(editor, "Implement booking");
+      await user.type(screen.getByLabelText("PMO"),"FD-447631");
+      await user.click(screen.getByRole("button",{name:/^Create$/i}));
+      await waitFor(()=>expect(mockDevelopmentCreate).toHaveBeenCalledWith(expect.objectContaining({
+        title:"Implement booking",project_id:"proj-1",development:{pmo:"FD-447631"},
+      })));
+      expect(mockQuickCreateIssue).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("writes prompt changes back to the draft store and clears them after submit", async () => {
@@ -1455,4 +1477,10 @@ describe("AgentCreatePanel", () => {
       expect(chipNames()).toEqual(["Cyd", "Dex", "Bohan"]);
     });
   });
+});
+
+import { developmentInput } from "./development-fields";
+it("leaves the omitted quick development branch to the server", () => {
+  expect(developmentInput("FD-447631", "")).toEqual({pmo:"FD-447631"});
+  expect(developmentInput("", "feature/booking")).toBeUndefined();
 });

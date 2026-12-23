@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -92,6 +93,43 @@ func atomicDemandFile(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(f.Name(), path)
 }
 
+// localEditFingerprint covers content, deletion, executable bits and link targets.
+// Never follow a link outside the checkout when comparing a protected path.
+func localEditFingerprint(root, name string) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", errOwnership
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	st, err := dir.Lstat(name)
+	if os.IsNotExist(err) {
+		return "deleted", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		target, err := dir.Readlink(name)
+		return "link:" + demandDigest([]byte(target)), err
+	}
+	if !st.Mode().IsRegular() {
+		return "", errOwnership
+	}
+	file, err := dir.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%o:%x", st.Mode().Perm(), hash.Sum(nil)), nil
+}
+
 func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *protocol.DemandContext) error {
 	if !filepath.IsAbs(state) || !demandUUID.MatchString(c.WorkspaceKey) || c.WorkspaceKey != c.RunID || !demandClean(w.Source) {
 		return errOwnership
@@ -129,6 +167,50 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 	w.bindingDir = dir
 	binding := managedBinding{w.demandIdentity, c.DemandID, c.DaemonID, c.ResourceID, c.RunID, c.ExecutionMode, ""}
 	file := filepath.Join(dir, "binding.json")
+	// Only reuse a worktree proven to belong to this issue on this device.
+	// The previous binding is immutable and the new run has its own receipts.
+	if c.ExecutionMode == "worktree" && c.PreviousWorkspace != "" {
+		if !demandUUID.MatchString(c.PreviousWorkspace) || c.PreviousWorkspace == c.RunID {
+			return errOwnership
+		}
+		var old managedBinding
+		previous := filepath.Join(state, "managed-demand", c.PreviousWorkspace)
+		if err := demandRead(filepath.Join(previous, "binding.json"), &old); err == nil {
+			managed := filepath.Join(state, "managed-demand")
+			rel, err := filepath.Rel(managed, old.Identity.Tree)
+			if err != nil || !filepath.IsLocal(rel) || filepath.Base(rel) != "tree" || !demandUUID.MatchString(filepath.Dir(rel)) ||
+				old.Run != c.PreviousWorkspace || old.Identity.Issue != w.Issue || old.Identity.Branch != w.Branch || old.Identity.Source != w.Source || old.Device != c.DaemonID || old.Resource != c.ResourceID || old.Mode != "worktree" {
+				return errOwnership
+			}
+			w.Tree = old.Identity.Tree
+			binding.Identity = w.demandIdentity
+			if _, err := os.Lstat(file); os.IsNotExist(err) && c.PreparedHead == "" && c.BaseSHA == "" && c.Command != protocol.DemandDeliver {
+				if !demandClean(w.Tree) {
+					return errOwnership
+				}
+				head, e := w.git(ctx, "rev-parse", "HEAD")
+				if e != nil || !demandHex.MatchString(head) {
+					return errBranch
+				}
+				if _, e = prepareDirect(ctx, w.Tree, w.Branch, head); e != nil {
+					return e
+				}
+				if changes, e := w.git(ctx, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)specs", ":(exclude).multica", ":(exclude).specify"); e != nil || changes != "" {
+					return errors.New("dirty_workspace")
+				}
+				binding.Head = head
+				raw, e := json.Marshal(binding)
+				if e != nil {
+					return e
+				}
+				if e = atomicDemandFile(file, raw, 0600); e != nil {
+					return e
+				}
+			}
+		} else if !os.IsNotExist(err) {
+			return errOwnership
+		}
+	}
 	var saved managedBinding
 	_, statErr := os.Lstat(file)
 	if !os.IsNotExist(statErr) {
@@ -142,7 +224,10 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 		}
 	}
 	retry := false
-	if statErr == nil && c.BaseSHA == "" && c.Command != protocol.DemandDeliver {
+	if c.PreparedHead != "" && (statErr != nil || saved.Head != c.PreparedHead) {
+		return errOwnership
+	}
+	if c.PreparedHead == "" && statErr == nil && c.BaseSHA == "" && c.Command != protocol.DemandDeliver {
 		// Only retry a pending checkout if no result was recorded.
 		if _, e := os.Lstat(filepath.Join(dir, "config.json")); os.IsNotExist(e) {
 			if w.Tree == w.Source {
@@ -166,6 +251,33 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 		_, e = prepareTarget(ctx, w.Source, w.Tree, w.Branch, "", func(sha string) error {
 			if retry && sha != saved.Head {
 				return errBranch
+			}
+			if w.Tree == w.Source && !retry {
+				protected := make(map[string]string)
+				for _, args := range [][]string{{"diff", "--no-renames", "--name-only", "-z", "HEAD", "--"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+					paths, err := w.origin(ctx, args...)
+					if err != nil {
+						return err
+					}
+					for _, name := range splitGitPaths(paths) {
+						switch strings.SplitN(name, "/", 2)[0] {
+						case "specs", ".multica", ".specify", ".gitignore":
+							continue // handled by the managed configuration policy
+						}
+						fingerprint, err := localEditFingerprint(w.Source, name)
+						if err != nil {
+							return err
+						}
+						protected[name] = fingerprint
+					}
+				}
+				raw, err := json.Marshal(protected)
+				if err != nil {
+					return err
+				}
+				if err = atomicDemandFile(filepath.Join(dir, "protected.json"), raw, 0600); err != nil {
+					return err
+				}
 			}
 			saved = binding
 			saved.Head = sha

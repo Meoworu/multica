@@ -626,3 +626,37 @@ func truncateRunes(s string, max int) string {
 	}
 	return string([]rune(s)[:max])
 }
+
+func (h *Handler) notifyDevelopment(r *http.Request, i db.Issue) {
+	if id := h.TaskService.DevelopmentRuntime(r.Context(), i); id.Valid {
+		h.requestDaemonPendingWork(id.String(), protocol.PendingWorkKindEnvironmentCommand)
+	}
+}
+
+func (h *Handler) ClaimDevelopment(w http.ResponseWriter, r *http.Request) {
+	rt, ok := h.requireDaemonRuntimeAccess(w, r, chi.URLParam(r, "runtimeId"))
+	if !ok {
+		return
+	}
+	cmd, e := h.TaskService.ClaimDevelopment(r.Context(), rt)
+	if e != nil {
+		demandFailure(w, e)
+		return
+	}
+	writeJSON(w, 200, cmd)
+}
+func (h *Handler) ReportDevelopment(w http.ResponseWriter, r *http.Request) {
+	rt, ok := h.requireDaemonRuntimeAccess(w, r, chi.URLParam(r, "runtimeId"))
+	if !ok {
+		return
+	}
+	var result protocol.PreparationResult
+	if !decodeDemand(w, r, &result) {
+		return
+	}
+	if e := h.TaskService.ReportDevelopment(r.Context(), rt, result); e != nil {
+		demandFailure(w, e)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

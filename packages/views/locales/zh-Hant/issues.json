@@ -1,5 +1,12 @@
 {
   "demand": {
+    "pmo": "PMO",
+    "editTarget": "修改開發目標",
+    "redevelop": "重新開發",
+    "checkTarget": "請檢查 PMO、完整分支名稱和技術文件網址。",
+    "checkDirectory": "請檢查專案的本機目錄，或修改開發目標並選擇目錄。",
+    "checkDispatch": "分支已就緒。請檢查負責人、成員權限與前端資源後繼續。",
+    "preparingBranch": "等待本機裝置準備分支",
     "workspaceRecovery": "請核對工作目錄、分支和本機變更，修復上述問題後繼續原任務。",
     "deliveryPreview": "本機交付預覽",
     "policyLocal": "包含工作樹中的既有檔案",

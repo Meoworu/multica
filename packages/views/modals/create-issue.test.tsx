@@ -945,6 +945,21 @@ describe("CreateIssueModal", () => {
     expect(mockRecordAssigneePick).toHaveBeenCalledWith("agent", "bot");
   });
 
+  it("saves the explicit development branch with the issue", async () => {
+    vi.stubGlobal("desktopAPI", { resourceSubscription: vi.fn() });
+    try {
+      const user = userEvent.setup();
+      renderModal(<CreateIssueModal data={{project_id:"proj-1"}} onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Issue title"),"Booking");
+      await user.type(screen.getByLabelText("PMO"),"FD-447631");
+      await user.type(screen.getByLabelText(/Branch/),"feature/booking");
+      await user.click(screen.getByRole("button",{name:"Create issue"}));
+      await waitFor(()=>expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        development:{pmo:"FD-447631",branch:"feature/booking"},
+      })));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("does not record a remembered default assignee", async () => {
     const user = userEvent.setup();
     mockDraftStore.draft.manual.assigneeType = "member";
@@ -2529,4 +2544,10 @@ describe("CreateIssueModal", () => {
       expect(create.className).toContain("justify-self-end");
     });
   });
+});
+
+import { developmentInput } from "./development-fields";
+it("only creates development input from explicit fields", () => {
+  expect(developmentInput("", "")).toBeUndefined();
+  expect(developmentInput("FD-447631", "feature/booking")).toEqual({pmo:"FD-447631",branch:"feature/booking"});
 });

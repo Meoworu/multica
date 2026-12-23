@@ -508,7 +508,7 @@ func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
  SELECT i.id,i.project_id,c.id::text AS target,c.author_id FROM comment c JOIN issue i ON i.id=c.issue_id AND i.workspace_id=c.workspace_id
  LEFT JOIN issue_question mapped ON mapped.workspace_id=c.workspace_id AND mapped.issue_id=c.issue_id AND mapped.comment_id=c.id
  WHERE c.workspace_id=$1 AND ((coalesce(mapped.kind,'agent')='agent' AND i.creator_type='member' AND i.creator_id=$2) OR
- (mapped.kind='coordinator' AND mapped.actor_id=$2 AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=c.issue_id AND a.actor_id=$2 AND a.id=mapped.authorization_id AND a.revision=mapped.subject_revision AND a.run_id IS NULL AND a.active)))
+ (mapped.kind='coordinator' AND mapped.actor_id=$2 AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=c.issue_id AND a.id=mapped.authorization_id AND a.revision=mapped.subject_revision AND a.demand_id IS NULL AND a.active)))
  AND coalesce(mapped.status,'open')='open' AND i.status NOT IN ('done','closed','cancelled') AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL AND c.author_type='agent'
  AND NOT EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=i.workspace_id AND d.issue_id=i.id AND d.status NOT IN ('released','done'))
  UNION ALL
@@ -526,7 +526,7 @@ func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
  JOIN issue i ON i.id=q.issue_id AND i.workspace_id=q.workspace_id
  WHERE q.workspace_id=$1 AND q.actor_id=$2 AND EXISTS(SELECT FROM comment c WHERE c.workspace_id=$1 AND c.issue_id=q.issue_id AND c.id=q.comment_id AND c.deleted_at IS NULL)
  AND (q.kind IN ('blocked','ui') AND EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=$1 AND d.issue_id=q.issue_id AND d.id=q.demand_id AND d.run_id=q.run_id AND d.revision=q.subject_revision AND d.project_id=i.project_id AND d.actor_id=$2)
- OR q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=q.issue_id AND a.actor_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.run_id IS NULL)) AND q.status='open' AND q.delivery='sent' AND i.status NOT IN ('done','closed','cancelled')
+ OR q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=q.issue_id AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)) AND q.status='open' AND q.delivery='sent' AND i.status NOT IN ('done','closed','cancelled')
  ORDER BY target
  `, ws, parseUUID(user))
 	if err != nil {

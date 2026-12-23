@@ -1,5 +1,12 @@
 {
   "demand": {
+    "pmo": "PMO",
+    "editTarget": "Editar destino",
+    "redevelop": "Reiniciar desarrollo",
+    "checkTarget": "Comprueba el PMO, el nombre completo de la rama y la URL del documento técnico.",
+    "checkDirectory": "Revisa el directorio del proyecto o edita el destino de desarrollo para elegir uno.",
+    "checkDispatch": "Rama lista. Revisa el responsable, los permisos y los recursos de frontend antes de continuar.",
+    "preparingBranch": "Esperando la preparación de la rama local",
     "workspaceRecovery": "Comprueba la carpeta, la rama y los cambios locales. Resuelve el problema y reanuda esta tarea.",
     "deliveryPreview": "Vista previa de entrega local",
     "policyLocal": "Se incluye el archivo local existente",

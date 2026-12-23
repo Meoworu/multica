@@ -298,6 +298,10 @@ func TestManagedBranchGuard(t *testing.T) {
 			case "ignore":
 				fakeDirectMember(t, root, ".gitignore", "mine\n")
 			case "dirty":
+				git("switch", "-c", w.Branch)
+				fakeDirectMember(t, root, "button", "target")
+				git("commit", "-am", "target changes the same file")
+				git("switch", "master")
 				fakeDirectMember(t, root, "button", "mine")
 			case "tracked":
 				fakeDirectMember(t, root, ".multica/a", "tracked")

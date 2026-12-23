@@ -161,3 +161,26 @@ it("binds explicit UI testing to the reviewed candidate without approving delive
   expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({op:"decision",
     input:expect.objectContaining({choice:"start_ui_test",head:"head",candidate_tree:"tree",revision:4,reply_id:expect.any(String)})}));
 });
+
+it("allows the current member to correct a prepared target", async () => {
+  state.demand = { id:"a", revision:2, actor_id:"other", workflow_version:"direct", phase:"preparation", status:"ready",
+    branch:"feature/a", pmo:"FD-42", state:{}, preparation:{actual_directory:"/repo",actual_branch:"feature/a"} };
+  renderWithI18n(panel);
+  fireEvent.click(screen.getByText("Edit development target", { selector:"summary" }));
+  fireEvent.change(await screen.findByLabelText(/Branch/), {target:{value:"feature/b"}});
+  fireEvent.click(screen.getByRole("button",{name:"Edit development target"}));
+  expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({op:"edit",input:expect.objectContaining({
+    revision:2, development:{pmo:"FD-42",branch:"feature/b",tech_doc_url:""},
+  })}));
+});
+
+it("shows directory recovery and resumes the displayed request without an authorization key", () => {
+  state.demand = { id:"a", revision:3, actor_id:"other", workflow_version:"direct", phase:"preparation",
+    status:"blocked", blocked_reason:"resource_changed", branch:"feature/a", pmo:"FD-42", state:{}, preparation:{} };
+  renderWithI18n(panel);
+  expect(screen.getByRole("status")).toHaveTextContent(/project directory/);
+  fireEvent.click(screen.getByRole("button", { name: /resume|continue/i }));
+  expect(state.mutate).toHaveBeenLastCalledWith({
+    op:"resume", input:{ request_id:expect.any(String), revision:3, demand_id:"a", run_id:undefined },
+  });
+});

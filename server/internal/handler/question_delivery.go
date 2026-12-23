@@ -123,8 +123,8 @@ func (h *Handler) retryStagedQuestion(r *http.Request, i db.Issue, id, actor pgt
  AND NOT EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=i.workspace_id AND d.issue_id=i.id AND d.status NOT IN ('released','done'))
  AND ($5::uuid IS NULL OR EXISTS(SELECT FROM comment c WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id AND c.id=$5 AND c.deleted_at IS NULL))
  AND (($6::uuid IS NULL AND i.creator_type='member' AND i.creator_id=$7)
- OR EXISTS(SELECT FROM development_request a JOIN squad s ON s.id=a.squad_id AND s.workspace_id=a.workspace_id
- WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id AND a.id=$6 AND a.actor_id=$7 AND a.revision=$8 AND a.active AND a.run_id IS NULL AND s.leader_id=t.agent_id AND s.archived_at IS NULL))
+ OR EXISTS(SELECT FROM development_request a JOIN squad s ON s.id=i.assignee_id AND s.workspace_id=a.workspace_id
+ WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id AND a.id=$6 AND i.assignee_type='squad' AND a.revision=$8 AND a.active AND a.demand_id IS NULL AND s.leader_id=t.agent_id AND s.archived_at IS NULL))
  FOR UPDATE OF i)`, i.WorkspaceID, i.ID, q.SourceTask, q.AuthorAgent, parent, q.AuthorizationID, actor, q.SubjectRevision).Scan(&valid)
 	if err != nil {
 		return true, err
@@ -223,8 +223,9 @@ func (h *Handler) stageTaskEnvelopes(r *http.Request, task db.AgentTaskQueue, wo
 		var auth pgtype.UUID
 		var revision int64
 		if task.IsLeaderTask {
-			e = h.DB.QueryRow(ctx, `SELECT a.id,a.revision,a.actor_id FROM development_request a JOIN squad s ON s.workspace_id=a.workspace_id AND s.id=a.squad_id AND s.leader_id=$3 AND s.archived_at IS NULL
- WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.squad_id=$4 AND a.actor_id=$5 AND a.active AND a.run_id IS NULL`, i.WorkspaceID, i.ID, task.AgentID, task.SquadID, task.OriginatorUserID).Scan(&auth, &revision, &p.ActorID)
+			e = h.DB.QueryRow(ctx, `SELECT a.id,a.revision,a.actor_id FROM development_request a JOIN issue i ON i.id=a.issue_id AND i.workspace_id=a.workspace_id AND i.project_id=a.project_id
+ JOIN squad s ON s.workspace_id=i.workspace_id AND s.id=i.assignee_id AND s.leader_id=$3 AND s.archived_at IS NULL
+ WHERE a.workspace_id=$1 AND a.issue_id=$2 AND i.assignee_type='squad' AND i.assignee_id=$4 AND a.active AND a.demand_id IS NULL`, i.WorkspaceID, i.ID, task.AgentID, task.SquadID).Scan(&auth, &revision, &p.ActorID)
 			if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 				return e
 			}

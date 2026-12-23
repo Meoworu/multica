@@ -3396,19 +3396,20 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
-	BlockedBy     []string `json:"blocked_by,omitempty"`
-	Title         string   `json:"title"`
-	Description   *string  `json:"description"`
-	Status        string   `json:"status"`
-	Priority      string   `json:"priority"`
-	AssigneeType  *string  `json:"assignee_type"`
-	AssigneeID    *string  `json:"assignee_id"`
-	ParentIssueID *string  `json:"parent_issue_id"`
-	ProjectID     *string  `json:"project_id"`
-	Stage         *int32   `json:"stage,omitempty"`
-	StartDate     *string  `json:"start_date"`
-	DueDate       *string  `json:"due_date"`
-	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	Development   *protocol.Development `json:"development,omitempty"`
+	BlockedBy     []string              `json:"blocked_by,omitempty"`
+	Title         string                `json:"title"`
+	Description   *string               `json:"description"`
+	Status        string                `json:"status"`
+	Priority      string                `json:"priority"`
+	AssigneeType  *string               `json:"assignee_type"`
+	AssigneeID    *string               `json:"assignee_id"`
+	ParentIssueID *string               `json:"parent_issue_id"`
+	ProjectID     *string               `json:"project_id"`
+	Stage         *int32                `json:"stage,omitempty"`
+	StartDate     *string               `json:"start_date"`
+	DueDate       *string               `json:"due_date"`
+	AttachmentIDs []string              `json:"attachment_ids,omitempty"`
 	// LabelIDs are issue-scoped labels to attach to the new issue in the same
 	// transaction as the create. Unknown or non-issue ids are rejected with
 	// 400 (service.ErrIssueLabelNotFound) rather than silently dropped.
@@ -3857,7 +3858,22 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	if req.Development != nil {
+		if os.Getenv("MULTICA_LOCAL_MODE") != "1" || creatorType != "member" || isMachineCredentialActor(r) || isTaskTokenRequest(r) || middleware.IsPersonalAccessToken(r.Context()) || r.Header.Get("X-Agent-ID") != "" {
+			demandFailure(w, service.ErrDemandForbidden)
+			return
+		}
+		member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+		if !ok {
+			return
+		}
+		if member.Role == "guest" || !projectID.Valid {
+			demandFailure(w, service.ErrDemandForbidden)
+			return
+		}
+	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+		Development:            req.Development,
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -3954,6 +3970,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	issue := res.Issue
+	if req.Development != nil {
+		h.notifyDevelopment(r, issue)
+	}
 	slog.Info("issue created", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "title", issue.Title, "status", issue.Status, "workspace_id", workspaceID)...)
 
 	resp := issueToResponse(issue, prefix)

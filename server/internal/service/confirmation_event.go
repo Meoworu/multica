@@ -254,6 +254,9 @@ func (d *demandRecord) checkConfirmationIssue(ctx context.Context, tx pgx.Tx) er
 // The issue write already holds the issue lock. Never wait on the inverse
 // lock order used by decisions and reminder delivery.
 func CancelIssueConfirmation(ctx context.Context, tx pgx.Tx, i db.Issue, actor pgtype.UUID) error {
+	if _, e := tx.Exec(ctx, `UPDATE development_request SET active=false,revision=revision+1,stage='released',reason='cancelled' WHERE workspace_id=$1 AND issue_id=$2 AND active AND run_id IS NULL AND binding ? 'run'`, i.WorkspaceID, i.ID); e != nil {
+		return e
+	}
 	var d demandRecord
 	err := tx.QueryRow(ctx, `SELECT to_jsonb(d) FROM demand_workspace d WHERE workspace_id=$1 AND issue_id=$2
  ORDER BY created_at DESC LIMIT 1 FOR NO KEY UPDATE NOWAIT`, i.WorkspaceID, i.ID).Scan(&d)

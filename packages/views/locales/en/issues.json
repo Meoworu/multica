@@ -1,5 +1,12 @@
 {
   "demand": {
+    "pmo": "PMO",
+    "editTarget": "Edit development target",
+    "redevelop": "Restart development",
+    "checkTarget": "Check the PMO, full branch name and technical document URL.",
+    "checkDirectory": "Check the project directory or edit the development target to select one.",
+    "checkDispatch": "Branch ready. Check the assignee, permissions and frontend resources before resuming.",
+    "preparingBranch": "Waiting for the local device to prepare the branch",
     "workspaceRecovery": "Check the checkout, branch and local changes. Resolve the issue above and resume this task.",
     "deliveryPreview": "Local delivery preview",
     "policyLocal": "Existing local file included",
