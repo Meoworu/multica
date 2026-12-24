@@ -1,20 +1,41 @@
 "use client";
 
 import { QuestionContext } from "./question-context";
-import { useContext, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, CheckCircle2, ChevronRight, CircleHelp, CornerUpLeft, Loader2 } from "@multica/ui/icons";
+import {
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  CircleHelp,
+  CornerUpLeft,
+  Loader2,
+} from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
 import { issueTimelineOptions } from "@multica/core/issues/queries";
-import { useAnswerCommentQuestion } from "@multica/core/issues/mutations";
+import {
+  useAnswerCommentQuestion,
+  useDismissCommentQuestion,
+} from "@multica/core/issues/mutations";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
+import type {
+  AgentQuestion,
+  AgentQuestionAnswerItem,
+  AgentQuestionItem,
+  TimelineEntry,
+} from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
 import { useT } from "../../i18n";
@@ -30,7 +51,7 @@ const OTHER = "__other__";
 interface Draft {
   selected: string[];
   other: string;
-  supplement?:string;
+  supplement?: string;
 }
 
 /** The question a comment carries, or null for a plain or deleted comment. */
@@ -41,7 +62,11 @@ export function commentQuestion(entry: TimelineEntry): AgentQuestion | null {
 
 /** True for a question still waiting for its first answer. */
 export function isOpenQuestion(entry: TimelineEntry): boolean {
-  return entry.type === "comment" && !!commentQuestion(entry) && !entry.question_answered_at;
+  return (
+    entry.type === "comment" &&
+    !!commentQuestion(entry) &&
+    !entry.question_answered_at
+  );
 }
 
 function isDraftComplete(draft: Draft | undefined): boolean {
@@ -49,13 +74,18 @@ function isDraftComplete(draft: Draft | undefined): boolean {
   return !draft.selected.includes(OTHER) || draft.other.trim() !== "";
 }
 
-function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswerItem {
+function toAnswer(
+  question: AgentQuestionItem,
+  draft: Draft,
+): AgentQuestionAnswerItem {
   const other = draft.selected.includes(OTHER) ? draft.other.trim() : "";
   return {
     question_id: question.id,
     option_ids: draft.selected.filter((id) => id !== OTHER),
     ...(other ? { other } : {}),
-    ...(question.allow_supplement && draft.supplement?.trim() ? {supplement:draft.supplement.trim()} : {}),
+    ...(question.allow_supplement && draft.supplement?.trim()
+      ? { supplement: draft.supplement.trim() }
+      : {}),
   };
 }
 
@@ -63,65 +93,219 @@ function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswe
  * A comment body: the question card for an agent question, the answer summary
  * for an answer, and the Markdown content for everything else.
  */
-export function CommentBodyContent({ issueId, entry }: { issueId: string; entry: TimelineEntry }) {
+export function CommentBodyContent({
+  issueId,
+  entry,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+}) {
   const question = commentQuestion(entry);
-  if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
-  if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+  if (question)
+    return (
+      <AgentQuestionBody issueId={issueId} entry={entry} question={question} />
+    );
+  if (entry.question_answer && !isDeletedComment(entry))
+    return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
+  return (
+    <ReadonlyContent
+      content={entry.content ?? ""}
+      attachments={entry.attachments}
+    />
+  );
 }
 
 /**
  * The body of a question comment: the agent's text, then the card. Replaces
  * the Markdown copy in `content`.
  */
-export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+export function AgentQuestionBody({
+  issueId,
+  entry,
+  question,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+  question: AgentQuestion;
+}) {
+  const { t } = useT("issues");
+  if (entry.question_answered_at && !entry.question_answer_comment_id)
+    return <p>{t(($) => $.comment.question.dismissed)}</p>;
   return (
     <>
-      {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
-      {entry.question_answered_at
-        ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
-        : <AgentQuestionCard issueId={issueId} entry={entry} question={question} />}
+      {question.text ? (
+        <ReadonlyContent
+          content={question.text}
+          attachments={entry.attachments}
+        />
+      ) : null}
+      {entry.question_answered_at ? (
+        <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
+      ) : (
+        <AgentQuestionCard
+          issueId={issueId}
+          entry={entry}
+          question={question}
+        />
+      )}
     </>
   );
 }
 
-function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+function AgentQuestionCard({
+  issueId,
+  entry,
+  question,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+  question: AgentQuestion;
+}) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
-  const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+  const agentName =
+    entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const answer = useAnswerCommentQuestion(issueId);
-  const scope=useContext(QuestionContext);
-  const card=scope?.items.find(item=>item.comment_id===entry.id);
-  const last=useRef<{key:string;id:string}|null>(null);
-  if(card && !card.can_answer) return <p>{t($=>$.comment.question.inactive)}</p>;
-  return <QuestionChoices question={question} pending={answer.isPending} footer={<>
-    <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
-    <span className="truncate">{t(($) => $.comment.question.continues, { name: agentName })}</span>
-  </>} onSubmit={answers => {
-    const key=JSON.stringify([card?.id,card?.subject_revision,answers]);
-    if(last.current?.key!==key) last.current={key,id:crypto.randomUUID()};
-    const coord=scope && card && (card.kind==="coordinator"||card.kind==="agent")?{ws:scope.ws,issue:issueId,id:card.id,authorization_id:card.authorization_id,revision:card.subject_revision,reply_id:last.current.id}:undefined;
-    answer.mutateAsync({ commentId: entry.id, answers,...(coord && {coord}) }).then(
-      (result) => {
-        // A saved answer may still be waiting for its agent.
-        if (result?.agent_started === false) {
-          toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
-        }
-      },
-      (err: unknown) => {
-        toast.error(answerErrorMessage(err, agentName, t));
-      },
-    );
-  }} />;
-
+  const dismiss = useDismissCommentQuestion(issueId);
+  const scope = useContext(QuestionContext);
+  const card = scope?.items.find((item) => item.comment_id === entry.id);
+  const last = useRef<{ key: string; id: string } | null>(null);
+  if (
+    card &&
+    !card.can_answer &&
+    (card.kind !== "agent" || card.status !== "open")
+  )
+    return <p>{t(($) => $.comment.question.inactive)}</p>;
+  return (
+    <QuestionChoices
+      question={question}
+      pending={answer.isPending || dismiss.isPending}
+      footer={
+        <>
+          {(!card || card.kind === "agent") && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={answer.isPending || dismiss.isPending}
+              onClick={() => dismiss.mutate(entry.id)}
+            >
+              {t(($) => $.comment.question.dismiss)}
+            </Button>
+          )}
+          {dismiss.error && (
+            <span role="alert">
+              {t(($) => $.comment.question.dismiss_failed)}
+            </span>
+          )}
+          <ActorAvatar
+            actorType={entry.actor_type}
+            actorId={entry.actor_id}
+            size="xs"
+          />
+          <span className="truncate">
+            {t(($) => $.comment.question.continues, { name: agentName })}
+          </span>
+        </>
+      }
+      onSubmit={(answers) => {
+        const key = JSON.stringify([card?.id, card?.subject_revision, answers]);
+        if (last.current?.key !== key)
+          last.current = { key, id: crypto.randomUUID() };
+        const coord =
+          scope &&
+          card &&
+          (card.kind === "coordinator" || card.kind === "agent")
+            ? {
+                ws: scope.ws,
+                issue: issueId,
+                id: card.id,
+                authorization_id: card.authorization_id,
+                revision: card.subject_revision,
+                reply_id: last.current.id,
+              }
+            : undefined;
+        answer
+          .mutateAsync({
+            commentId: entry.id,
+            answers,
+            ...(coord && { coord }),
+          })
+          .then(
+            (result) => {
+              // A saved answer may still be waiting for its agent.
+              if (result?.agent_started === false) {
+                toast.warning(
+                  t(($) => $.comment.question.saved_not_started, {
+                    name: agentName,
+                  }),
+                );
+              }
+            },
+            (err: unknown) => {
+              toast.error(answerErrorMessage(err, agentName, t));
+            },
+          );
+      }}
+    />
+  );
 }
-export function QuestionChoices({question,pending=false,footer,onSubmit}:{
-  question:AgentQuestion;
-  pending?:boolean;
-  footer?:React.ReactNode;
-  onSubmit:(answers:AgentQuestionAnswerItem[])=>void;
+export function StepChoices({
+  title,
+  options,
+  onChoose,
+  disabledChoice,
+}: {
+  title: string;
+  options: { id: string; label: string }[];
+  onChoose: (id: string) => void;
+  disabledChoice?: string;
 }) {
-  const {t}=useT("issues");
+  if (!options.length) return null;
+  const first = options[0]!;
+  if (options.length === 1)
+    return (
+      <Button
+        size="sm"
+        disabled={first.id === disabledChoice}
+        onClick={() => onChoose(first.id)}
+      >
+        {first.label}
+      </Button>
+    );
+  return (
+    <QuestionChoices
+      key={JSON.stringify(options.map((o) => o.id))}
+      question={{
+        questions: [
+          {
+            id: "decision",
+            type: "single",
+            title,
+            options,
+            allow_other: false,
+          },
+        ],
+      }}
+      canSubmit={(answers) => answers[0]?.option_ids[0] !== disabledChoice}
+      onSubmit={(answers) => onChoose(answers[0]!.option_ids[0]!)}
+    />
+  );
+}
+
+export function QuestionChoices({
+  question,
+  pending = false,
+  footer,
+  onSubmit,
+  canSubmit,
+}: {
+  question: AgentQuestion;
+  pending?: boolean;
+  canSubmit?: (answers: AgentQuestionAnswerItem[]) => boolean;
+  footer?: React.ReactNode;
+  onSubmit: (answers: AgentQuestionAnswerItem[]) => void;
+}) {
+  const { t } = useT("issues");
   const [step, setStep] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const otherRef = useRef<HTMLInputElement>(null);
@@ -131,18 +315,27 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
   const draft = drafts[current.id];
   const multi = questions.length > 1;
   const isLast = step >= questions.length - 1;
-  const allComplete = questions.every((q) => isDraftComplete(drafts[q.id]));
+  const answers = questions.every((q) => isDraftComplete(drafts[q.id]))
+    ? questions.map((q) => toAnswer(q, drafts[q.id]!))
+    : null;
+  const allComplete = answers && (!canSubmit || canSubmit(answers));
   const choiceIds = useMemo(
-    () => [...current.options.map((o) => o.id), ...(current.allow_other ? [OTHER] : [])],
+    () => [
+      ...current.options.map((o) => o.id),
+      ...(current.allow_other ? [OTHER] : []),
+    ],
     [current],
   );
 
   const toggle = (id: string) => {
     setDrafts((prev) => {
       const cur = prev[current.id] ?? { selected: [], other: "" };
-      const selected = current.type === "multiple"
-        ? cur.selected.includes(id) ? cur.selected.filter((x) => x !== id) : [...cur.selected, id]
-        : [id];
+      const selected =
+        current.type === "multiple"
+          ? cur.selected.includes(id)
+            ? cur.selected.filter((x) => x !== id)
+            : [...cur.selected, id]
+          : [id];
       return { ...prev, [current.id]: { ...cur, selected } };
     });
     if (id === OTHER) requestAnimationFrame(() => otherRef.current?.focus());
@@ -150,7 +343,6 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
 
   const submit = () => {
     if (!allComplete || pending) return;
-    const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
     onSubmit(answers);
   };
   const advance = () => {
@@ -186,7 +378,10 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
       className="mt-2.5 overflow-hidden rounded-lg border border-border bg-background outline-none"
     >
       {multi && (
-        <div className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5" role="tablist">
+        <div
+          className="flex items-center gap-1 border-b border-border/60 px-2 py-1.5"
+          role="tablist"
+        >
           {questions.map((q, i) => {
             const done = isDraftComplete(drafts[q.id]);
             return (
@@ -198,10 +393,18 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
                 onClick={() => setStep(i)}
                 className={cn(
                   "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-2 text-caption font-medium transition-colors",
-                  i === step ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+                  i === step
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {done ? <Check className="size-3 shrink-0 text-success" /> : <span className="tabular-nums text-faint-foreground">{i + 1}</span>}
+                {done ? (
+                  <Check className="size-3 shrink-0 text-success" />
+                ) : (
+                  <span className="tabular-nums text-faint-foreground">
+                    {i + 1}
+                  </span>
+                )}
                 <span className="truncate">{q.title}</span>
               </button>
             );
@@ -218,7 +421,10 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
           <div className="mt-0.5 text-label text-muted-foreground">
             {current.description}
             {current.type === "multiple" && (
-              <span>{current.description ? " " : ""}{t(($) => $.comment.question.multiple_hint)}</span>
+              <span>
+                {current.description ? " " : ""}
+                {t(($) => $.comment.question.multiple_hint)}
+              </span>
             )}
           </div>
         )}
@@ -258,7 +464,10 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setDrafts((prev) => ({ ...prev, [current.id]: { ...prev[current.id]!, other: value } }));
+                    setDrafts((prev) => ({
+                      ...prev,
+                      [current.id]: { ...prev[current.id]!, other: value },
+                    }));
                   }}
                   placeholder={t(($) => $.comment.question.other_placeholder)}
                   aria-label={t(($) => $.comment.question.other_placeholder)}
@@ -268,13 +477,26 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
             </OptionRow>
           )}
         </div>
-        {current.allow_supplement && <label className="block text-caption">
-          {t($=>$.demand.supplementNote)}
-          <Textarea disabled={pending} value={draft?.supplement??""} maxLength={2000} onChange={e=>{
-            const supplement=e.target.value;
-            setDrafts(prev=>({...prev,[current.id]:{...(prev[current.id]??{selected:[],other:""}),supplement}}));
-          }}/>
-        </label>}
+        {current.allow_supplement && (
+          <label className="block text-caption">
+            {t(($) => $.demand.supplementNote)}
+            <Textarea
+              disabled={pending}
+              value={draft?.supplement ?? ""}
+              maxLength={2000}
+              onChange={(e) => {
+                const supplement = e.target.value;
+                setDrafts((prev) => ({
+                  ...prev,
+                  [current.id]: {
+                    ...(prev[current.id] ?? { selected: [], other: "" }),
+                    supplement,
+                  },
+                }));
+              }}
+            />
+          </label>
+        )}
       </div>
 
       <div className="flex items-center gap-2 border-t border-border/60 px-3 py-2">
@@ -283,17 +505,34 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {multi && step > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => setStep(step - 1)} disabled={pending}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setStep(step - 1)}
+              disabled={pending}
+            >
               {t(($) => $.comment.question.previous)}
             </Button>
           )}
           {isLast ? (
-            <Button size="sm" onClick={submit} disabled={!allComplete || pending} data-testid="agent-question-submit">
-              {pending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+            <Button
+              size="sm"
+              onClick={submit}
+              disabled={!allComplete || pending}
+              data-testid="agent-question-submit"
+            >
+              {pending && (
+                <Loader2 className="animate-spin motion-reduce:animate-none" />
+              )}
               {t(($) => $.comment.question.submit)}
             </Button>
           ) : (
-            <Button size="sm" variant="outline" onClick={advance} disabled={!isDraftComplete(draft)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={advance}
+              disabled={!isDraftComplete(draft)}
+            >
               {t(($) => $.comment.question.next)}
             </Button>
           )}
@@ -305,12 +544,20 @@ export function QuestionChoices({question,pending=false,footer,onSubmit}:{
 
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
 
-function answerErrorMessage(err: unknown, agentName: string, t: IssuesT): string {
+function answerErrorMessage(
+  err: unknown,
+  agentName: string,
+  t: IssuesT,
+): string {
   if (err instanceof ApiError) {
-    if (err.status === 403) return t(($) => $.comment.question.not_allowed, { name: agentName });
+    if (err.status === 403)
+      return t(($) => $.comment.question.not_allowed, { name: agentName });
     if (err.status === 409) {
       // 409 carries the question when someone else answered first.
-      const answeredFirst = typeof err.body === "object" && err.body !== null && "question" in err.body;
+      const answeredFirst =
+        typeof err.body === "object" &&
+        err.body !== null &&
+        "question" in err.body;
       return answeredFirst
         ? t(($) => $.comment.question.already_answered)
         : t(($) => $.comment.question.agent_unavailable, { name: agentName });
@@ -359,10 +606,17 @@ function OptionRow(props: {
         className={cn(
           "mt-0.5 grid size-4 shrink-0 place-items-center border transition-colors",
           kind === "single" ? "rounded-full" : "rounded-xs",
-          selected ? "border-brand bg-brand text-brand-foreground" : "border-input bg-background",
+          selected
+            ? "border-brand bg-brand text-brand-foreground"
+            : "border-input bg-background",
         )}
       >
-        {selected && (kind === "single" ? <span className="size-1.5 rounded-full bg-brand-foreground" /> : <Check className="size-3" />)}
+        {selected &&
+          (kind === "single" ? (
+            <span className="size-1.5 rounded-full bg-brand-foreground" />
+          ) : (
+            <Check className="size-3" />
+          ))}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -373,7 +627,11 @@ function OptionRow(props: {
             </span>
           )}
         </div>
-        {props.description && <div className="text-label text-muted-foreground">{props.description}</div>}
+        {props.description && (
+          <div className="text-label text-muted-foreground">
+            {props.description}
+          </div>
+        )}
         {props.children}
       </div>
       {props.index <= 9 && (
@@ -386,15 +644,23 @@ function OptionRow(props: {
 }
 
 /** Labels of what an answer chose, in option order, then the written answer. */
-function answerLabels(question: AgentQuestionItem, answer: AgentQuestionAnswerItem | undefined): string[] {
+function answerLabels(
+  question: AgentQuestionItem,
+  answer: AgentQuestionAnswerItem | undefined,
+): string[] {
   if (!answer) return [];
-  const labels = question.options.filter((o) => answer.option_ids.includes(o.id)).map((o) => o.label);
+  const labels = question.options
+    .filter((o) => answer.option_ids.includes(o.id))
+    .map((o) => o.label);
   if (answer.other) labels.push(answer.other);
-  if(answer.supplement)labels.push(answer.supplement);
+  if (answer.supplement) labels.push(answer.supplement);
   return labels;
 }
 
-function useTimelineEntry(issueId: string, id: string | null | undefined): TimelineEntry | undefined {
+function useTimelineEntry(
+  issueId: string,
+  id: string | null | undefined,
+): TimelineEntry | undefined {
   const { data } = useQuery({
     ...issueTimelineOptions(issueId),
     select: (entries) => (id ? entries.find((e) => e.id === id) : undefined),
@@ -403,15 +669,35 @@ function useTimelineEntry(issueId: string, id: string | null | undefined): Timel
 }
 
 /** An answered question collapses to one line; it opens to the answers. */
-function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+function AnsweredQuestion({
+  issueId,
+  entry,
+  question,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+  question: AgentQuestion;
+}) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const [open, setOpen] = useState(false);
-  const answerEntry = useTimelineEntry(issueId, entry.question_answer_comment_id);
-  const answers = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.answers : undefined;
-  const answeredBy = answerEntry ? answerEntry.actor_name || getActorName(answerEntry.actor_type, answerEntry.actor_id) : null;
+  const answerEntry = useTimelineEntry(
+    issueId,
+    entry.question_answer_comment_id,
+  );
+  const answers =
+    answerEntry && !isDeletedComment(answerEntry)
+      ? answerEntry.question_answer?.answers
+      : undefined;
+  const answeredBy = answerEntry
+    ? answerEntry.actor_name ||
+      getActorName(answerEntry.actor_type, answerEntry.actor_id)
+    : null;
   return (
-    <div data-testid="agent-question-answered" className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
+    <div
+      data-testid="agent-question-answered"
+      className="mt-2.5 rounded-lg border border-border/70 bg-muted/40"
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -426,7 +712,12 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
         </span>
-        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+        <ChevronRight
+          className={cn(
+            "ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
       </button>
       {open && (
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
@@ -434,7 +725,10 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
             <div key={q.id} className="contents">
               <dt className="text-label text-muted-foreground">{q.title}</dt>
               <dd className="text-label text-foreground">
-                {answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator)) || "—"}
+                {answerLabels(
+                  q,
+                  answers?.find((a) => a.question_id === q.id),
+                ).join(t(($) => $.comment.question.list_separator)) || "—"}
               </dd>
             </div>
           ))}
@@ -449,15 +743,31 @@ function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry
  * chosen, in the reader's language. Falls back to the Markdown copy when the
  * question is not in this timeline.
  */
-export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; entry: TimelineEntry }) {
+export function AgentQuestionAnswerBody({
+  issueId,
+  entry,
+}: {
+  issueId: string;
+  entry: TimelineEntry;
+}) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
-  const questionEntry = useTimelineEntry(issueId, entry.question_answer?.question_comment_id);
+  const questionEntry = useTimelineEntry(
+    issueId,
+    entry.question_answer?.question_comment_id,
+  );
   const question = questionEntry ? questionEntry.question : undefined;
   if (!question?.questions?.length || !entry.question_answer) {
-    return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+    return (
+      <ReadonlyContent
+        content={entry.content ?? ""}
+        attachments={entry.attachments}
+      />
+    );
   }
-  const asker = questionEntry!.actor_name || getActorName(questionEntry!.actor_type, questionEntry!.actor_id);
+  const asker =
+    questionEntry!.actor_name ||
+    getActorName(questionEntry!.actor_type, questionEntry!.actor_id);
   const answers = entry.question_answer.answers;
   return (
     <div data-testid="agent-question-answer">
@@ -468,8 +778,13 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
       <div className="mt-1 space-y-0.5">
         {question.questions.map((q) => (
           <div key={q.id}>
-            {question.questions.length > 1 && <span className="text-muted-foreground">{q.title} · </span>}
-            {answerLabels(q, answers.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator))}
+            {question.questions.length > 1 && (
+              <span className="text-muted-foreground">{q.title} · </span>
+            )}
+            {answerLabels(
+              q,
+              answers.find((a) => a.question_id === q.id),
+            ).join(t(($) => $.comment.question.list_separator))}
           </div>
         ))}
       </div>
@@ -481,7 +796,13 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
  * Issue header chip while agent questions wait for an answer. Clicking it
  * jumps to the oldest one; it hides itself when none is open.
  */
-export function IssueQuestionHeaderChip({ timeline, onJump }: { timeline: TimelineEntry[]; onJump: (commentId: string) => void }) {
+export function IssueQuestionHeaderChip({
+  timeline,
+  onJump,
+}: {
+  timeline: TimelineEntry[];
+  onJump: (commentId: string) => void;
+}) {
   const { t } = useT("issues");
   const open = useMemo(() => timeline.filter(isOpenQuestion), [timeline]);
   if (open.length === 0) return null;
@@ -489,12 +810,16 @@ export function IssueQuestionHeaderChip({ timeline, onJump }: { timeline: Timeli
     <button
       type="button"
       data-testid="issue-question-header-chip"
-      aria-label={t(($) => $.comment.question.header_chip, { count: open.length })}
+      aria-label={t(($) => $.comment.question.header_chip, {
+        count: open.length,
+      })}
       onClick={() => onJump(open[0]!.id)}
       className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-brand/28 bg-brand/7 px-2 text-caption font-medium text-foreground transition-colors hover:bg-brand/12 dark:border-brand/45 dark:bg-brand/12"
     >
       <CircleHelp className="size-3.5 text-brand" />
-      <span className="hidden sm:inline">{t(($) => $.comment.question.header_chip, { count: open.length })}</span>
+      <span className="hidden sm:inline">
+        {t(($) => $.comment.question.header_chip, { count: open.length })}
+      </span>
       <span className="tabular-nums sm:hidden">{open.length}</span>
     </button>
   );

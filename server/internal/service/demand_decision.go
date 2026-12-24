@@ -131,6 +131,18 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			}
 		}
 		switch r.Choice {
+		case "record_only":
+			if m.Recorded {
+				return false, ErrDemandConflict
+			}
+			m.Recorded = true
+			return false, nil
+		case "resume_report":
+			if !m.Recorded {
+				return false, ErrDemandConflict
+			}
+			m.Recorded = false
+			return false, nil
 		case "repair":
 			if len(failures) == 0 {
 				return false, ErrDemandInvalid
@@ -155,7 +167,6 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			m.Pending = slices.Clone(r.Selected)
 			m.Draft = nil
 			m.DraftRevision = 0
-			m.FinalAction = ""
 			m.Round++
 			m.Stage = "path"
 			m.ReportDigest = ""
@@ -163,7 +174,7 @@ func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) 
 			d.Status = "verifying"
 			return false, nil
 		case "accept_commit":
-			if !allow || s.Interaction && m.FinalAction != "confirm_local" {
+			if !allow || m.SpecDigest != s.Review.SpecDigest || m.Recorded {
 				return false, ErrDemandForbidden
 			}
 			d.Phase = "deliver"

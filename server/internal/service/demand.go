@@ -180,6 +180,11 @@ type demandState struct {
 func (d *demandRecord) view() (json.RawMessage, error) {
 	copy := *d
 	copy.State.Approval = nil
+	if m := copy.State.Manual; m != nil && m.Stage == "report" {
+		v := *m
+		v.AvailableActions = d.reportActions()
+		copy.State.Manual = &v
+	}
 	copy.State.Answer = ""
 	copy.State.Opinion = ""
 	if g := copy.State.General; g != nil {

@@ -20,6 +20,7 @@ import { exists, privateDir } from "./installation";
 import { upgrade } from "./upgrade";
 import { initializeBlankWorkspace } from "./initialize";
 import { removeInstallation } from "./uninstall";
+import { materialURL } from "@multica/core/issues/material-url";
 import { openExternalSafely } from "../external-url";
 import { checkReleases } from "./local-releases";
 import { LocalUpdates } from "./local-updates";
@@ -728,7 +729,14 @@ void app.whenReady().then(async () => {
   });
   window = new BrowserWindow({ width: 1280, height: 860, title: "Multica Local", webPreferences: { preload: join(dirname(fileURLToPath(import.meta.url)), "../preload/local.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   bindLocalIPC(ipcMain, window, () => manager?.url, localAction);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    const current = window?.webContents.getURL();
+    if (manager && current && new URL(current).origin === manager.url &&
+        (materialURL(url, "ui") || materialURL(url, "prd"))) {
+      void Promise.resolve(openExternalSafely(url)).catch(showError);
+    }
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", (event, url) => {
     if (window?.webContents.getURL() === startupURL) {
       event.preventDefault();

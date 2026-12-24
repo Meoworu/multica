@@ -5,10 +5,12 @@ import type { TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
 import { renderWithI18n } from "../../test/i18n";
 
+const dismiss=vi.fn();
 const mutateAsync = vi.fn();
 let isPending = false;
 
 vi.mock("@multica/core/issues/mutations", () => ({
+  useDismissCommentQuestion:()=>({mutate:dismiss}),
   useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
@@ -225,3 +227,12 @@ describe("issue question header chip", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+it("dismisses without sending an answer",()=>{
+ mutateAsync.mockClear()
+ dismiss.mockClear()
+ render(questionEntry())
+ fireEvent.click(screen.getByRole("button",{name:"Dismiss question"}))
+ expect(dismiss).toHaveBeenCalledWith("q-1")
+ expect(mutateAsync).not.toHaveBeenCalled()
+})

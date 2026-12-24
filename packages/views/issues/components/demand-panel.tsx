@@ -103,7 +103,7 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
   return (
     <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d || general}>
       <summary className="cursor-pointer font-medium">{general ? t($ => $.demand.general) : t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
-      <fieldset id={!inline && allowed && d ? demandQuestionTarget(d.status,d.state.question_id,d.run_id,d.state.manual) : undefined} disabled={change.isPending || query.isFetching} className="mt-2 min-w-0 space-y-2">
+      <fieldset id={!inline && allowed && d ? demandQuestionTarget(d.status,d.state.question_id,d.run_id,d.state.manual) : undefined} disabled={change.isPending} className="mt-2 min-w-0 space-y-2">
         {!d ? (
           <>
             {targets.map(x => <label key={x.id} className="flex gap-2 break-all">
@@ -190,7 +190,7 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
               <DemandSource key={d.revision} current={d.state.tech_doc_url} pmo={d.pmo} branch={d.branch}
                 questionId={d.state.question_id} submit={input => send("decision", input)} />
             )}
-            {!inline && allowed && !d.state.ui_session && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
+            {(!inline || d.state.manual?.recorded) && allowed && !d.state.ui_session && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
             {d.state.acceptance_result === "passed" && <p>{d.state.commit || t($ => $.demand.empty)}</p>}
           </>
         )}

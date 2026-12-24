@@ -104,7 +104,6 @@ func (d *demandRecord) checklist(plan *protocol.ManualPlan) error {
 	m.Service = false
 	m.Draft = nil
 	m.DraftRevision = 0
-	m.FinalAction = ""
 	m.Round++
 	m.Digest = manualHash(plan)
 	m.ReportDigest = ""

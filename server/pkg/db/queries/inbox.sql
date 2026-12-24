@@ -838,3 +838,19 @@ WITH candidates AS (
 )
 UPDATE inbox_item AS item SET returned_at = item.snoozed_until
 WHERE item.id = ANY (ARRAY(SELECT candidates.id FROM candidates));
+
+-- name: FollowUpDismissedQuestion :many
+-- Keep each existing reminder's rank and snooze. Only mark the dismisser's
+-- reminder read. Leave previously archived or deleted reminders alone.
+WITH recipients AS (
+ UPDATE inbox_item
+ SET type = 'question_follow_up', read = read OR recipient_id = @dismissed_by
+ WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+   AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+   AND details->>'comment_id' = @comment_id::text
+ RETURNING recipient_id
+), closed AS (
+ UPDATE issue_question SET status='closed'
+ WHERE workspace_id=@workspace_id AND issue_id=@issue_id AND comment_id::text=@comment_id::text AND kind='agent' AND status='open'
+)
+SELECT recipient_id FROM recipients;

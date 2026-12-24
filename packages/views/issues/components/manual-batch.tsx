@@ -28,18 +28,53 @@ function serialize(rows: Row[]) {
   );
 }
 
+function Reason({
+  value,
+  change,
+  failed = false,
+}: {
+  value: string;
+  change: (value: string) => void;
+  failed?: boolean;
+}) {
+  const { t } = useT("issues");
+  const options = failed
+    ? [t(($) => $.demand.noResponse), t(($) => $.demand.wrongResult)]
+    : [t(($) => $.demand.noEnvironment), t(($) => $.demand.noData)];
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-1">
+        {options.map((label) => (
+          <Button
+            key={label}
+            size="sm"
+            variant="outline"
+            onClick={() => change(value.trim() ? value + " · " + label : label)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <Input
+        aria-label={t(($) => $.demand.batchActual)}
+        placeholder={t(($) => $.demand.batchActual)}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+      />
+    </div>
+  );
+}
+
 function progress(p: Path, row: Row) {
   const exceptions = row.exceptions ?? [];
   const failed = exceptions.some((x) => x.result === "failed");
   const passed = new Set<string>();
   const remaining: string[] = [];
-  let eligible = true;
+
   for (const a of p.assertions) {
     const entry = exceptions.find((e) => e.assertion_id === a.id);
     const blocked = a.depends?.some((id) => !passed.has(id));
-    if (row.choice === "skip" || blocked || entry) {
-      if (a.required !== false || entry?.result === "failed") eligible = false;
-    } else {
+    if (row.choice !== "skip" && !blocked && !entry) {
       passed.add(a.id);
       remaining.push(a.expected);
     }
@@ -53,7 +88,7 @@ function progress(p: Path, row: Row) {
         (row.choice === "fail") === failed &&
         exceptions.every((x) => x.actual.trim()) &&
         (!remaining.length || row.remaining_passed));
-  return { complete, eligible, remaining };
+  return { complete, remaining };
 }
 
 export function ManualBatch({
@@ -87,16 +122,6 @@ export function ManualBatch({
   const complete = pending.filter(
     (p, i) => progress(p, rows[i]!).complete,
   ).length;
-  const eligible = session.paths.every((p) => {
-    const row = rows.find((r) => r.path_id === p.id);
-    return row
-      ? progress(p, row).eligible
-      : p.assertions.every(
-          (a) =>
-            a.result === "passed" ||
-            (a.required === false && a.result !== "failed"),
-        );
-  });
   const save = useCallback(() => {
     if (conflict || !dirty) return;
     setSent(payload);
@@ -164,11 +189,9 @@ export function ManualBatch({
               {t(($) => $.demand.batchPartial)}
             </Button>
             {row.choice === "skip" && (
-              <Input
-                aria-label={t(($) => $.demand.batchActual)}
-                placeholder={t(($) => $.demand.batchActual)}
+              <Reason
                 value={row.reason ?? ""}
-                onChange={(e) => update({ ...row, reason: e.target.value })}
+                change={(reason) => update({ ...row, reason })}
               />
             )}
             {(row.choice === "fail" || row.choice === "partial") && (
@@ -209,12 +232,11 @@ export function ManualBatch({
                       </label>
                       {entry && (
                         <>
-                          <Input
-                            aria-label={t(($) => $.demand.batchActual)}
-                            placeholder={t(($) => $.demand.batchActual)}
+                          <Reason
                             value={entry.actual}
-                            onChange={(e) =>
-                              edit(a.id, { ...entry, actual: e.target.value })
+                            failed={entry.result === "failed"}
+                            change={(actual) =>
+                              edit(a.id, { ...entry, actual })
                             }
                           />
                           {entry.attachment_ids?.length ? (
@@ -290,9 +312,6 @@ export function ManualBatch({
         </summary>
         <pre className="whitespace-pre-wrap">{item.state.diff}</pre>
       </details>
-      {eligible && complete === pending.length && (
-        <p>{t(($) => $.demand.batchDone)}</p>
-      )}
       <Button
         size="sm"
         variant="outline"
@@ -311,16 +330,14 @@ export function ManualBatch({
           decide("submit_manual_batch", {
             paths: rows,
             draft_revision: revision,
-            final_action: eligible ? "confirm_local" : "report_only",
+            final_action: "report_only",
           });
           queueMicrotask(() => {
             submitting.current = false;
           });
         }}
       >
-        {eligible && complete === pending.length
-          ? t(($) => $.demand.batchCommit)
-          : t(($) => $.demand.batchSend)}
+        {t(($) => $.demand.batchSend)}
       </Button>
     </fieldset>
   );

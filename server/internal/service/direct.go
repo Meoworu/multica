@@ -290,12 +290,7 @@ func (d *demandRecord) claimDirect(ctx context.Context, tx pgx.Tx, t db.AgentTas
 		if d.State.Answer != "" && (d.State.Agent != t.AgentID || (d.Phase != role && !returnToProduct)) {
 			return nil, ErrDemandConflict
 		}
-		if d.Status == "deferred" {
-			if role != "manual-test" || d.State.Manual == nil || d.State.Review == nil || d.State.Review.Verdict != "PASS" {
-				return nil, ErrDemandForbidden
-			}
-			d.State.Manual.Stage = "collecting"
-		} else if d.Status == "awaiting_user" || d.Status == "verifying" {
+		if d.Status == "deferred" || d.Status == "awaiting_user" || d.Status == "verifying" {
 			return nil, ErrDemandConflict
 		}
 		if role == "manual-test" && (d.State.Manual == nil || d.State.Manual.Stage != "collecting") {
@@ -525,7 +520,7 @@ func (d *demandRecord) reportDirect(ctx context.Context, s *TaskService, tx pgx.
 			}
 			if d.State.Interaction {
 				a := d.State.Approval
-				if ev.Delivery == nil || *ev.Delivery != (protocol.DeliveryReceipt{Commit: ev.Commit, Parent: a.Head, Tree: a.CandidateTree, Report: a.ReportDigest}) || a.CandidateTree != d.State.CandidateTree || a.Head != d.State.Head || d.State.Manual == nil || a.ReportDigest != d.State.Manual.ReportDigest || d.State.Manual.FinalAction != "confirm_local" {
+				if ev.Delivery == nil || *ev.Delivery != (protocol.DeliveryReceipt{Commit: ev.Commit, Parent: a.Head, Tree: a.CandidateTree, Report: a.ReportDigest}) || a.CandidateTree != d.State.CandidateTree || a.Head != d.State.Head || d.State.Manual == nil || a.ReportDigest != d.State.Manual.ReportDigest {
 					return ErrDemandConflict
 				}
 			}
@@ -920,19 +915,16 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 				if e = d.validateImages(ctx, tx, r.Paths); e != nil {
 					return nil, e
 				}
-			} else if r.FinalAction != "" || r.Paths != nil || d.State.Interaction && r.Choice == "accept_commit" {
+			} else if r.FinalAction != "" || r.Paths != nil {
 				return nil, ErrDemandInvalid
 			}
-			enqueue, e = d.decide(actor, r)
-			if e == nil && r.Choice == "submit_manual_batch" && r.FinalAction == "confirm_local" {
-				if e = d.seal(ctx, tx); e != nil {
+			if d.State.Manual != nil && d.State.Manual.Stage == "report" {
+				if e = d.checkReportDecision(ctx, tx, r); e != nil {
 					return nil, e
 				}
-				approved := r
-				approved.Choice = "accept_commit"
-				approved.ReportDigest = d.State.Manual.ReportDigest
-				enqueue, e = d.decide(actor, approved)
 			}
+			enqueue, e = d.decide(actor, r)
+
 		}
 
 		if e == nil && enqueue && d.Phase != "deliver" {
@@ -989,22 +981,6 @@ func (s *TaskService) changeDirect(ctx context.Context, i db.Issue, actor pgtype
 	}
 	var task db.AgentTaskQueue
 	if enqueue && !deferred {
-		// A deferred session was assigned directly to the tester. Restore the original
-		// squad for the repair so member mentions retain the same dispatch policy.
-		if (op == "decision" && r.Choice == "repair" || op == "resume" && d.Phase == "developer" && d.State.RoleKey == "manual-test") && d.State.Squad.Valid && i.AssigneeType.String == "agent" {
-			tag, err := tx.Exec(ctx, `UPDATE issue i SET assignee_id=$1,assignee_type='squad',revision=revision+1,updated_at=now()
- WHERE i.workspace_id=$2 AND i.id=$3 AND i.assignee_type='agent'
- AND EXISTS(SELECT FROM resource_binding b WHERE b.workspace_id=$2 AND b.subscription_id=$4 AND b.kind='agent' AND b.package_key='manual-test' AND b.object_id=i.assignee_id AND NOT b.withdrawn)
- AND EXISTS(SELECT FROM resource_binding b JOIN squad sq ON sq.id=b.object_id AND sq.workspace_id=b.workspace_id AND sq.archived_at IS NULL WHERE b.workspace_id=$2 AND b.subscription_id=$4 AND b.kind='squad' AND b.object_id=$1 AND NOT b.withdrawn)`, d.State.Squad, d.WorkspaceID, d.IssueID, d.SubscriptionID)
-			if err != nil {
-				return nil, err
-			}
-			if tag.RowsAffected() != 1 {
-				return nil, ErrDemandConflict
-			}
-			i.AssigneeID = d.State.Squad
-			i.AssigneeType.String = "squad"
-		}
 		if op == "resume" {
 			task, e = s.queueDirectBy(ctx, tx, i, d, actor)
 		} else {

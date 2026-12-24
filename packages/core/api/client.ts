@@ -2462,6 +2462,10 @@ export class ApiClient {
     });
   }
 
+  async dismissCommentQuestion(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${encodeURIComponent(commentId)}/question-dismiss`, {method:"POST"});
+  }
+
   async updateComment(commentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], contentBase?: string, expectedRevision?: number): Promise<Comment> {
     return this.fetch(`/api/comments/${commentId}`, {
       method: "PUT",

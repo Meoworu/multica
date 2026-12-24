@@ -88,7 +88,7 @@ func (q *Queries) FindIssueQuestion(ctx context.Context, arg FindIssueQuestionPa
 }
 
 const listIssueQuestions = `-- name: ListIssueQuestions :many
-SELECT q.id, q.workspace_id, q.issue_id, q.source, q.ask_key, q.digest, q.actor_id, q.author_agent, q.source_task, q.authorization_id, q.demand_id, q.run_id, q.phase, q.round, q.question_id, q.version, q.kind, q.subject_id, q.subject_revision, q.step, q.snapshot, q.allowed_actions, q.comment_id, q.delivery, q.status, q.successor_id, q.created_at, r.reply_id, r.snapshot AS reply_snapshot, r.created_at AS replied_at,
+SELECT q.id, q.workspace_id, q.issue_id, q.source, q.ask_key, q.digest, q.actor_id, q.author_agent, q.source_task, q.authorization_id, q.demand_id, q.run_id, q.phase, q.round, q.question_id, q.version, q.kind, q.subject_id, q.subject_revision, q.step, q.snapshot, q.allowed_actions, q.comment_id, q.delivery, q.status, q.successor_id, q.created_at, r.reply_id, r.actor_id AS reply_actor, r.snapshot AS reply_snapshot, r.created_at AS replied_at,
  e.target_agent,e.status AS execution_status,e.reason,e.attempt,e.step AS execution_step
 FROM issue_question q
 LEFT JOIN issue_question_reply r ON r.workspace_id=q.workspace_id AND r.issue_id=q.issue_id AND r.question_id=q.id
@@ -115,6 +115,7 @@ type ListIssueQuestionsParams struct {
 type ListIssueQuestionsRow struct {
 	IssueQuestion   IssueQuestion      `json:"issue_question"`
 	ReplyID         pgtype.Text        `json:"reply_id"`
+	ReplyActor      pgtype.UUID        `json:"reply_actor"`
 	ReplySnapshot   []byte             `json:"reply_snapshot"`
 	RepliedAt       pgtype.Timestamptz `json:"replied_at"`
 	TargetAgent     pgtype.UUID        `json:"target_agent"`
@@ -170,6 +171,7 @@ func (q *Queries) ListIssueQuestions(ctx context.Context, arg ListIssueQuestions
 			&i.IssueQuestion.SuccessorID,
 			&i.IssueQuestion.CreatedAt,
 			&i.ReplyID,
+			&i.ReplyActor,
 			&i.ReplySnapshot,
 			&i.RepliedAt,
 			&i.TargetAgent,
@@ -337,8 +339,8 @@ func (q *Queries) SaveOrdinaryQuestion(ctx context.Context, arg SaveOrdinaryQues
 
 const saveOrdinaryReply = `-- name: SaveOrdinaryReply :exec
 WITH accepted AS (
- UPDATE issue_question SET status='answered' WHERE issue_question.workspace_id=$1 AND issue_question.issue_id=$2 AND issue_question.comment_id=$3 AND source='agent' AND issue_question.actor_id=$4 AND status='open'
- RETURNING issue_question.id,issue_question.workspace_id,issue_question.issue_id,issue_question.actor_id
+ UPDATE issue_question SET status='answered' WHERE issue_question.workspace_id=$1 AND issue_question.issue_id=$2 AND issue_question.comment_id=$3 AND source='agent' AND (kind='agent' OR issue_question.actor_id=$4) AND status='open'
+ RETURNING issue_question.id,issue_question.workspace_id,issue_question.issue_id,$4::uuid AS actor_id
 )
 INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,actor_id,reply_id,digest,snapshot,comment_id)
 SELECT workspace_id,issue_id,id,actor_id,$5::text,$6::text,$7::jsonb,$8::uuid FROM accepted

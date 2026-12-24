@@ -228,3 +228,50 @@ func TestInteractionBatch(t *testing.T) {
 		t.Fatal("repeated")
 	}
 }
+
+func TestManualSeparateApproval(t *testing.T) {
+
+	d := demandRecord{RunID: dbid.NewV7(), ActorID: dbid.NewV7(), Status: "verifying", Phase: "manual-test"}
+	s := &d.State
+	s.Interaction = true
+
+	s.Head = strings.Repeat("a", 40)
+	s.CandidateTree = strings.Repeat("b", 40)
+	s.Review = &protocol.ReviewReceipt{Head: s.Head, Tree: s.CandidateTree, Verdict: "PASS", SpecDigest: "spec"}
+	required := true
+	m := &manualSession{Stage: "path", SpecDigest: "spec", Round: 1, Digest: "list", Pending: []string{"p"}, Paths: []protocol.ManualPath{{ID: "p", Assertions: []protocol.ManualAssertion{{ID: "a", Required: &required}}}}}
+	s.Manual = m
+	r := DemandRequest{RunID: d.RunID.String(), Head: s.Head, CandidateTree: s.CandidateTree, Choice: "submit_manual_batch", Round: 1, Digest: "list", Paths: []manualChoice{{PathID: "p", Choice: "pass"}}, FinalAction: "confirm_local"}
+
+	if _, e := d.decide(d.ActorID, r); e == nil {
+		t.Fatal("batch authorized")
+	}
+	r.FinalAction = "report_only"
+	if run, e := d.decide(d.ActorID, r); e != nil || run || s.Approval != nil || m.Stage != "report" {
+		t.Fatal(e, m)
+	}
+	m.ReportDigest = "sealed"
+	r.Paths = nil
+	r.FinalAction = ""
+	r.ReportDigest = "old"
+	r.Choice = "accept_commit"
+	if _, e := d.decide(d.ActorID, r); e == nil {
+		t.Fatal("stale report")
+	}
+	r.ReportDigest = m.ReportDigest
+	r.Choice = "record_only"
+	if run, e := d.decide(d.ActorID, r); e != nil || run || s.Approval != nil || !m.Recorded {
+		t.Fatal(e)
+	}
+	r.Choice = "resume_report"
+	if run, e := d.decide(d.ActorID, r); e != nil || run || m.Recorded {
+		t.Fatal(e)
+	}
+	r.Choice = "accept_commit"
+	if run, e := d.decide(d.ActorID, r); e != nil || !run || s.Approval == nil {
+		t.Fatal(e)
+	}
+	if _, e := d.decide(d.ActorID, r); e == nil {
+		t.Fatal("replay")
+	}
+}

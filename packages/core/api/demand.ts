@@ -16,6 +16,8 @@ const draftPath=z.object({
  exceptions:z.array(z.object({assertion_id:z.string(),result:z.enum(["failed","unverified","skipped"]),actual:z.string(),attachment_ids:z.array(z.string()).optional()})).optional()
 })
 const manualSchema = z.object({
+  recorded: z.boolean().optional(),
+  available_actions: z.array(z.string()).optional(),
  draft_revision:z.number().int().optional(),
  draft:z.array(draftPath).optional(),
   stage: z.string(),

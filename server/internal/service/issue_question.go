@@ -94,21 +94,54 @@ func (s *TaskService) QuestionPage(ctx context.Context, p db.ListIssueQuestionsP
 	if err != nil {
 		return page, err
 	}
-	var active []string
-	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT q.id::text FROM issue_question q LEFT JOIN demand_workspace d ON d.workspace_id=q.workspace_id AND d.issue_id=q.issue_id AND d.id=q.demand_id AND d.run_id=q.run_id
+	candidates, err := tx.Query(ctx, `SELECT q.id::text, CASE WHEN q.kind='agent' THEN q.author_agent END FROM issue_question q LEFT JOIN demand_workspace d ON d.workspace_id=q.workspace_id AND d.issue_id=q.issue_id AND d.id=q.demand_id AND d.run_id=q.run_id
  JOIN comment c ON c.id=q.comment_id AND c.workspace_id=q.workspace_id AND c.issue_id=q.issue_id AND c.deleted_at IS NULL
  JOIN issue i ON i.id=q.issue_id AND i.workspace_id=q.workspace_id
- WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.actor_id=$3 AND q.status='open' AND q.delivery='sent'
+ WHERE q.workspace_id=$1 AND q.issue_id=$2 AND (q.actor_id=$3 OR q.kind='agent') AND q.status='open' AND q.delivery='sent'
  AND i.status NOT IN ('done','closed','cancelled') AND (
  (q.source='agent' AND c.question_answered_at IS NULL AND c.question IS NOT NULL
- AND NOT EXISTS(SELECT FROM demand_workspace w WHERE w.workspace_id=i.workspace_id AND w.issue_id=i.id AND w.status NOT IN ('released','done'))
- AND ((q.kind='agent' AND i.creator_id=$3 AND i.creator_type='member') OR (q.kind='coordinator' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)))) OR
+ AND (q.kind='agent' OR (q.kind='coordinator' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)))) OR
  (d.actor_id=$3 AND i.project_id=d.project_id AND d.phase=q.phase AND (
  (q.source='direct' AND d.status='awaiting_user' AND d.state->>'question_id'=q.question_id) OR
  (q.source='step' AND d.revision=q.subject_revision AND d.status IN ('blocked','awaiting_user','verifying','deferred'))))
- OR (q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL))))`, p.WorkspaceID, p.IssueID, actor).Scan(&active)
+ OR (q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=$2 AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)))`, p.WorkspaceID, p.IssueID, actor)
 	if err != nil {
 		return page, err
+	}
+	type candidate struct {
+		ID    string
+		Agent pgtype.UUID
+	}
+	open, err := pgx.CollectRows(candidates, pgx.RowToStructByPos[candidate])
+	if err != nil {
+		return page, err
+	}
+	// Ordinary questions follow the asking agent's invocation policy. Workflow
+	// decisions remain scoped to their original actor in the query above.
+	active := make(map[string]bool, len(open))
+	permissions := map[pgtype.UUID]bool{}
+	queries := db.New(tx)
+	for _, v := range open {
+		if v.Agent.Valid {
+			allowed, known := permissions[v.Agent]
+			if !known && actor.Valid {
+				agent, e := queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: v.Agent, WorkspaceID: p.WorkspaceID})
+				if e != nil && e != pgx.ErrNoRows {
+					return page, e
+				}
+				if e == nil && !agent.ArchivedAt.Valid && agent.RuntimeID.Valid {
+					allowed, err = memberMayInvokeAgent(ctx, queries, agent, actor, p.WorkspaceID)
+					if err != nil {
+						return page, err
+					}
+				}
+				permissions[v.Agent] = allowed
+			}
+			if !allowed {
+				continue
+			}
+		}
+		active[v.ID] = true
 	}
 	var closed bool
 	if err = tx.QueryRow(ctx, `SELECT status IN ('done','closed','cancelled') FROM issue WHERE workspace_id=$1 AND id=$2`, p.WorkspaceID, p.IssueID).Scan(&closed); err != nil {
@@ -124,6 +157,10 @@ func (s *TaskService) QuestionPage(ctx context.Context, p db.ListIssueQuestionsP
 		card := protocol.QuestionCard{ID: q.ID.String(), Version: q.Version, SubjectRevision: q.SubjectRevision, Kind: q.Kind, CommentID: util.UUIDToString(q.CommentID), QuestionID: q.QuestionID, RunID: util.UUIDToString(q.RunID), Status: q.Status, Delivery: q.Delivery, AllowedActions: []string{}, RetryActions: []string{}, SuccessorID: util.UUIDToString(q.SuccessorID)}
 		if closed && card.Status == "open" {
 			card.Status = "closed"
+		}
+		if q.Kind == "agent" && active[card.ID] {
+			card.CanAnswer = true
+			card.AllowedActions = q.AllowedActions
 		}
 		if q.ActorID == actor {
 			card.AuthorizationID = util.UUIDToString(q.AuthorizationID)
@@ -143,14 +180,14 @@ func (s *TaskService) QuestionPage(ctx context.Context, p db.ListIssueQuestionsP
 					card.RetryActions = []string{"delivery"}
 				}
 			}
-			if slices.Contains(active, card.ID) {
+			if active[card.ID] {
 				card.CanAnswer = true
 				card.AllowedActions = q.AllowedActions
-			} else if card.Status == "open" && q.Delivery == "sent" {
+			} else if q.Kind != "agent" && card.Status == "open" && q.Delivery == "sent" {
 				card.Status = "replaced"
 			}
 			if row.ReplyID.Valid {
-				card.Reply = &protocol.QuestionReply{ID: row.ReplyID.String, Actor: actor.String(), Created: row.RepliedAt.Time.Format(time.RFC3339Nano), Snapshot: row.ReplySnapshot}
+				card.Reply = &protocol.QuestionReply{ID: row.ReplyID.String, Actor: row.ReplyActor.String(), Created: row.RepliedAt.Time.Format(time.RFC3339Nano), Snapshot: row.ReplySnapshot}
 			}
 			if row.ExecutionStatus.Valid {
 				card.Execution = &protocol.QuestionExecution{Agent: row.TargetAgent.String(), Status: row.ExecutionStatus.String, Reason: row.Reason.String, Attempt: row.Attempt.Int32, Step: row.ExecutionStep.String}

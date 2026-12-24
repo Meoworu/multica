@@ -120,7 +120,6 @@ func (h *Handler) retryStagedQuestion(r *http.Request, i db.Issue, id, actor pgt
  WHERE i.workspace_id=$1 AND i.id=$2 AND i.status NOT IN ('done','closed','cancelled') AND t.id=$3 AND t.agent_id=$4
  AND (t.status='running' OR t.completed_at IS NOT NULL)
  AND NOT EXISTS(SELECT FROM agent_task_queue n WHERE n.issue_id=i.id AND n.agent_id=t.agent_id AND n.created_at>t.created_at)
- AND NOT EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=i.workspace_id AND d.issue_id=i.id AND d.status NOT IN ('released','done'))
  AND ($5::uuid IS NULL OR EXISTS(SELECT FROM comment c WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id AND c.id=$5 AND c.deleted_at IS NULL))
  AND (($6::uuid IS NULL AND i.creator_type='member' AND i.creator_id=$7)
  OR EXISTS(SELECT FROM development_request a JOIN squad s ON s.id=i.assignee_id AND s.workspace_id=a.workspace_id
@@ -181,7 +180,7 @@ func (h *Handler) stageTaskEnvelopes(r *http.Request, task db.AgentTaskQueue, wo
 	if err != nil {
 		return err
 	}
-	if i.WorkspaceID.String() != workspace || i.CreatorType != "member" || !i.CreatorID.Valid || h.managedQuestionIssue(r, i) {
+	if i.WorkspaceID.String() != workspace || i.CreatorType != "member" || !i.CreatorID.Valid {
 		return service.ErrDemandConflict
 	}
 	for _, q := range pending {

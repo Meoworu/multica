@@ -1928,7 +1928,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	authorType, authorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	if questionJSON != nil {
 		task, ok := h.taskFromRequestHeader(r)
-		if authorType != "agent" || !ok || task.Status != "running" || task.IssueID != issue.ID || uuidToString(task.AgentID) != authorID || h.managedQuestionIssue(r, issue) {
+		if authorType != "agent" || !ok || task.Status != "running" || task.IssueID != issue.ID || uuidToString(task.AgentID) != authorID {
 			writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 			return
 		}

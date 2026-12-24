@@ -5,15 +5,17 @@ import { renderWithI18n } from "../../test/i18n";
 import { QuestionContext } from "./question-context";
 import { CommentQuestion } from "./question-execution";
 
+const poll = vi.hoisted(() => ({ fetching: false }));
 const mutate = vi.fn();
 const retry = vi.fn();
 vi.mock("../../platform", () => ({ useLocalDaemonStatus: () => ({ daemonId: "local" }) }));
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent" }) }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: (options: unknown) => options }));
 vi.mock("@multica/core/issues", () => ({
-  demandOptions: () => ({ data: {
+  demandOptions: () => ({ isFetching: poll.fetching, data: {
+    status: "awaiting_user",
     id: "d", actor_id: "u", run_id: "r", revision: 4, phase: "planning", branch: "feature",
-    blocked_reason: "platform_configuration_changed", state: { actual_directory: "/project" },
+    blocked_reason: "platform_configuration_changed", state: { question_id: "q", question: "Details", actual_directory: "/project" },
   } }),
   useCardDecision: () => ({ mutate }),
   useRetryQuestion: () => ({ mutate: retry }),
@@ -79,4 +81,26 @@ it("shows the failed execution reason and retries only the answered card's attem
   expect(retry).toHaveBeenCalledExactlyOnceWith({
     id: "q", input: { step: "execution", attempt: 2, request_id: expect.any(String) },
   });
+});
+
+it("keeps the answer editable and the caret in place during a background poll", () => {
+  const items = [{ ...card, kind: "demand", allowed_actions: ["answer"] }];
+  const { rerender } = renderWithI18n(view(items));
+  const input = screen.getByRole<HTMLInputElement>("textbox");
+  input.focus();
+  fireEvent.change(input, { target: { value: "补充说明" } });
+  input.setSelectionRange(2, 2);
+  try {
+    poll.fetching = true;
+    rerender(view(items));
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(2);
+  } finally {
+    poll.fetching = false;
+  }
+  rerender(view(items));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("补充说明");
+  expect(input.selectionStart).toBe(2);
 });

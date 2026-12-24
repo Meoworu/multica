@@ -1293,18 +1293,10 @@ func TestDirectFlow(t *testing.T) {
 					if read().TaskID.Valid || read().Status != "deferred" {
 						t.Fatal("unexpected work")
 					}
-					issue.AssigneeID = objects[5].ID
-					exec("UPDATE issue SET assignee_type='agent',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
-					issue, err = q.GetIssue(ctx, issueID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					task, err = svc.enqueueMentionTask(ctx, issue, issue.AssigneeID, pgtype.UUID{}, false, pgtype.UUID{}, true, "", actor, pgtype.UUID{}, OriginDerived)
-					if err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					act("start_manual", "")
+				}
+				act("start_manual", "")
+				if squadMode && read().State.Squad != squad {
+					t.Fatal("lost squad after resuming")
 				}
 				manual := claim()
 				if manual.RoleKey != "manual-test" {
@@ -1372,9 +1364,26 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("stale draft")
 					}
 					r.DraftRevision = 1
+					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e == nil {
+						t.Fatal("batch cannot authorize delivery")
+					}
+					r.FinalAction = "report_only"
 					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
 						t.Fatal(e)
 					}
+					sealed := read()
+					if sealed.TaskID.Valid || sealed.State.Approval != nil || sealed.State.Manual.ReportDigest == "" {
+						t.Fatal("report must not deliver")
+					}
+					act("record_only", "")
+					if !read().State.Manual.Recorded || read().TaskID.Valid {
+						t.Fatal("record only")
+					}
+					act("resume_report", "")
+					if read().State.Manual.ReportDigest != sealed.State.Manual.ReportDigest {
+						t.Fatal("changed report")
+					}
+					r = act("accept_commit", "")
 					first := read().TaskID
 					if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil || !first.Valid || read().TaskID != first {
 						t.Fatal("duplicate delivery", e)

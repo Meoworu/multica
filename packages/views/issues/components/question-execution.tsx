@@ -86,8 +86,8 @@ function ManagedCard({scope,card}:{scope:Scope;card:QuestionCard}) {
   const current=card.can_answer && d && d.actor_id===user && d.run_id===card.run_id && (card.kind==="demand"? d.state.question_id===card.question_id && d.status==="awaiting_user": d.revision===card.subject_revision) && (card.kind!=="demand"||d.can_answer!==false) && !d.state.upgrade_required;
   return <section id={"demand-question-"+(scope.items.find(q=>q.question_id===card.question_id)?.id===card.id?card.question_id:card.id)} tabIndex={-1} className="my-2 min-w-0 space-y-3 rounded-lg border border-border bg-background p-3 text-body [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring">
     {current && d ? daemonId && d.daemon_id && daemonId!==d.daemon_id ? t($=>$.demand.confirmDevice) :
-      <fieldset disabled={change.isPending||query.isFetching||query.isError} className="min-w-0 space-y-3" aria-busy={change.isPending}>
-        {card.kind==="ui" ? <UISessionCard item={d} card={card}/> : card.kind==="manual" ? <DemandApproval item={d} submit={send}/> :
+      <fieldset disabled={change.isPending||query.isError} className="min-w-0 space-y-3" aria-busy={change.isPending}>
+        {card.kind==="ui" ? <UISessionCard key={card.id} item={d} card={card}/> : card.kind==="manual" ? <DemandApproval key={card.id} item={d} submit={send}/> :
         card.kind==="blocked"||card.kind==="binding" ? <>
           <FailureDetails
             title={`${d.pmo} · ${d.branch}`}
@@ -104,7 +104,7 @@ function ManagedCard({scope,card}:{scope:Scope;card:QuestionCard}) {
             </Button>
             {card.allowed_actions.includes("return_product") && <Button size="sm" variant="outline" onClick={()=>send({choice:"return_product"},"resume")}>{t($=>$.demand.returnProduct)}</Button>}
           </div>
-        </> : d.phase==="materials" && d.state.materials ? <DemandMaterials state={d.state.materials} submit={send}/> :
+        </> : d.phase==="materials" && d.state.materials ? <DemandMaterials key={card.id} state={d.state.materials} submit={send}/> :
           <DemandQuestion questionId={card.question_id} question={d.state.question} state={d.state} submit={send}
             cancel={d.state.confirm_version===1 && ["product","planning"].includes(d.phase)?()=>send({question_id:card.question_id},"cancel"):undefined}/>}
         {card.kind==="demand" && d.phase==="materials" && !d.state.materials && <DemandSource pmo={d.pmo} branch={d.branch} current={d.state.tech_doc_url} questionId={card.question_id} submit={send}/>}

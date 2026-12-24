@@ -6,6 +6,8 @@ import type { LocalManager } from "./manager";
 import { newInstance, type LocalRelease } from "./config";
 
 const shell = vi.hoisted(() => ({
+  external: vi.fn(async () => {}),
+  open: vi.fn(),
   navigate: undefined as undefined | ((event: { preventDefault: () => void }, url: string) => void),
   items: [] as { label?: string; submenu?: { label?: string; click?: () => void }[] }[],
   currentURL: "",
@@ -21,7 +23,7 @@ const shell = vi.hoisted(() => ({
 
 vi.mock("electron", () => ({
   powerMonitor: { on: vi.fn(), off: vi.fn() },
-  shell: { openPath: vi.fn(async () => "") },
+  shell: { openExternal: shell.external, openPath: vi.fn(async () => "") },
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   app: {
     setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, setPath: vi.fn(),
@@ -34,7 +36,7 @@ vi.mock("electron", () => ({
     webContents = {
       loadURL: vi.fn(async (url: string) => { shell.currentURL = url; }),
       executeJavaScript: shell.render,
-      setWindowOpenHandler: vi.fn(), getURL: () => shell.currentURL,
+      setWindowOpenHandler: shell.open, getURL: () => shell.currentURL,
       on: (name: string, handler: typeof shell.navigate) => { if (name === "will-navigate") shell.navigate = handler; },
     };
     loadURL = shell.loadURL;
@@ -211,6 +213,20 @@ describe("explicit lifecycle intent takes priority over session recovery", () =>
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
     expect(shell.loadURL).toHaveBeenCalledOnce();
     expect(shell.showErrorBox).not.toHaveBeenCalled();
+  });
+
+  it("opens only supported material links in the system browser", async () => {
+    const { LocalManager: Manager } = await import("./manager");
+    vi.spyOn(Manager.prototype, "start").mockImplementation(async function (this: LocalManager) { this.state = "ready"; });
+    vi.spyOn(Manager.prototype, "signIn").mockResolvedValue([]);
+    await import("./index");
+    await vi.waitFor(() => expect(shell.loadURL).toHaveBeenCalledOnce());
+    const open = shell.open.mock.calls.at(-1)![0];
+    const design = "https://zhuque.corp.qunar.com/jarvis/control/figma/check?pmo=FD-2&figmaKey=a";
+    for (const url of [design, design + "&redirect=bad", "https://figma.com/file", "https://feishu.cn.example.com/doc"]) {
+      expect(open({ url })).toEqual({ action: "deny" });
+    }
+    expect(shell.external.mock.calls).toEqual([[design]]);
   });
 
   it("reopens the last workspace after a previous process left an unused challenge", async () => {

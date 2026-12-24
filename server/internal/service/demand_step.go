@@ -97,15 +97,20 @@ func (s *TaskService) ClaimDemand(ctx context.Context, ws pgtype.UUID, task db.A
 				memberHandoff = true
 			}
 		}
-		if !source.Valid && !task.IsLeaderTask && !task.ChatSessionID.Valid && (d.Status == "deferred" || d.Status == "ready" && task.UsageSquadID.Valid) {
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM issue i JOIN resource_binding b ON i.workspace_id=b.workspace_id AND b.subscription_id=$3 AND b.kind='agent' AND b.object_id=$4 AND NOT b.withdrawn
- WHERE i.workspace_id=$1 AND i.id=$2 AND ((i.assignee_type='agent' AND i.assignee_id=$4 AND b.package_key='manual-test' AND $5='deferred')
- OR (i.assignee_type='squad' AND i.assignee_id=$6 AND $5='ready' AND EXISTS (
- SELECT FROM comment c JOIN squad sq ON sq.id=i.assignee_id AND sq.workspace_id=i.workspace_id
- JOIN resource_binding sb ON sb.workspace_id=sq.workspace_id AND sb.subscription_id=b.subscription_id AND sb.kind='squad' AND sb.object_id=sq.id AND NOT sb.withdrawn
+		handoffSquad := task.UsageSquadID
+		if !handoffSquad.Valid && (d.Phase == "developer" || d.Phase == "senior") && task.TriggerCommentID.Valid {
+			handoffSquad = d.State.Squad
+		}
+		if !source.Valid && !task.IsLeaderTask && !task.ChatSessionID.Valid && d.Status == "ready" && handoffSquad.Valid {
+			// Identify the handoff by its source. claimDirect checks the current
+			// agent binding, so losing it cannot turn the handoff into a discussion.
+			err = tx.QueryRow(ctx, `SELECT EXISTS(
+ SELECT FROM issue i JOIN squad sq ON sq.id=i.assignee_id AND sq.workspace_id=i.workspace_id
+ JOIN resource_binding sb ON sb.workspace_id=sq.workspace_id AND sb.subscription_id=$3 AND sb.kind='squad' AND sb.object_id=sq.id AND NOT sb.withdrawn
+ JOIN comment c ON c.id=$5 AND c.issue_id=i.id AND c.author_type='agent' AND c.deleted_at IS NULL
  JOIN agent_task_queue src ON src.id=c.source_task_id AND src.agent_id=c.author_id AND src.issue_id=i.id
- WHERE c.id=$7 AND c.issue_id=i.id AND c.author_type='agent' AND c.deleted_at IS NULL
- AND ((src.id=$8 AND NOT $9::boolean) OR (sq.leader_id=c.author_id AND src.is_leader_task AND COALESCE(src.usage_squad_id,src.squad_id)=sq.id))))))`, ws, d.IssueID, d.SubscriptionID, task.AgentID, d.Status, task.UsageSquadID, task.TriggerCommentID, d.State.LastDirectTask, d.State.Blocks == 2 && d.State.Previous == "review").Scan(&memberHandoff)
+ WHERE i.workspace_id=$1 AND i.id=$2 AND i.assignee_type='squad' AND i.assignee_id=$4
+ AND ((src.id=$6 AND NOT $7::boolean) OR (sq.leader_id=c.author_id AND src.is_leader_task AND COALESCE(src.usage_squad_id,src.squad_id)=sq.id)))`, ws, d.IssueID, d.SubscriptionID, handoffSquad, task.TriggerCommentID, d.State.LastDirectTask, d.State.Blocks == 2 && d.State.Previous == "review").Scan(&memberHandoff)
 			if err != nil {
 				return nil, err
 			}

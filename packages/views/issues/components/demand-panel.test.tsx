@@ -6,6 +6,7 @@ import { DemandPanel } from "./demand-panel";
 const state = vi.hoisted(() => ({
   mutate: vi.fn(),
   access: vi.fn(async () => {}),
+  fetching: false,
   demand: null as unknown,
   entry: "general",
 }));
@@ -16,7 +17,7 @@ vi.mock("@multica/core/projects", () => ({ projectResourcesOptions: () => ({
 }) }));
 vi.mock("@multica/core/issues", () => ({
   reportConfirmationAccess: state.access,
-  demandOptions: () => ({data:state.demand}),
+  demandOptions: () => ({data:state.demand, isFetching:state.fetching}),
   demandEntryOptions: () => ({data:{entry:state.entry,available:true}}),
   useChangeDemand: () => ({mutate:state.mutate}),
 }));
@@ -157,7 +158,8 @@ it("binds explicit UI testing to the reviewed candidate without approving delive
   state.demand={id:"d",workflow_version:"direct",actor_id:"u",daemon_id:"local",phase:"review",
     status:"awaiting_user",revision:4,run_id:"run",state:{interaction:true,manual:{stage:"choice",round:1},candidate_tree:"tree",head:"head"}};
   renderWithI18n(panel);
-  fireEvent.click(screen.getByRole("button",{name:"Start UI test"}));
+  fireEvent.click(screen.getByText("Start UI test"));
+  fireEvent.click(screen.getByTestId("agent-question-submit"));
   expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({op:"decision",
     input:expect.objectContaining({choice:"start_ui_test",head:"head",candidate_tree:"tree",revision:4,reply_id:expect.any(String)})}));
 });
@@ -183,4 +185,22 @@ it("shows directory recovery and resumes the displayed request without an author
   expect(state.mutate).toHaveBeenLastCalledWith({
     op:"resume", input:{ request_id:expect.any(String), revision:3, demand_id:"a", run_id:undefined },
   });
+});
+
+it("keeps the PMO field focused during a background refresh", () => {
+  state.demand = null;
+  state.entry = "general";
+  const { rerender } = renderWithI18n(panel);
+  const input = screen.getByLabelText("PMO");
+  input.focus();
+  fireEvent.change(input, { target: { value: "FD-4" } });
+  try {
+    state.fetching = true;
+    rerender(<DemandPanel {...panel.props} />);
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("FD-4");
+  } finally {
+    state.fetching = false;
+  }
 });

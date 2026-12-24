@@ -133,7 +133,7 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		writeError(w, 500, "cannot verify question")
 		return
 	}
-	if managed != cardID.Valid || !managed && (issue.CreatorType != "member" || uuidToString(issue.CreatorID) != actorID) || actorType != "member" || h.managedQuestionIssue(r, issue) {
+	if managed != cardID.Valid || actorType != "member" {
 		writeError(w, http.StatusForbidden, "only a member can answer a question")
 		return
 	}
@@ -213,7 +213,7 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		if req.ReplyID != "" {
 			var found bool
 			err = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM issue_question q JOIN issue_question_reply r ON r.workspace_id=q.workspace_id AND r.issue_id=q.issue_id AND r.question_id=q.id
- WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.comment_id=$3 AND q.actor_id=$4 AND r.actor_id=q.actor_id AND r.reply_id=$5 AND r.digest=$6 AND r.comment_id=$7
+ WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.comment_id=$3 AND r.actor_id=$4 AND r.reply_id=$5 AND r.digest=$6 AND r.comment_id=$7
  AND (q.kind='agent' OR (q.id=$8 AND q.authorization_id::text=$9 AND q.subject_revision=$10)))`, wsUUID, issue.ID, question.ID, parseUUID(actorID), req.ReplyID, fmt.Sprintf("%x", sha256.Sum256(answerJSON)), question.QuestionAnswerCommentID, cardID, req.AuthorizationID, req.Revision).Scan(&found)
 			if err != nil {
 				writeError(w, 500, "cannot verify saved answer")
@@ -478,12 +478,6 @@ func (h *Handler) writeQuestionAlreadyAnswered(w http.ResponseWriter, r *http.Re
 	})
 }
 
-func (h *Handler) managedQuestionIssue(r *http.Request, issue db.Issue) bool {
-	var managed bool
-	err := h.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND status NOT IN ('released','done'))", issue.WorkspaceID, issue.ID).Scan(&managed)
-	return err != nil || managed
-}
-
 // ListPendingQuestions shares a single workspace query across board cards.
 // Return identifiers only and apply the same project and invocation policy as answer.
 func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
@@ -507,10 +501,9 @@ func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `
  SELECT i.id,i.project_id,c.id::text AS target,c.author_id FROM comment c JOIN issue i ON i.id=c.issue_id AND i.workspace_id=c.workspace_id
  LEFT JOIN issue_question mapped ON mapped.workspace_id=c.workspace_id AND mapped.issue_id=c.issue_id AND mapped.comment_id=c.id
- WHERE c.workspace_id=$1 AND ((coalesce(mapped.kind,'agent')='agent' AND i.creator_type='member' AND i.creator_id=$2) OR
+ WHERE c.workspace_id=$1 AND ((coalesce(mapped.kind,'agent')='agent') OR
  (mapped.kind='coordinator' AND mapped.actor_id=$2 AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=c.issue_id AND a.id=mapped.authorization_id AND a.revision=mapped.subject_revision AND a.demand_id IS NULL AND a.active)))
  AND coalesce(mapped.status,'open')='open' AND i.status NOT IN ('done','closed','cancelled') AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL AND c.author_type='agent'
- AND NOT EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=i.workspace_id AND d.issue_id=i.id AND d.status NOT IN ('released','done'))
  UNION ALL
  SELECT i.id,i.project_id,CASE WHEN d.status='awaiting_user' AND d.state->>'question_id'<>''
    THEN d.state->>'question_id'
@@ -520,7 +513,7 @@ func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
  (NOT EXISTS(SELECT FROM issue_question q WHERE q.workspace_id=$1 AND q.demand_id=d.id AND q.question_id=d.state->>'question_id' AND q.delivery<>'sent') AND
    (d.status='awaiting_user' AND d.state->>'question_id'<>'')) OR
    (d.status IN ('awaiting_user','verifying','deferred') AND d.run_id IS NOT NULL
-    AND d.state#>>'{manual,stage}' IN ('choice','environment','paused','path','report','deferred'))
+    AND d.state#>>'{manual,recorded}' IS DISTINCT FROM 'true' AND d.state#>>'{manual,stage}' IN ('choice','environment','paused','path','report','deferred'))
  )
  UNION SELECT i.id,i.project_id,q.question_id,NULL::uuid FROM issue_question q
  JOIN issue i ON i.id=q.issue_id AND i.workspace_id=q.workspace_id
@@ -561,4 +554,139 @@ func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
 		result[key] = append(result[key], prefix+v.ID)
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// An answered timestamp without an answer comment closes the ordinary question.
+func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
+	if !ok {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	question, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+		ID:          commentUUID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil || question.DeletedAt.Valid {
+		writeError(w, http.StatusNotFound, "comment not found")
+		return
+	}
+	if !h.requireIssueIDVisible(w, r, workspaceID, question.IssueID, http.StatusNotFound, "comment not found") {
+		return
+	}
+	issue, ok := h.loadIssueForUser(w, r, uuidToString(question.IssueID))
+	if !ok {
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if actorType != "member" {
+		writeError(w, http.StatusForbidden, "only a member can dismiss a question")
+		return
+	}
+	if question.Question == nil {
+		writeError(w, http.StatusBadRequest, "comment is not a question")
+		return
+	}
+	var ordinary bool
+	if err := h.DB.QueryRow(r.Context(), `SELECT NOT EXISTS(SELECT FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND comment_id=$3 AND kind<>'agent')`, wsUUID, issue.ID, question.ID).Scan(&ordinary); err != nil {
+		writeError(w, 500, "cannot verify question")
+		return
+	}
+	if !ordinary {
+		writeError(w, 403, "not an ordinary question")
+		return
+	}
+	if question.QuestionAnsweredAt.Valid {
+		h.writeQuestionAlreadyAnswered(w, r, question)
+		return
+	}
+	// Dismissing cannot be undone, so while the agent's record exists the
+	// caller needs the same invoke permission an answer needs, even when the
+	// agent is archived: archiving can be undone, and a member who could not
+	// have answered must not close the question for its owner. Only a deleted
+	// agent opens it to any member who can see the issue.
+	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          question.AuthorID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	switch {
+	case err == nil:
+		if question.AuthorType == "agent" {
+			originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+			if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID) {
+				h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+				return
+			}
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		slog.Warn("dismiss question: load asking agent failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to dismiss question")
+		return
+	}
+
+	type written struct {
+		question   db.Comment
+		recipients []pgtype.UUID
+	}
+	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
+		dismissed, err := q.MarkCommentQuestionAnswered(r.Context(), db.MarkCommentQuestionAnsweredParams{
+			ID:          question.ID,
+			WorkspaceID: question.WorkspaceID,
+		})
+		if err != nil {
+			return written{}, err
+		}
+		recipients, err := q.FollowUpDismissedQuestion(r.Context(), db.FollowUpDismissedQuestionParams{
+			WorkspaceID: dismissed.WorkspaceID,
+			IssueID:     dismissed.IssueID,
+			DismissedBy: parseUUID(actorID),
+			CommentID:   uuidToString(dismissed.ID),
+		})
+		if err != nil {
+			return written{}, err
+		}
+		return written{question: dismissed, recipients: recipients}, nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Answered, dismissed or deleted between the read above and this write.
+		current, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+			ID:          question.ID,
+			WorkspaceID: question.WorkspaceID,
+		})
+		if getErr != nil || current.DeletedAt.Valid {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return
+		}
+		h.writeQuestionAlreadyAnswered(w, r, current)
+		return
+	}
+	if err != nil {
+		slog.Warn("dismiss question failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to dismiss question")
+		return
+	}
+
+	// The dismissal is committed; telling clients must finish even if the
+	// client goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
+	resp := h.questionCommentResponse(r.WithContext(ctx), result.question)
+	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
+	for _, recipient := range result.recipients {
+		h.publishInboxRefreshForRecipient(r, workspaceID, uuidToString(recipient))
+	}
+
+	slog.Info("question dismissed", append(logger.RequestAttrs(r),
+		"question_comment_id", uuidToString(question.ID),
+		"issue_id", uuidToString(issue.ID),
+	)...)
+	writeJSON(w, http.StatusOK, resp)
 }

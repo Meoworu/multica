@@ -81,12 +81,10 @@ func (m *manualSession) batch(r DemandRequest) error {
 		m.DraftRevision++
 		return nil
 	}
-	allowed := manualTotals(paths).Disabled["accept_commit"] == ""
-	if allowed && r.FinalAction != "confirm_local" || !allowed && r.FinalAction != "report_only" {
+	if r.FinalAction != "report_only" {
 		return ErrDemandConflict
 	}
 	m.Paths = paths
-	m.FinalAction = r.FinalAction
 	m.Stage = "report"
 	m.Draft = nil
 	m.Pending = nil

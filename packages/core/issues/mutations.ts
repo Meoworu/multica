@@ -1265,6 +1265,19 @@ function collectThreadCommentIds(
  * carry the same rows. A failure (including 409, someone else answered
  * first) refetches the timeline so the card shows the accepted answer.
  */
+export function useDismissCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.dismissCommentQuestion(id),
+    onSuccess: (comment) => qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), old =>
+      old?.map(entry => entry.id === comment.id ? {...entry, question_answered_at:comment.question_answered_at,question_answer_comment_id:null} : entry)),
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({queryKey:issueKeys.timeline(issueId)}),
+      qc.invalidateQueries({predicate:q=>q.queryKey[2]==="pending-questions" || q.queryKey[3]===issueId && q.queryKey[4]==="questions"}),
+    ]),
+  });
+}
+
 export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   return useMutation({

@@ -180,7 +180,7 @@ func TestMaterialResendAuthorizationRequiresCurrentAuthQuestion(t *testing.T) {
 	}
 }
 
-func TestInteractionDisposition(t *testing.T) {
+func TestMaterialInteractionDisposition(t *testing.T) {
 	for _, v := range []string{"none", "unknown", "", "saved"} {
 		d, r := materialDecisionFixture()
 		d.State.Interaction = true
@@ -216,5 +216,23 @@ func TestRetryUiInvalidatesMaterialCard(t *testing.T) {
 	}
 	if _, err := d.decideMaterials(d.ActorID, old); err == nil {
 		t.Fatal("stale approval accepted")
+	}
+}
+
+func TestMaterialPartialUIRequiresNormalConfirmation(t *testing.T) {
+	d, r := materialDecisionFixture()
+	d.State.Interaction = true
+	m := d.State.Materials
+	m.Input.Interaction = true
+	m.Basis.Materials = []protocol.MaterialItem{{Type: "ui", Status: "ready"}}
+	m.Basis.Missing = []protocol.MaterialItem{{Type: "ui", AcquisitionState: "pending-save"}}
+	m.Wait = &protocol.MaterialWait{Reason: "ui-save"}
+	r.UIDisposition = "none"
+	if _, err := d.decideMaterials(d.ActorID, r); err == nil {
+		t.Fatal("discarded acquired UI")
+	}
+	r.UIDisposition = ""
+	if ok, err := d.decideMaterials(d.ActorID, r); err != nil || !ok || m.Approval == nil {
+		t.Fatal(ok, err)
 	}
 }

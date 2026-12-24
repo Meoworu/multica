@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -470,29 +471,25 @@ func TestQuestionManagedAndConcurrent(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
 	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
 	dbfx.Cleanup(t, "DELETE FROM demand_workspace WHERE id=$1", f.issueID)
-	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
 	answers := []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}
 	dbfx.Exec(t, `INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,run_id,phase,status,state)
  VALUES($1,$2,$1,$1,$3,$1,'fixture',$1,'direct','FD-1','test','squad',$1,'planning','awaiting_user',jsonb_build_object('question_id',$1::uuid))`, f.issueID, testWorkspaceID, testUserID)
-	req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", exportQuestionBody(f.triggerID), f.agentID, f.taskID)
-	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusForbidden)
-	answerQuestion(t, q.ID, answers).Want(http.StatusForbidden)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
 	var pending map[string][]string
 	list := newRequest("GET", "/api/issues/pending-questions", nil)
 	list = list.WithContext(middleware.SetMemberContext(list.Context(), testWorkspaceID, db.Member{}))
 	testutil.Call(t, testHandler.ListPendingQuestions, list).Want(200).JSON(&pending)
-	if len(pending[f.issueID]) != 1 || pending[f.issueID][0] != "demand-question-"+f.issueID {
+	if len(pending[f.issueID]) != 2 || !slices.Contains(pending[f.issueID], "demand-question-"+f.issueID) {
 		t.Fatalf("wrong pending targets %v", pending)
 	}
 	for _, pair := range [][2]string{{"awaiting_user", "choice"}, {"verifying", "path"}, {"awaiting_user", "report"}, {"verifying", "environment"}, {"verifying", "paused"}, {"deferred", "deferred"}} {
 		dbfx.Exec(t, `UPDATE demand_workspace SET status=$2,state=jsonb_build_object('manual',jsonb_build_object('stage',$3::text,'round',3)) WHERE id=$1`, f.issueID, pair[0], pair[1])
 		pending = nil
 		testutil.Call(t, testHandler.ListPendingQuestions, list).Want(200).JSON(&pending)
-		if len(pending[f.issueID]) != 1 || pending[f.issueID][0] != "demand-question-manual-"+f.issueID+"-3-"+pair[1] {
+		if len(pending[f.issueID]) != 2 || !slices.Contains(pending[f.issueID], "demand-question-manual-"+f.issueID+"-3-"+pair[1]) {
 			t.Fatalf("wrong manual target %v", pending)
 		}
 	}
-	dbfx.Exec(t, "DELETE FROM demand_workspace WHERE id=$1", f.issueID)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", f.taskID)
 	codes := make(chan int, 2)
 	for range 2 {
@@ -598,5 +595,39 @@ func TestQuestionTerminalEnvelopeScope(t *testing.T) {
 	var valid bool
 	if err = testPool.QueryRow(t.Context(), `SELECT count(*)=1 AND bool_and(ask_key=$2 AND delivery='pending' AND comment_id IS NULL) FROM issue_question WHERE issue_id=$1`, f.issueID, f.taskID+"/offline").Scan(&valid); err != nil || !valid {
 		t.Fatalf("outbox replay crossed issue or sent without authorization: %v", err)
+	}
+}
+
+func TestDismissOrdinaryQuestionDoesNotStartAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	req := newRequest(http.MethodPost, "/api/comments/"+q.ID+"/question-dismiss", nil)
+	testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", q.ID)).Want(200)
+	answerQuestion(t, q.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(409)
+	if questionTaskCount(t, f.issueID, f.agentID) != 0 {
+		t.Fatal("dismissal started an agent")
+	}
+}
+
+func TestOrdinaryQuestionUsesInvocationPermissionAndActualRespondent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
+	creator := dbfx.User(t, "Question creator", "question-creator@multica.test")
+	dbfx.Exec(t, "UPDATE issue SET creator_id=$2 WHERE id=$1", f.issueID, creator)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	page := func(user string) protocol.QuestionCard {
+		p, err := testHandler.TaskService.QuestionPage(t.Context(), db.ListIssueQuestionsParams{WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(f.issueID)}, parseUUID(user))
+		if err != nil || len(p.Items) != 1 {
+			t.Fatal(p, err)
+		}
+		return p.Items[0]
+	}
+	if !page(testUserID).CanAnswer {
+		t.Fatal("agent owner cannot answer")
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", f.taskID)
+	answerQuestion(t, q.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(201)
+	if reply := page(creator).Reply; reply == nil || reply.Actor != testUserID {
+		t.Fatal(reply)
 	}
 }

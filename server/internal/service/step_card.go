@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"slices"
 )
 
 // The subject revision is fixed on entry. Saving a draft does not enter a step.
@@ -62,7 +63,13 @@ func (d *demandRecord) syncStep(ctx context.Context, tx pgx.Tx) error {
 		actions := map[string][]string{
 			"choice": {"start_manual", "defer_self_test", "start_ui_test"}, "deferred": {"start_manual", "start_ui_test"},
 			"environment": {"environment", "pause"}, "paused": {"environment", "pause"},
-			"path": {"save_manual_draft", "submit_manual_batch", "pause"}, "report": {"repair", "retest", "retry_commit", "verify_commit", "accept_commit"},
+			"path": {"save_manual_draft", "submit_manual_batch", "pause"},
+		}
+		if m.Stage == "report" {
+			actions["report"] = d.reportActions()
+			if m.Recorded {
+				delete(actions, "report")
+			}
 		}
 		if allowed := actions[m.Stage]; len(allowed) > 0 {
 			return d.postStep(ctx, tx, "manual", m.Stage, m.Stage, allowed)
@@ -75,10 +82,51 @@ func (d *demandRecord) syncStep(ctx context.Context, tx pgx.Tx) error {
 // Step decisions use the manual receipt and never start a second execution.
 func (d *demandRecord) saveStepReply(ctx context.Context, tx pgx.Tx, r DemandRequest) error {
 	r.RequestID = ""
-	snapshot := map[string]any{"choice": r.Choice, "selected": r.Selected, "paths": r.Paths, "final_action": r.FinalAction}
+	snapshot := map[string]any{"choice": r.Choice, "report_digest": r.ReportDigest, "round": r.Round, "candidate_tree": r.CandidateTree, "selected": r.Selected, "paths": r.Paths, "final_action": r.FinalAction}
 	_, err := tx.Exec(ctx, `WITH accepted AS (
  UPDATE issue_question SET status='answered' WHERE workspace_id=$1 AND issue_id=$2 AND demand_id=$3 AND run_id=$4 AND actor_id=$5 AND subject_revision=$6 AND source='step' AND status='open' AND delivery='sent' AND kind IN ('ui','manual') RETURNING id
 ) INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,actor_id,reply_id,digest,snapshot)
  SELECT $1,$2,id,$5,$7,$8,$9 FROM accepted`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, d.ActorID, r.Revision, r.ReplyID, manualHash(r), snapshot)
 	return err
+}
+
+func (d *demandRecord) reportActions() []string {
+	m := d.State.Manual
+	if d.Status == "blocked" && d.State.Approval != nil {
+		if d.BlockedReason == "commit_failed" {
+			return []string{"retry_commit"}
+		}
+		return []string{"verify_commit"}
+	}
+	if d.Status != "awaiting_user" || m.ReportDigest == "" || m.Summary == nil {
+		return nil
+	}
+	if m.Recorded {
+		return []string{"resume_report"}
+	}
+	actions := []string{"record_only"}
+	for _, choice := range []string{"repair", "retest", "accept_commit"} {
+		if m.Summary.Disabled[choice] == "" {
+			actions = append(actions, choice)
+		}
+	}
+	return actions
+}
+
+func (d *demandRecord) checkReportDecision(ctx context.Context, tx pgx.Tx, r DemandRequest) error {
+	m := d.State.Manual
+	if r.ReplyID == "" || r.ReportDigest != m.ReportDigest || !slices.Contains(d.reportActions(), r.Choice) {
+		return ErrDemandConflict
+	}
+	var valid bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM manual_acceptance_round WHERE workspace_id=$1 AND issue_id=$2 AND run_id=$3 AND round=$4 AND digest=$5)
+ AND ($6='resume_report' OR EXISTS(SELECT FROM issue_question q JOIN comment c ON c.id=q.comment_id AND c.issue_id=q.issue_id AND c.deleted_at IS NULL
+ WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.run_id=$3 AND q.demand_id=$7 AND q.subject_revision=$8 AND q.actor_id=$9 AND q.kind='manual' AND q.step='report' AND q.status='open' AND q.delivery='sent' AND $6=ANY(q.allowed_actions) FOR UPDATE OF q))`, d.WorkspaceID, d.IssueID, d.RunID, m.Round, r.ReportDigest, r.Choice, d.ID, d.Revision, d.ActorID).Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrDemandConflict
+	}
+	return nil
 }

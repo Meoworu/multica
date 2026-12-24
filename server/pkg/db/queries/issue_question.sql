@@ -5,7 +5,7 @@ SELECT * FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND id=$3 FOR
 SELECT * FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND source=$3 AND ask_key=$4;
 
 -- name: ListIssueQuestions :many
-SELECT sqlc.embed(q), r.reply_id, r.snapshot AS reply_snapshot, r.created_at AS replied_at,
+SELECT sqlc.embed(q), r.reply_id, r.actor_id AS reply_actor, r.snapshot AS reply_snapshot, r.created_at AS replied_at,
  e.target_agent,e.status AS execution_status,e.reason,e.attempt,e.step AS execution_step
 FROM issue_question q
 LEFT JOIN issue_question_reply r ON r.workspace_id=q.workspace_id AND r.issue_id=q.issue_id AND r.question_id=q.id
@@ -29,8 +29,8 @@ RETURNING id;
 
 -- name: SaveOrdinaryReply :exec
 WITH accepted AS (
- UPDATE issue_question SET status='answered' WHERE issue_question.workspace_id=$1 AND issue_question.issue_id=$2 AND issue_question.comment_id=$3 AND source='agent' AND issue_question.actor_id=$4 AND status='open'
- RETURNING issue_question.id,issue_question.workspace_id,issue_question.issue_id,issue_question.actor_id
+ UPDATE issue_question SET status='answered' WHERE issue_question.workspace_id=$1 AND issue_question.issue_id=$2 AND issue_question.comment_id=$3 AND source='agent' AND (kind='agent' OR issue_question.actor_id=$4) AND status='open'
+ RETURNING issue_question.id,issue_question.workspace_id,issue_question.issue_id,$4::uuid AS actor_id
 )
 INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,actor_id,reply_id,digest,snapshot,comment_id)
 SELECT workspace_id,issue_id,id,actor_id,sqlc.arg(reply_id)::text,sqlc.arg(digest)::text,sqlc.arg(snapshot)::jsonb,sqlc.arg(answer_id)::uuid FROM accepted;

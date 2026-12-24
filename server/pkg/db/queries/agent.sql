@@ -928,6 +928,15 @@ WHERE id = (
     SELECT atq.id FROM agent_task_queue atq
     WHERE atq.agent_id = @agent_id
       AND atq.runtime_id = @runtime_id
+      AND NOT EXISTS (
+          SELECT 1 FROM comment handoff
+          JOIN demand_workspace d ON d.workspace_id=handoff.workspace_id AND d.issue_id=handoff.issue_id
+          JOIN resource_binding reviewer ON reviewer.workspace_id=d.workspace_id AND reviewer.subscription_id=d.subscription_id
+          WHERE handoff.id=atq.trigger_comment_id AND handoff.issue_id=atq.issue_id
+            AND handoff.source_task_id=d.active_task_id AND handoff.author_type='agent'
+            AND d.workflow_version='direct' AND d.phase IN ('developer','senior') AND d.status='active'
+            AND reviewer.kind='agent' AND reviewer.object_id=atq.agent_id AND reviewer.package_key='review' AND NOT reviewer.withdrawn
+      )
       AND atq.status = 'queued'
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
       AND EXISTS (

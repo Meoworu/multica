@@ -5,6 +5,7 @@ import type { Demand, DemandInput } from "@multica/core/issues";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { useT } from "../../i18n";
+import { StepChoices } from "./agent-question-card";
 import { ManualBatch } from "./manual-batch";
 import { ManualReport } from "./manual-report";
 
@@ -94,10 +95,17 @@ export function DemandApproval({
   const { t } = useT("issues");
   const s = item.state;
   const m = s.manual;
-  const lastReply = useRef<{payload:string;id:string} | null>(null);
+  const lastReply = useRef<{ payload: string; id: string } | null>(null);
   if (!m || !s.head || !s.candidate_tree || !item.run_id) return null;
   const decide: Decide = (choice, details = {}) => {
-    const payload = JSON.stringify([item.run_id, item.revision, m.round, m.digest, choice, details]);
+    const payload = JSON.stringify([
+      item.run_id,
+      item.revision,
+      m.round,
+      m.digest,
+      choice,
+      details,
+    ]);
     if (lastReply.current?.payload !== payload) {
       lastReply.current = { payload, id: crypto.randomUUID() };
     }
@@ -113,26 +121,30 @@ export function DemandApproval({
     });
   };
   if (item.status === "blocked" && item.phase !== "deliver") return null;
-  const ui=s.interaction && !s.ui_session && <Button variant="outline" size="sm" onClick={()=>decide("start_ui_test")}>{t($=>$.demand.uiStart)}</Button>;
   switch (m.stage) {
     case "choice":
-      return (
-        <div className="flex flex-wrap gap-2">
-          {ui}
-          <Button size="sm" onClick={() => decide("start_manual")}>
-            {t(($) => $.demand.startTest)}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => decide("defer_self_test")}
-          >
-            {t(($) => $.demand.later)}
-          </Button>
-        </div>
-      );
     case "deferred":
-      return <><p>{t(($) => $.demand.deferred)}</p>{ui}<Button size="sm" onClick={()=>decide("start_manual")}>{t($=>$.demand.startTest)}</Button></>;
+      return (
+        <StepChoices
+          key={m.stage}
+          title={t(($) => $.demand.manual)}
+          options={[
+            {
+              id: "start_manual",
+              label: m.stage === "deferred"
+                ? t(($) => $.demand.deferred)
+                : t(($) => $.demand.startTest),
+            },
+            ...(m.stage === "choice"
+              ? [{ id: "defer_self_test", label: t(($) => $.demand.later) }]
+              : []),
+            ...(s.interaction && !s.ui_session
+              ? [{ id: "start_ui_test", label: t(($) => $.demand.uiStart) }]
+              : []),
+          ]}
+          onChoose={(id) => decide(id)}
+        />
+      );
     case "environment":
     case "paused":
       return (
@@ -150,43 +162,40 @@ export function DemandApproval({
             {m.paths.reduce((n, p) => n + p.assertions.length, 0)}{" "}
             {t(($) => $.demand.points)}
           </strong>
-          <p>
-            {m.stage === "paused"
-              ? t(($) => $.demand.paused)
-              : m.service
-                ? t(($) => $.demand.connect)
-                : t(($) => $.demand.setup)}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              onClick={() => decide("environment", { note: "connected" })}
-            >
-              {t(($) => $.demand.connected)}
-            </Button>
-            {!m.service && m.stage === "environment" && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => decide("environment", { note: "started" })}
-              >
-                {t(($) => $.demand.startedOnly)}
-              </Button>
-            )}
-            {m.stage !== "paused" && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => decide("pause")}
-              >
-                {t(($) => $.demand.pause)}
-              </Button>
-            )}
-          </div>
+          <StepChoices
+            key={m.stage + String(m.service)}
+            title={
+              m.stage === "paused"
+                ? t(($) => $.demand.paused)
+                : m.service
+                  ? t(($) => $.demand.connect)
+                  : t(($) => $.demand.setup)
+            }
+            options={[
+              { id: "connected", label: t(($) => $.demand.connected) },
+              ...(!m.service && m.stage === "environment"
+                ? [{ id: "started", label: t(($) => $.demand.startedOnly) }]
+                : []),
+              ...(m.stage !== "paused"
+                ? [{ id: "pause", label: t(($) => $.demand.pause) }]
+                : []),
+            ]}
+            onChoose={(id) =>
+              id === "pause" ? decide(id) : decide("environment", { note: id })
+            }
+          />
         </div>
       );
     case "path":
-      if(s.interaction)return <ManualBatch key={item.run_id+":"+m.round+":"+m.digest} item={item} session={m} decide={decide}/>;
+      if (s.interaction)
+        return (
+          <ManualBatch
+            key={item.run_id + ":" + m.round + ":" + m.digest}
+            item={item}
+            session={m}
+            decide={decide}
+          />
+        );
       return <PathFeedback key={m.pending[0]} session={m} decide={decide} />;
     case "report":
       return (

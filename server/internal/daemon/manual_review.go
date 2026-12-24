@@ -182,5 +182,5 @@ func validAcceptanceTask(t Task) bool {
 	if c.RoleKey != "manual-test" && c.RoleKey != "review" && c.RoleKey != "ui-test" {
 		return c.Phase != "manual-test"
 	}
-	return t.ID != "" && c.TaskID == t.ID && c.RoleKey == c.Phase && t.directEnv["QSPEC_AGENT_ROLE"] == c.RoleKey && t.directEnv["QSPEC_ACCEPTANCE_TASK"] == t.ID && t.directEnv["QSPEC_AGENT_TASK"] == t.ID
+	return c.BaseSHA != "" && c.PreviousTree != "" && t.directEnv["REVIEWED_HEAD"] == c.BaseSHA && t.directEnv["REVIEWED_CANDIDATE_TREE"] == c.PreviousTree && t.ID != "" && c.TaskID == t.ID && c.RoleKey == c.Phase && t.directEnv["QSPEC_AGENT_ROLE"] == c.RoleKey && t.directEnv["QSPEC_ACCEPTANCE_TASK"] == t.ID && t.directEnv["QSPEC_AGENT_TASK"] == t.ID
 }

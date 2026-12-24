@@ -18,9 +18,13 @@ Novas pastas usam edição direta por padrão. Também é possível escolher um 
 
 Atribua a tarefa à equipe de desenvolvimento geral e informe PMO e requisitos concretos. O formato do PMO deve ser válido, mas o identificador não precisa existir. A branch é opcional e usa o PMO completo por padrão. PRD/UI não são obtidos. Tarefas antigas sem PMO mantêm a recuperação anterior. Após a revisão, teste na tarefa original e aceite ou devolva os problemas. As métricas são fixadas na primeira espera por teste manual.
 
-Novas tarefas frontend exibem materiais obtidos, fontes ausentes e requisitos para confirmação explícita. Materiais parciais permitem continuar. Sem base, adicione documento técnico, PRD, URL Zhuque ou requisitos concretos. A autorização Feishu e o salvamento de UI aguardam ação e nova verificação; não são falhas do Agent nem aprovação. Só adicione materiais antes da transferência; mudanças posteriores de fontes ou escopo exigem nova demanda. A limpeza segura remove apenas `specs/<PMO>/materials/`, preservando especificações, planos e execuções antigas. Ocupação desconhecida aguarda verificação. Atualize App/daemon antes dos recursos; execuções antigas mantêm o protocolo anterior.
+O cartão mostra o status do PRD, do design de UI e do documento técnico, nessa ordem. Selecione **Ver** na linha de UI para abrir o Zhuque. Se a seleção estiver pendente, selecione os módulos no Zhuque, confirme e salve. Volte ao cartão, verifique novamente e confirme os materiais.
+
+Novas tarefas frontend exibem materiais obtidos, fontes ausentes e requisitos para confirmação explícita. Materiais parciais permitem continuar. Sem base, adicione documento técnico, PRD, URL Zhuque ou requisitos concretos. A autorização Feishu e o salvamento de UI aguardam ação e nova verificação; não são falhas do Agent nem aprovação. Só adicione materiais antes da transferência; mudanças posteriores de fontes ou escopo exigem nova demanda. A limpeza segura remove apenas `specs/<PMO>/materials/`, preservando especificações, planos e execuções antigas. Ocupação desconhecida aguarda verificação. Atualize App/daemon antes dos recursos.
 
 Se a mensagem não chegar, solicite a autorização novamente. Verificar o estado não reenvia a mensagem. A conta Feishu pode ser informada mesmo sem link UI.
+
+Após a revisão, inicie os testes ou retome a tarefa depois. Enviar os resultados apenas gera um relatório. Você pode registrá-los e retomar depois. O commit local exige aprovação explícita no cartão do relatório.
 
 Os membros compartilham `specs/` localmente. Confira a branch e as diferenças na tarefa. Após aprovação manual, apenas as alterações de negócio entram no commit local. Sem alterações, a tarefa termina sem commit. Não há push automático.
 
