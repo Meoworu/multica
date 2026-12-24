@@ -23,7 +23,7 @@ export function useCheckoutFields(wsId: string, projectId?: string | null) {
   const branch = selected ? selection.branch : "";
   const label = t($ => $.checkout_branch);
   return {
-    input: directory && branch.trim() ? { checkout: { resource_id: directory.id, branch: branch.trim() } } : {},
+    input: directory ? { checkout: { resource_id: directory.id, branch: branch.trim() } } : {},
     reset: () => setSelection({ projectId, id: "", branch: "" }),
     fields: dirs.length > 0 && (
       <div className="flex gap-2 px-5 py-2">

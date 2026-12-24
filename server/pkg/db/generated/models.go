@@ -844,42 +844,6 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
-type ConfirmationDecision struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	DemandID    pgtype.UUID        `json:"demand_id"`
-	RunID       pgtype.UUID        `json:"run_id"`
-	QuestionID  pgtype.UUID        `json:"question_id"`
-	Version     string             `json:"version"`
-	FindingID   string             `json:"finding_id"`
-	ActorID     pgtype.UUID        `json:"actor_id"`
-	Action      string             `json:"action"`
-	Risk        string             `json:"risk"`
-	DecidedAt   pgtype.Timestamptz `json:"decided_at"`
-}
-
-type ConfirmationEvent struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	DemandID    pgtype.UUID        `json:"demand_id"`
-	Seq         int64              `json:"seq"`
-	EventKey    string             `json:"event_key"`
-	Digest      string             `json:"digest"`
-	Detail      []byte             `json:"detail"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-}
-
-type ConfirmationNotice struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	DemandID    pgtype.UUID        `json:"demand_id"`
-	RunID       pgtype.UUID        `json:"run_id"`
-	QuestionID  pgtype.UUID        `json:"question_id"`
-	Attempts    int32              `json:"attempts"`
-	DueAt       pgtype.Timestamptz `json:"due_at"`
-	CommentID   pgtype.UUID        `json:"comment_id"`
-}
-
 type ContactSalesInquiry struct {
 	ID              pgtype.UUID        `json:"id"`
 	FirstName       string             `json:"first_name"`
@@ -941,131 +905,6 @@ type DataEncryptionKey struct {
 	ID         int32              `json:"id"`
 	WrappedKey []byte             `json:"wrapped_key"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
-}
-
-type DemandAction struct {
-	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	DemandID       pgtype.UUID `json:"demand_id"`
-	RunID          pgtype.UUID `json:"run_id"`
-	PhaseRound     string      `json:"phase_round"`
-	Action         string      `json:"action"`
-	TargetDigest   string      `json:"target_digest"`
-	Intent         []byte      `json:"intent"`
-	BeforeSha      string      `json:"before_sha"`
-	ExpectedSha    string      `json:"expected_sha"`
-	ExternalTaskID string      `json:"external_task_id"`
-	ReceiptPath    string      `json:"receipt_path"`
-	Status         string      `json:"status"`
-}
-
-type DemandArchive struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	DemandID       pgtype.UUID        `json:"demand_id"`
-	RunID          pgtype.UUID        `json:"run_id"`
-	ManifestDigest string             `json:"manifest_digest"`
-	RelativePath   string             `json:"relative_path"`
-	SizeBytes      int64              `json:"size_bytes"`
-	Sha256         string             `json:"sha256"`
-	AttachmentID   pgtype.UUID        `json:"attachment_id"`
-	VerifiedAt     pgtype.Timestamptz `json:"verified_at"`
-}
-
-type DemandDecision struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	DemandID       pgtype.UUID        `json:"demand_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	RunID          pgtype.UUID        `json:"run_id"`
-	Phase          string             `json:"phase"`
-	Round          int32              `json:"round"`
-	CandidateTree  string             `json:"candidate_tree"`
-	ReportDigest   string             `json:"report_digest"`
-	ActorID        pgtype.UUID        `json:"actor_id"`
-	Choice         string             `json:"choice"`
-	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
-	PublishScope   string             `json:"publish_scope"`
-	IncludeHistory bool               `json:"include_history"`
-}
-
-type DemandRequest struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	ActorID     pgtype.UUID `json:"actor_id"`
-	RequestID   string      `json:"request_id"`
-	Digest      string      `json:"digest"`
-	Response    []byte      `json:"response"`
-}
-
-type DemandStep struct {
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	DemandID      pgtype.UUID        `json:"demand_id"`
-	Phase         string             `json:"phase"`
-	Round         int32              `json:"round"`
-	Attempt       int32              `json:"attempt"`
-	TaskID        pgtype.UUID        `json:"task_id"`
-	RoleKey       string             `json:"role_key"`
-	PreviousPhase string             `json:"previous_phase"`
-	ResultDigest  string             `json:"result_digest"`
-	ProducerID    string             `json:"producer_id"`
-	StartedAt     pgtype.Timestamptz `json:"started_at"`
-	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
-	Outcome       string             `json:"outcome"`
-	Evidence      []byte             `json:"evidence"`
-}
-
-type DemandWorkspace struct {
-	ID              pgtype.UUID        `json:"id"`
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	ProjectID       pgtype.UUID        `json:"project_id"`
-	IssueID         pgtype.UUID        `json:"issue_id"`
-	ActorID         pgtype.UUID        `json:"actor_id"`
-	CycleID         pgtype.UUID        `json:"cycle_id"`
-	ResourceID      pgtype.UUID        `json:"resource_id"`
-	DaemonID        string             `json:"daemon_id"`
-	SubscriptionID  pgtype.UUID        `json:"subscription_id"`
-	SnapshotID      pgtype.UUID        `json:"snapshot_id"`
-	WorkflowVersion string             `json:"workflow_version"`
-	Preview         bool               `json:"preview"`
-	Pmo             string             `json:"pmo"`
-	RequestedBranch string             `json:"requested_branch"`
-	Branch          string             `json:"branch"`
-	Remote          string             `json:"remote"`
-	BaseSha         string             `json:"base_sha"`
-	RunID           pgtype.UUID        `json:"run_id"`
-	FeatureRel      string             `json:"feature_rel"`
-	Phase           string             `json:"phase"`
-	Owner           string             `json:"owner"`
-	Status          string             `json:"status"`
-	Revision        int64              `json:"revision"`
-	ActiveTaskID    pgtype.UUID        `json:"active_task_id"`
-	LeaseEpoch      int64              `json:"lease_epoch"`
-	Heartbeat       pgtype.Timestamptz `json:"heartbeat"`
-	BlockedReason   string             `json:"blocked_reason"`
-	ResumeStatus    string             `json:"resume_status"`
-	Round           int32              `json:"round"`
-	Attempt         int32              `json:"attempt"`
-	State           []byte             `json:"state"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-}
-
-type DevelopmentRequest struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	ActorID     pgtype.UUID `json:"actor_id"`
-	ProjectID   pgtype.UUID `json:"project_id"`
-	SquadID     pgtype.UUID `json:"squad_id"`
-	ResourceID  pgtype.UUID `json:"resource_id"`
-	Binding     []byte      `json:"binding"`
-	Pmo         string      `json:"pmo"`
-	Branch      string      `json:"branch"`
-	TechDocUrl  pgtype.Text `json:"tech_doc_url"`
-	Revision    int64       `json:"revision"`
-	DemandID    pgtype.UUID `json:"demand_id"`
-	RunID       pgtype.UUID `json:"run_id"`
-	Stage       string      `json:"stage"`
-	Reason      string      `json:"reason"`
-	Active      bool        `json:"active"`
 }
 
 type DingtalkBotIdentity struct {
@@ -1557,65 +1396,6 @@ type IssuePullRequestExclusion struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
-type IssueQuestion struct {
-	ID              pgtype.UUID        `json:"id"`
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	IssueID         pgtype.UUID        `json:"issue_id"`
-	Source          string             `json:"source"`
-	AskKey          string             `json:"ask_key"`
-	Digest          string             `json:"digest"`
-	ActorID         pgtype.UUID        `json:"actor_id"`
-	AuthorAgent     pgtype.UUID        `json:"author_agent"`
-	SourceTask      pgtype.UUID        `json:"source_task"`
-	AuthorizationID pgtype.UUID        `json:"authorization_id"`
-	DemandID        pgtype.UUID        `json:"demand_id"`
-	RunID           pgtype.UUID        `json:"run_id"`
-	Phase           string             `json:"phase"`
-	Round           int32              `json:"round"`
-	QuestionID      string             `json:"question_id"`
-	Version         int32              `json:"version"`
-	Kind            string             `json:"kind"`
-	SubjectID       pgtype.UUID        `json:"subject_id"`
-	SubjectRevision int64              `json:"subject_revision"`
-	Step            string             `json:"step"`
-	Snapshot        []byte             `json:"snapshot"`
-	AllowedActions  []string           `json:"allowed_actions"`
-	CommentID       pgtype.UUID        `json:"comment_id"`
-	Delivery        string             `json:"delivery"`
-	Status          string             `json:"status"`
-	SuccessorID     pgtype.UUID        `json:"successor_id"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-}
-
-type IssueQuestionExecution struct {
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	IssueID          pgtype.UUID        `json:"issue_id"`
-	ReplyID          string             `json:"reply_id"`
-	Step             string             `json:"step"`
-	TargetAgent      pgtype.UUID        `json:"target_agent"`
-	ExpectedRevision int64              `json:"expected_revision"`
-	Predecessor      pgtype.UUID        `json:"predecessor"`
-	Attempt          int32              `json:"attempt"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	Epoch            pgtype.Int8        `json:"epoch"`
-	Status           string             `json:"status"`
-	Reason           string             `json:"reason"`
-	DueAt            pgtype.Timestamptz `json:"due_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-type IssueQuestionReply struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	QuestionID  pgtype.UUID        `json:"question_id"`
-	ReplyID     string             `json:"reply_id"`
-	ActorID     pgtype.UUID        `json:"actor_id"`
-	Digest      string             `json:"digest"`
-	Snapshot    []byte             `json:"snapshot"`
-	CommentID   pgtype.UUID        `json:"comment_id"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-}
-
 type IssueReaction struct {
 	ID          pgtype.UUID        `json:"id"`
 	IssueID     pgtype.UUID        `json:"issue_id"`
@@ -1923,26 +1703,6 @@ type MaintenanceJob struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
-}
-
-type ManualAcceptanceEvent struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	RunID       pgtype.UUID        `json:"run_id"`
-	ReplyID     string             `json:"reply_id"`
-	ActorID     pgtype.UUID        `json:"actor_id"`
-	Digest      string             `json:"digest"`
-	Payload     []byte             `json:"payload"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-}
-
-type ManualAcceptanceRound struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RunID       pgtype.UUID `json:"run_id"`
-	Round       int32       `json:"round"`
-	Report      []byte      `json:"report"`
-	Digest      string      `json:"digest"`
 }
 
 type McpCallLog struct {

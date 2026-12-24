@@ -982,7 +982,7 @@
       "agent_blocked": "等待人工输入",
       "api_invalid_request": "模型 API 拒绝了请求",
       "resource_binding_invalid": "请恢复缺失或改名的资源后重试",
-      "resource_access_denied": "请检查你是否有权使用该智能体及其资源，然后重试。",
+      "resource_access_denied": "请恢复智能体及资源访问权限后重试，或改派给有权限的成员。",
       "resource_scope_mismatch": "当前任务未绑定所需的资源包，请新建任务。",
       "skill_bundle_unavailable": "无法下载智能体的 skill",
       "runtime_cli_timeout": "本地运行时 CLI 超时",

@@ -174,26 +174,12 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	if dir == "" {
 		t.Skip("no acceptance release provided")
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	fixture := readExternalRelease(t, dir)
+	raw := fixture.Manifest
+	var manifest struct{ Files map[string]string }
+	err := json.Unmarshal(raw, &manifest)
 	if err != nil {
 		t.Fatal(err)
-	}
-	var manifest struct {
-		Files map[string]string `json:"files"`
-	}
-	if err = json.Unmarshal(raw, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	fixture := resourcetest.Release{Manifest: raw, Files: map[string][]byte{}}
-	for path := range manifest.Files {
-		if !filepath.IsLocal(path) {
-			t.Fatal("unsafe fixture path")
-		}
-		b, e := os.ReadFile(filepath.Join(dir, path))
-		if e != nil {
-			t.Fatal(e)
-		}
-		fixture.Files[path] = b
 	}
 	ws, rt := resourceInstallWorkspace(t)
 	src := resourceInstallSource()
@@ -281,4 +267,29 @@ func failResourceCommit(t *testing.T, ws string) {
 			t.Error(err)
 		}
 	})
+}
+
+func readExternalRelease(t *testing.T, dir string) resourcetest.Release {
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Files map[string]string `json:"files"`
+	}
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	fixture := resourcetest.Release{Manifest: raw, Files: map[string][]byte{}}
+	for path := range manifest.Files {
+		if !filepath.IsLocal(path) {
+			t.Fatal("unsafe fixture path")
+		}
+		b, e := os.ReadFile(filepath.Join(dir, path))
+		if e != nil {
+			t.Fatal(e)
+		}
+		fixture.Files[path] = b
+	}
+	return fixture
 }

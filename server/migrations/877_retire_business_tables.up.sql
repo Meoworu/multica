@@ -1,0 +1,19 @@
+-- 868 detached the business triggers. Keep native comment questions and metrics.
+DROP FUNCTION IF EXISTS capture_general_metric();
+DROP FUNCTION IF EXISTS capture_metric_demand();
+DROP FUNCTION IF EXISTS delete_manual_acceptance();
+DROP TABLE IF EXISTS issue_question_execution;
+DROP TABLE IF EXISTS issue_question_reply;
+DROP TABLE IF EXISTS issue_question;
+DROP TABLE IF EXISTS development_request;
+DROP TABLE IF EXISTS demand_request;
+DROP TABLE IF EXISTS demand_archive;
+DROP TABLE IF EXISTS demand_action;
+DROP TABLE IF EXISTS demand_decision;
+DROP TABLE IF EXISTS demand_step;
+DROP TABLE IF EXISTS manual_acceptance_event;
+DROP TABLE IF EXISTS manual_acceptance_round;
+DROP TABLE IF EXISTS confirmation_event;
+DROP TABLE IF EXISTS confirmation_notice;
+DROP TABLE IF EXISTS confirmation_decision;
+DROP TABLE IF EXISTS demand_workspace;

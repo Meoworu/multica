@@ -25,6 +25,14 @@ func TestWorkflowCheckoutCreate(t *testing.T) {
 	if dbfx.Count(t, `SELECT count(*) FROM resource_cycle WHERE issue_id=$1 AND checkout->>'resource_id'=$2 AND checkout->>'branch'='feature/checkout' AND checkout->>'daemon_id'='device'`, created.ID, resource) != 1 {
 		t.Fatal("checkout was not bound to the issue cycle")
 	}
+	input["branch"] = ""
+	pendingInput := create(project)
+	pendingInput["title"] = "Agent branch"
+	pending := createIssueForTest(t, pendingInput)
+	dbfx.Cleanup(t, "DELETE FROM resource_cycle WHERE issue_id=$1", pending.ID)
+	if dbfx.Count(t, `SELECT count(*) FROM resource_cycle WHERE issue_id=$1 AND checkout->>'resource_id'=$2`, pending.ID, resource) != 1 {
+		t.Fatal("lost directory")
+	}
 	ordinary := createIssueForTest(t, map[string]any{"title": "FD-12345", "project_id": project})
 	if dbfx.Count(t, "SELECT count(*) FROM resource_cycle WHERE issue_id=$1 AND checkout IS NOT NULL", ordinary.ID) != 0 {
 		t.Fatal("issue text became a checkout")

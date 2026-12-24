@@ -660,7 +660,7 @@ describe("TimelineEntriesSchema", () => {
       question: { text: "why", questions: [{ id: "scope", title: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] },
       question_answered_at: "2026-01-01T00:01:00Z",
     }]);
-    expect(parsed[0]?.question?.questions[0]).toMatchObject({ type: "single", allow_other: false });
+    expect(parsed[0]?.question?.questions[0]).toMatchObject({ type: "single", allow_other: true });
     expect(parsed[0]?.question_answered_at).toBe("2026-01-01T00:01:00Z");
   });
 

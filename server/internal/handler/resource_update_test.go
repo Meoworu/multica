@@ -2,8 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/service/resourcetest"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -186,5 +189,118 @@ func TestResourceAnalysisInstall(t *testing.T) {
 	}
 	if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue q JOIN agent a ON a.id=q.agent_id WHERE a.workspace_id=$1", ws) != 0 {
 		t.Fatal("installation started a task")
+	}
+}
+
+func TestResourceReleasePair(t *testing.T) {
+	a, b := os.Getenv("MULTICA_TEST_RESOURCE_BASE"), os.Getenv("MULTICA_TEST_RESOURCE_RELEASE")
+	if a == "" || b == "" {
+		t.Skip("provide two releases")
+	}
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	fx := testutil.New(testPool, ws, testUserID)
+	for i, dir := range []string{a, b, a} {
+		op := resourceInstallPost(t, ws, "prepare", source, 200)
+		release := readExternalRelease(t, dir)
+		body := resourceInstallCandidate(op["operation_id"], release)
+		if i == 1 {
+			body["git_commit"] = strings.Repeat("b", 40)
+		}
+		result := resourceInstallPost(t, ws, "evaluate", body, 200)
+		if result["state"] != "applied" {
+			t.Fatal(result)
+		}
+		source = map[string]any{"subscription_id": result["subscription_id"], "revision": i + 1, "automatic": true}
+		for _, name := range []string{"frontend-delivery", "general-delivery"} {
+			var flow string
+			dbfx.QueryRow(t, "SELECT object_id::text FROM resource_binding WHERE workspace_id=$1 AND kind='workflow' AND package_key LIKE '%'||$2||'%'", ws, name).Scan(&flow)
+			project := fx.Project(t, name, testutil.Cols{"workflow_id": flow})
+			req := newRequest("POST", "/api/issues?workspace_id="+ws, map[string]any{"title": project, "project_id": project})
+			req.Header.Set("X-Workspace-ID", ws)
+			var issue struct{ ID string }
+			testutil.Call(t, testHandler.CreateIssue, req).Want(201).JSON(&issue)
+			_, _, agent := issueStatusAndAssignee(t, issue.ID)
+			task, err := testHandler.TaskService.ClaimTask(t.Context(), parseUUID(agent))
+			if err != nil || task == nil {
+				t.Fatal(err)
+			}
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1 AND issue_id=$2", task.ID, issue.ID)
+			questionBody := exportQuestionBody("")
+			delete(questionBody, "parent_id")
+			q := agentRequest("POST", "/api/issues/"+issue.ID+"/comments", questionBody, agent, task.ID.String())
+			q.Header.Set("X-Workspace-ID", ws)
+			var question CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(q, "id", issue.ID)).Want(201).JSON(&question)
+			reply := newRequest("POST", "/api/comments/"+question.ID+"/question-answer", map[string]any{"answers": []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}})
+			reply.Header.Set("X-Workspace-ID", ws)
+			testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(reply, "commentId", question.ID)).Want(201)
+			if _, err := testHandler.TaskService.CompleteTask(t.Context(), task.ID, []byte("{}"), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			finish := func(agent string) {
+				next, err := testHandler.TaskService.ClaimTask(t.Context(), parseUUID(agent))
+				if err != nil || next == nil || next.IssueID.String() != issue.ID {
+					t.Fatalf("claim %s: %v", agent, err)
+				}
+				dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", next.ID)
+				if _, err := testHandler.TaskService.CompleteTask(t.Context(), next.ID, []byte("{}"), "", "", "", false, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish(agent)
+			row, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issue.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pinned, err := service.PinnedIssueWorkflow(t.Context(), testHandler.Queries, row)
+			var expected struct {
+				Steps []struct {
+					StatusKey string `json:"status_key"`
+					Handler   struct{ Name string }
+				}
+			}
+			if err != nil || pinned == nil || json.Unmarshal(release.Files["workflows/"+name+".json"], &expected) != nil || len(pinned.Steps) != len(expected.Steps) {
+				t.Fatalf("wrong release steps: %v", err)
+			}
+			if dbfx.Count(t, "SELECT count(*) FROM agent WHERE id=$1 AND name=$2", agent, expected.Steps[0].Handler.Name) != 1 {
+				t.Fatal("wrong first handler")
+			}
+			var route []string
+			for key := "todo"; key != "in_progress"; {
+				step, ok := pinned.Step(key)
+				if !ok || step.NextStatusKey == "" || len(route) >= len(pinned.Steps) {
+					t.Fatal("missing or cyclic forward route")
+				}
+				key = step.NextStatusKey
+				route = append(route, key)
+			}
+			route = append(route, "in_review", "in_progress", "in_review")
+			for index, step := range expected.Steps {
+				if step.StatusKey == "acceptance" {
+					route = append(route, pinned.Steps[index].StatusKey)
+				}
+			}
+			var reviewer string
+			for _, status := range append(route, "done") {
+				req := withURLParam(newRequest("PUT", "/api/issues/"+issue.ID, map[string]any{"status": status}), "id", issue.ID)
+				req.Header.Set("X-Workspace-ID", ws)
+				testutil.Call(t, testHandler.UpdateIssue, req).Want(200)
+				got, kind, id := issueStatusAndAssignee(t, issue.ID)
+				if got != status || status != "done" && kind != "agent" {
+					t.Fatal(got, kind)
+				}
+				if status != "done" {
+					finish(id)
+				}
+				if status == "in_review" {
+					if reviewer != "" && reviewer != id {
+						t.Fatal("reviewer changed")
+					}
+					reviewer = id
+				}
+			}
+		}
 	}
 }

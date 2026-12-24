@@ -44,9 +44,5 @@ func (h *Handler) resolveCheckout(w http.ResponseWriter, r *http.Request, ws, pr
 		return nil, false
 	}
 	branch := strings.TrimSpace(input.Branch)
-	if branch == "" {
-		writeError(w, http.StatusBadRequest, "missing checkout branch")
-		return nil, false
-	}
 	return &protocol.WorkflowCheckout{Project: project.String(), Resource: id.String(), Device: ref.DaemonID, Branch: branch}, true
 }

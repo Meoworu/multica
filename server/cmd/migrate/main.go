@@ -507,6 +507,14 @@ var concurrentIndexCleanups = map[string]string{
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
 	"848_direct_directory_lock":                             "idx_demand_active_branch",
+	"869_retire_idx_demand_active_issue":                    "idx_demand_active_issue",
+	"870_retire_development_active":                         "development_active",
+	"871_retire_question_ask":                               "question_ask",
+	"872_retire_question_comment":                           "question_comment",
+	"873_retire_question_reply_key":                         "question_reply_key",
+	"874_retire_question_task":                              "question_task",
+	"875_retire_question_due":                               "question_due",
+	"876_retire_question_page":                              "question_page",
 	"826_agent_name_unique_rollback_idx":                    "agent_workspace_name_unique",
 	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
 	"740_task_usage_hourly_drop_legacy_key":                 "uq_task_usage_hourly_key",

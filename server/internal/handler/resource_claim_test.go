@@ -642,3 +642,67 @@ func TestResourceWorkflowSelectedAfterOrdinaryClaim(t *testing.T) {
 		t.Fatal("late project assignment did not pin the workflow on the existing cycle")
 	}
 }
+
+func TestResourceWithdrawalDuringExecution(t *testing.T) {
+	ctx := t.Context()
+	ws, sub := installResourceFixture(t)
+	fx := testutil.New(testPool, ws, testUserID)
+	var agent, rt string
+	dbfx.QueryRow(t, "SELECT id,runtime_id FROM agent WHERE workspace_id=$1", ws).Scan(&agent, &rt)
+	issue := fx.Issue(t, "active subscription", testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
+	fx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": rt, "originator_user_id": testUserID, "accountable_user_id": testUserID})
+	task, err := testHandler.TaskService.ClaimTask(ctx, parseUUID(agent))
+	if err != nil || task == nil {
+		t.Fatal(err)
+	}
+	runtime, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := newOwnerDaemonRequest("POST", "/claim", nil)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityResourceSnapshotsV1)
+	read := func() string {
+		t.Helper()
+		resources, err := testHandler.resourcesForDelivery(req, runtime, *task)
+		if err != nil || len(resources.Skills) != 1 {
+			t.Fatalf("snapshot delivery: %v", err)
+		}
+		return resources.Skills[0].SnapshotID
+	}
+	initial := read()
+	removeResourceFixture(t, ws, sub)
+	if read() != initial {
+		t.Fatal("withdrawal changed snapshot")
+	}
+	dbfx.Exec(t, "UPDATE agent SET archived_at=now() WHERE id=$1", agent)
+	if _, err := testHandler.resourcesForDelivery(req, runtime, *task); !errors.Is(err, service.ErrResourceAccess) {
+		t.Fatalf("archived agent: %v", err)
+	}
+	dbfx.Exec(t, "UPDATE agent SET archived_at=NULL WHERE id=$1", agent)
+	if read() != initial {
+		t.Fatal("restored agent lost snapshot")
+	}
+	// Close the issue and stop the task on different connections.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "UPDATE issue SET status='done' WHERE id=$1", issue); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := testPool.Exec(ctx, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", task.ID)
+		stopped <- err
+	}()
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if dbfx.Count(t, `SELECT count(*) FROM resource_cycle c JOIN resource_execution e ON c.id=e.cycle_id JOIN resource_pin p ON c.id=p.cycle_id WHERE c.issue_id=$1 AND e.task_id=$2 AND c.generation=1 AND p.snapshot_id=$3 AND c.released_at IS NOT NULL`, issue, task.ID, initial) != 1 {
+		t.Fatal("closed cycle not released")
+	}
+}

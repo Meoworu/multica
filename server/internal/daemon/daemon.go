@@ -9183,15 +9183,27 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// LocalWorkDir into execenv. handleTask already validated + locked the
 	// path for worker tasks; leader tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	var checkoutPrompt string
 	if task.Checkout != nil {
 		w, err := d.openTaskCheckout(ctx, task, localAssignment)
 		if err != nil {
 			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare branch %q: %w", task.Checkout.Branch, err))
 		}
-		localAssignment.AbsPath = w.Tree
-		localAssignment.RealPath = w.Tree
-		localAssignment.Ref.LocalPath = w.Tree
-		localAssignment.Ref.ExecutionMode = localDirectoryModeInPlace
+		if w == nil {
+			instruction, stop, err := d.serveBranchChoice(ctx, task, localAssignment)
+			if err != nil {
+				return TaskResult{}, asEnvironmentSetupFailure(err)
+			}
+			defer stop()
+			checkoutPrompt = instruction
+			localAssignment = nil
+			task.PriorWorkDir = ""
+		} else {
+			localAssignment.AbsPath = w.Tree
+			localAssignment.RealPath = w.Tree
+			localAssignment.Ref.LocalPath = w.Tree
+			localAssignment.Ref.ExecutionMode = localDirectoryModeInPlace
+		}
 	}
 	// Reuse intentionally skipped for local_directory tasks: the prior
 	// WorkDir is the user's own path (always present) but the reuse path
@@ -10264,6 +10276,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "opencode" || provider == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	prompt += checkoutPrompt
 	execOpts := agent.ExecOptions{
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       taskSupplementNegotiated,

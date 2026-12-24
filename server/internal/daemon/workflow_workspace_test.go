@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -152,15 +153,41 @@ func TestWorkflowCheckoutClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := Daemon{cfg: Config{DaemonID: "device", LocalControl: true, LocalStateDir: t.TempDir()}}
-	ref := localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "worktree"}
+	ref := localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "in_place"}
 	raw, _ := json.Marshal(ref)
 	task := Task{IssueID: "issue", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "dir", ResourceType: localDirectoryResourceType, ResourceRef: raw}}, Checkout: &protocol.WorkflowCheckout{Branch: "feature", Cycle: "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7", Project: "project", Resource: "dir", Device: "device"}}
 	a, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	task.Checkout.Branch = ""
+	if w, err := d.openTaskCheckout(ctx, task, a); err != nil || w != nil {
+		t.Fatal("unselected checkout", err)
+	}
+	prompt, stop, err := d.serveBranchChoice(ctx, task, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	socket := strings.Split(prompt, "'")[1]
+	selectBranch := func(branch string) (string, error) {
+		data, err := exec.Command("curl", "-fsS", "--unix-socket", socket, "--data-raw", branch, "http://localhost/prepare").Output()
+		return string(data), err
+	}
+	if _, err := selectBranch("main"); err == nil {
+		t.Fatal("protected branch")
+	}
+	tree, err := selectBranch("feature")
+	if err != nil {
+		t.Fatal(err)
+	}
 	w, err := d.openTaskCheckout(ctx, task, a)
-	if err != nil || w.Tree == root || w.Branch != "feature" {
+	if err != nil || w.Tree != tree {
+		t.Fatal("choice lost", err)
+	}
+	task.Checkout.Branch = "feature"
+	w, err = d.openTaskCheckout(ctx, task, a)
+	if err != nil || w.Tree != root || w.Branch != "feature" {
 		t.Fatal("explicit branch not prepared", err)
 	}
 	task.Checkout.Resource = "other"
@@ -171,5 +198,23 @@ func TestWorkflowCheckoutClaim(t *testing.T) {
 	task.ProjectID = "other"
 	if _, err = d.openTaskCheckout(ctx, task, a); err == nil {
 		t.Fatal("unrelated project accepted")
+	}
+}
+
+func TestWorkflowPlainDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Daemon{cfg: Config{DaemonID: "device", LocalControl: true, LocalStateDir: t.TempDir()}}
+	raw, _ := json.Marshal(localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "in_place"})
+	task := Task{IssueID: "issue", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "dir", ResourceType: localDirectoryResourceType, ResourceRef: raw}}, Checkout: &protocol.WorkflowCheckout{Cycle: "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7", Project: "project", Resource: "dir", Device: "device"}}
+	a, err := localDirectoryAssignmentForTask(task, "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := d.openTaskCheckout(t.Context(), task, a)
+	if err != nil || w == nil || w.Tree != root || w.Branch != "" {
+		t.Fatalf("plain folder: %v %v", w, err)
 	}
 }

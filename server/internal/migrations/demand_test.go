@@ -33,6 +33,25 @@ func TestNativeTaskMetricsMigration(t *testing.T) {
 			t.Fatalf("business triggers: got %d, want %d, err %v", n, want, err)
 		}
 	}
+	retirement := func(direction string) {
+		t.Helper()
+		sql, err := os.ReadFile("../../migrations/877_retire_business_tables." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verifyRetired := func() {
+		t.Helper()
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname IN ('issue_question_execution','issue_question_reply','issue_question','development_request','demand_request','demand_archive','demand_action','demand_decision','demand_step','manual_acceptance_event','manual_acceptance_round','confirmation_event','confirmation_notice','confirmation_decision','demand_workspace')`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("remaining tables %d: %v", n, err)
+		}
+	}
+	verifyRetired()
+	retirement("down")
 	check(0)
 	for _, direction := range []string{"down", "up"} {
 		sql, err := os.ReadFile("../../migrations/868_native_task_metrics." + direction + ".sql")
@@ -48,4 +67,6 @@ func TestNativeTaskMetricsMigration(t *testing.T) {
 			check(0)
 		}
 	}
+	retirement("up")
+	verifyRetired()
 }

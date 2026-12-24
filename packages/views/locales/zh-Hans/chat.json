@@ -79,7 +79,7 @@
       "runtime_access_revoked": "运行时访问已撤销。请先将智能体绑定到可用的运行时，再开始新的运行。",
       "manual": "这次回复已取消。",
       "resource_binding_invalid": "请恢复缺失或改名的资源后重试",
-      "resource_access_denied": "请检查你是否有权使用该智能体及其资源，然后重试。",
+      "resource_access_denied": "请恢复智能体及资源访问权限后重试，或改派给有权限的成员。",
       "resource_scope_mismatch": "当前任务未绑定所需的资源包，请新建任务。",
       "skill_bundle_unavailable": "无法下载该智能体的 skill，本次运行未能启动。通常是网络连接问题，请重试。",
       "runtime_cli_timeout": "本地 OpenClaw CLI 响应超时。请检查本地 OpenClaw CLI 状态，或调大超时配置（MULTICA_OPENCLAW_CLI_TIMEOUT）后再重试。",

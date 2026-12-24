@@ -23,6 +23,7 @@ func TestTaskMetricsCaptureRollback(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback(ctx)
+	applyMigrationFile(t, ctx, tx, "877_retire_business_tables.down.sql")
 	for _, direction := range []string{"down", "up"} {
 		b, e := os.ReadFile("../../migrations/847_task_metric_capture." + direction + ".sql")
 		if e != nil {
@@ -50,6 +51,7 @@ func TestManualAcceptanceMigrations(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback(ctx)
+	applyMigrationFile(t, ctx, tx, "877_retire_business_tables.down.sql")
 
 	apply := func(name string) {
 		t.Helper()

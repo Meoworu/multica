@@ -250,7 +250,7 @@ func (s *TaskService) TaskResources(ctx context.Context, ws pgtype.UUID, task db
 	}
 	if len(cycle.Checkout) > 0 && !task.IsLeaderTask {
 		var checkout protocol.WorkflowCheckout
-		if cycle.ClosedAt.Valid || json.Unmarshal(cycle.Checkout, &checkout) != nil || checkout.Branch == "" {
+		if cycle.ClosedAt.Valid || json.Unmarshal(cycle.Checkout, &checkout) != nil {
 			return result, ErrResourceScope
 		}
 		checkout.Cycle = cycle.ID.String()
@@ -505,7 +505,7 @@ func verifyAssignmentWorkflow(ctx context.Context, tx pgx.Tx, ws, project pgtype
 // The optional checkout is part of the same transaction as issue creation.
 // Reopening starts a new cycle without inheriting a previous checkout.
 func bindIssueCheckout(ctx context.Context, tx pgx.Tx, issue db.Issue, checkout protocol.WorkflowCheckout) error {
-	if !issue.ProjectID.Valid || checkout.Project != issue.ProjectID.String() || checkout.Branch == "" || checkout.Device == "" {
+	if !issue.ProjectID.Valid || checkout.Project != issue.ProjectID.String() || checkout.Device == "" {
 		return ErrResourceAccess
 	}
 	raw, err := json.Marshal(checkout)
