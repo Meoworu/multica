@@ -430,7 +430,12 @@ export function ManualCreatePanel({
     start_date: manualFields.includes("start_date") || startDate !== null || startDatePickerOpen,
   };
 
-  const checkout = useCheckoutFields(wsId, anchorCommentId ? undefined : projectId);
+  const checkout = useCheckoutFields(wsId, anchorCommentId ? undefined : projectId, (previous, next) => {
+    if (!titleRef.current.trim() || titleRef.current === previous) {
+      setTitleSeed(next);
+      updateTitle(next);
+    }
+  });
   const createIssueMutation = useCreateIssue();
   const createCommentSubIssueMutation = useCreateCommentSubIssue();
   const updateIssueMutation = useUpdateIssue();
@@ -512,6 +517,7 @@ export function ManualCreatePanel({
     uploadGate: gate,
     normalize: () => titleRef.current.trim(),
     onSubmit: async (): Promise<boolean> => {
+      if (!checkout.ready) return false;
       setUnavailablePropertyRemoved(false);
       // Flush the description editor's pending debounce into the store BEFORE
       // snapshotting, so a late flush of pre-submit typing cannot masquerade
@@ -527,7 +533,7 @@ export function ManualCreatePanel({
           ? pendingPick
           : undefined;
       try {
-      const description = descEditorRef.current?.getMarkdown()?.trim() || undefined;
+      const description = checkout.description(descEditorRef.current?.getMarkdown()?.trim() || undefined);
       const activeAttachmentIds = draftAttachments
         .filter((a) => contentReferencesAttachment(description ?? "", a))
         .map((a) => a.id);
@@ -848,6 +854,10 @@ export function ManualCreatePanel({
   // there).
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
+    if (!checkout.ready) {
+      checkout.pmoRef.current?.focus();
+      return;
+    }
     if (!titleRef.current.trim()) {
       titleEditorRef.current?.focus();
       return;
@@ -917,7 +927,7 @@ export function ManualCreatePanel({
         ? "uploading"
         : anchorCommentId && !sourcePreview
           ? "source_unavailable"
-          : !hasTitle
+          : !hasTitle || !checkout.ready
             ? "missing_title"
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
@@ -1565,7 +1575,7 @@ export function ManualCreatePanel({
                         button focusable and hoverable, so it can anchor its own
                         tooltip. */}
                     <TooltipTrigger render={createButton} />
-                    <TooltipContent side="top">{t(($) => $.create_issue.title_required)}</TooltipContent>
+                    <TooltipContent side="top">{checkout.ready ? t(($) => $.create_issue.title_required) : `${tIssues($ => $.checkout_pmo)} *`}</TooltipContent>
                   </Tooltip>
                 ) : (
                   createButton

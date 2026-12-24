@@ -1,5 +1,7 @@
 {
   "checkout_directory": "项目目录",
+  "checkout_pmo": "PMO",
+  "technical_document": "技术文档（选填）",
   "checkout_branch": "分支（选填）",
   "web": {
     "open_in_desktop": "在桌面端打开"

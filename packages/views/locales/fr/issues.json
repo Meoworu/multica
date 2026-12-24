@@ -1,5 +1,7 @@
 {
   "checkout_directory": "Dossier du projet",
+  "checkout_pmo": "PMO",
+  "technical_document": "Document technique (facultatif)",
   "checkout_branch": "Branche (facultatif)",
   "web": {
     "open_in_desktop": "Ouvrir dans l’application de bureau"

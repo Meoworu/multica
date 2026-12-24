@@ -696,11 +696,15 @@ describe("AgentCreatePanel", () => {
       mockProjectsQuery.data = [{ id: "proj-1", title: "Web", icon: null }];
       const user = userEvent.setup();
       renderPanel({ onClose:vi.fn(), data:{project_id:"proj-1"}, isExpanded:false, setIsExpanded:vi.fn() });
-      expect(screen.queryByLabelText("PMO")).toBeNull();
+      await user.type(screen.getByLabelText("PMO"), "FD-123456");
+      expect(screen.getByLabelText(/Branch/)).toHaveValue("FD-123456");
+      await user.type(screen.getByLabelText(/Technical document/), "https://example.test/doc");
       await user.type(screen.getByPlaceholderText(/Tell the agent/), "Implement booking");
+      await user.clear(screen.getByLabelText(/Branch/));
       await user.type(screen.getByLabelText(/Branch/), "feature/booking");
       await user.click(screen.getByRole("button",{name:/^Create$/i}));
       await waitFor(()=>expect(mockQuickCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: expect.stringContaining("PMO: FD-123456"),
         project_id:"proj-1", agent_id:"agent-1", checkout:{resource_id:"dir",branch:"feature/booking"},
       })));
     } finally { vi.unstubAllGlobals(); }

@@ -1,5 +1,7 @@
 {
   "checkout_directory": "專案目錄",
+  "checkout_pmo": "PMO",
+  "technical_document": "技術文件（選填）",
   "checkout_branch": "分支（選填）",
   "web": {
     "open_in_desktop": "在桌面版開啟"

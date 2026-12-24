@@ -511,7 +511,7 @@ export function AgentCreatePanel({
     onSubmit: async (md): Promise<boolean> => {
       // The button already disables on !actor / versionBlocked, but the
       // ⌘+Enter path bypasses it — re-guard here and keep the draft in place.
-      if (((!actor || versionBlocked)) || (anchorCommentId && !sourcePreview)) return false;
+      if (!checkout.ready || (!actor || versionBlocked) || (anchorCommentId && !sourcePreview)) return false;
       if (
         selectedRuntime?.provider === "qoder_cloud" &&
         pendingAttachments.some((a) => contentReferencesAttachment(md, a))
@@ -537,7 +537,7 @@ export function AgentCreatePanel({
               ...(actor.type === "agent"
                 ? { agent_id: actor.id }
                 : { squad_id: actor.id }),
-              prompt: md,
+              prompt: checkout.prompt(md),
               project_id: projectId ?? undefined,
               ...(priority !== "none" ? { priority } : {}),
               ...(dueDate ? { due_date: dueDate } : {}),
@@ -550,7 +550,7 @@ export function AgentCreatePanel({
             ...(actor.type === "agent"
               ? { agent_id: actor.id }
               : { squad_id: actor.id }),
-            prompt: md,
+            prompt: checkout.prompt(md),
             project_id: projectId ?? undefined,
             ...(priority !== "none" ? { priority } : {}),
             ...(dueDate ? { due_date: dueDate } : {}),
@@ -670,7 +670,7 @@ export function AgentCreatePanel({
     void composer.submit();
   };
   const submitting = composer.submitting;
-  const canCreate = (!!actor && !versionBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview));
+  const canCreate = checkout.ready && (!!actor && !versionBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview));
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canCreate ? submit : undefined,

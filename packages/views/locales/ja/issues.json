@@ -1,5 +1,7 @@
 {
   "checkout_directory": "プロジェクトディレクトリ",
+  "checkout_pmo": "PMO",
+  "technical_document": "技術文書（任意）",
   "checkout_branch": "ブランチ（任意）",
   "web": {
     "open_in_desktop": "デスクトップで開く"

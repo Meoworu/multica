@@ -1,5 +1,7 @@
 {
   "checkout_directory": "Папка проекта",
+  "checkout_pmo": "PMO",
+  "technical_document": "Технический документ (необязательно)",
   "checkout_branch": "Ветка (необязательно)",
   "web": {
     "open_in_desktop": "Открыть в приложении"

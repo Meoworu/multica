@@ -148,6 +148,20 @@ func prepareCheckout(ctx context.Context, root, tree, name, expected, baseBranch
 			return "", e
 		}
 		if start == "" {
+			if baseBranch == "" {
+				// local_directory has no baseline setting. Resolve the remote's
+				// advertised default, never the user's current working branch.
+				out, err := git("ls-remote", "--symref", remote, "HEAD")
+				if err != nil {
+					return "", errors.New("remote_unavailable")
+				}
+				line, _, _ := strings.Cut(out, "\n")
+				ref, target, _ := strings.Cut(line, "\t")
+				if target != "HEAD" || !strings.HasPrefix(ref, "ref: refs/heads/") {
+					return "", errBranch
+				}
+				baseBranch = strings.TrimPrefix(ref, "ref: refs/heads/")
+			}
 			if baseBranch == "" || strings.HasPrefix(baseBranch, "-") || strings.HasPrefix(baseBranch, "refs/") {
 				return "", errBranch
 			}

@@ -32,6 +32,9 @@ import { normalizeStoredUploads, type DraftUpload } from "../../drafts/draft-upl
 // one-time assist-init the panels perform when the target slot is still empty.
 
 export interface IssueCreateShared {
+  pmo?: string;
+  branch?: string;
+  technicalDocument?: string;
   projectId?: string;
   priority: IssuePriority;
   dueDate: string | null;
@@ -203,6 +206,7 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
 function hasDraftContent(draft: IssueCreateDraft): boolean {
   const { manual, agent, shared } = draft;
   return !!(
+    shared.pmo || shared.branch || shared.technicalDocument ||
     manual.title ||
     manual.description ||
     agent.prompt ||

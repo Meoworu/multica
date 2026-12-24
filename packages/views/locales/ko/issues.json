@@ -1,5 +1,7 @@
 {
   "checkout_directory": "프로젝트 디렉터리",
+  "checkout_pmo": "PMO",
+  "technical_document": "기술 문서(선택 사항)",
   "checkout_branch": "브랜치(선택 사항)",
   "web": {
     "open_in_desktop": "데스크톱에서 열기"

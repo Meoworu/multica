@@ -146,12 +146,46 @@ func TestWorkflowLargePatch(t *testing.T) {
 	}
 }
 
+func TestWorkflowCheckoutNewBranch(t *testing.T) {
+	root, remote := workflowTestRepo(t)
+	ctx := t.Context()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := checkoutGit(ctx, dir, nil, args...)
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return out
+	}
+	base := git(root, "rev-parse", "HEAD")
+	git(remote, "branch", "release/team")
+	git(remote, "symbolic-ref", "HEAD", "refs/heads/release/team")
+	git(root, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "local only")
+	d := Daemon{cfg: Config{DaemonID: "device", LocalControl: true, LocalStateDir: t.TempDir()}}
+	ref := localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "in_place"}
+	raw, _ := json.Marshal(ref)
+	task := Task{IssueID: "issue", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "dir", ResourceType: localDirectoryResourceType, ResourceRef: raw}}, Checkout: &protocol.WorkflowCheckout{Branch: "feature", Cycle: "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7", Project: "project", Resource: "dir", Device: "device"}}
+	a, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(remote, "symbolic-ref", "HEAD", "refs/heads/missing")
+	if _, err := d.openTaskCheckout(ctx, task, a); err == nil {
+		t.Fatal("accepted missing remote baseline")
+	}
+	git(remote, "symbolic-ref", "HEAD", "refs/heads/release/team")
+	w, err := d.openTaskCheckout(ctx, task, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.BaseSHA != base || git(root, "rev-parse", "HEAD") != base || git(root, "branch", "--show-current") != "feature" {
+		t.Fatal("wrong checkout")
+	}
+}
+
 func TestWorkflowCheckoutClaim(t *testing.T) {
 	root, _ := workflowTestRepo(t)
 	ctx := t.Context()
-	if _, err := checkoutGit(ctx, root, nil, "branch", "feature"); err != nil {
-		t.Fatal(err)
-	}
 	d := Daemon{cfg: Config{DaemonID: "device", LocalControl: true, LocalStateDir: t.TempDir()}}
 	ref := localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "in_place"}
 	raw, _ := json.Marshal(ref)
@@ -216,5 +250,10 @@ func TestWorkflowPlainDirectory(t *testing.T) {
 	w, err := d.openTaskCheckout(t.Context(), task, a)
 	if err != nil || w == nil || w.Tree != root || w.Branch != "" {
 		t.Fatalf("plain folder: %v %v", w, err)
+	}
+	task.Checkout.Branch = "new-feature"
+	w, err = d.openTaskCheckout(t.Context(), task, a)
+	if err != nil || w == nil || w.Tree != root || w.Branch != "" {
+		t.Fatalf("plain folder with default branch: %v %v", w, err)
 	}
 }

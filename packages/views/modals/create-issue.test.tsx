@@ -946,16 +946,38 @@ describe("CreateIssueModal", () => {
     expect(mockRecordAssigneePick).toHaveBeenCalledWith("agent", "bot");
   });
 
+  it("requires a local PMO without a project and defaults the title and branch", async () => {
+    vi.stubGlobal("desktopAPI", { resourceSubscription: vi.fn() });
+    try {
+      const user = userEvent.setup();
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      const submit = screen.getByRole("button", { name: "Create issue" });
+      await user.type(screen.getByLabelText("PMO"), "   ");
+      expect(submit).toHaveAttribute("aria-disabled", "true");
+      await user.type(screen.getByLabelText("PMO"), "TASK-42");
+      expect(screen.getByLabelText(/Branch/)).toHaveValue("TASK-42");
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        title: "TASK-42", description: "PMO: TASK-42  \n分支: TASK-42",
+      })));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("saves the explicit development branch with the issue", async () => {
     vi.stubGlobal("desktopAPI", { resourceSubscription: vi.fn() });
     try {
       const user = userEvent.setup();
       renderModal(<CreateIssueModal data={{project_id:"proj-1"}} onClose={vi.fn()} />);
       await user.type(screen.getByPlaceholderText("Issue title"),"Booking");
-      expect(screen.queryByLabelText("PMO")).toBeNull();
+      expect(screen.getByRole("button", { name: "Create issue" })).toHaveAttribute("aria-disabled", "true");
+      await user.type(screen.getByLabelText("PMO"), "FD-123456");
+      expect(screen.getByLabelText(/Branch/)).toHaveValue("FD-123456");
+      await user.type(screen.getByLabelText(/Technical document/), "https://example.test/doc");
+      await user.clear(screen.getByLabelText(/Branch/));
       await user.type(await screen.findByLabelText(/Branch/),"feature/booking");
       await user.click(screen.getByRole("button",{name:"Create issue"}));
       await waitFor(()=>expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        title: "Booking", description: expect.stringContaining("技术文档: https://example.test/doc"),
         checkout:{resource_id:"dir",branch:"feature/booking"},
       })));
     } finally { vi.unstubAllGlobals(); }

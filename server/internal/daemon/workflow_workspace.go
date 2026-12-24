@@ -56,35 +56,36 @@ func (d *Daemon) openTaskCheckout(ctx context.Context, task Task, a *localDirect
 		if json.Unmarshal(r.ResourceRef, &ref) != nil || ref.DaemonID != c.Device || ref.LocalPath != a.Ref.LocalPath || ref.ExecutionMode != a.Ref.ExecutionMode {
 			return nil, errOwnership
 		}
-		if c.Branch == "" {
-			if !checkoutUUID.MatchString(c.Cycle) || !cleanCheckoutPath(a.RealPath) {
-				return nil, errOwnership
-			}
-			var saved managedBinding
-			file := filepath.Join(d.cfg.LocalStateDir, "workflow", c.Cycle, "binding.json")
-			if _, err := os.Lstat(file); !os.IsNotExist(err) {
-				state, err := filepath.EvalSymlinks(d.cfg.LocalStateDir)
-				if err != nil || readCheckoutFile(filepath.Join(state, "workflow", c.Cycle, "binding.json"), &saved) != nil || saved.Identity.Branch == "" {
-					return nil, errOwnership
-				}
-				copy := *c
-				copy.Branch = saved.Identity.Branch
-				c = &copy
-			} else {
-				// A subdirectory or broken repository must never be treated as a plain folder.
-				for dir := a.RealPath; ; dir = filepath.Dir(dir) {
-					if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
+		if !checkoutUUID.MatchString(c.Cycle) || !cleanCheckoutPath(a.RealPath) {
+			return nil, errOwnership
+		}
+		file := filepath.Join(d.cfg.LocalStateDir, "workflow", c.Cycle, "binding.json")
+		if _, err := os.Lstat(file); os.IsNotExist(err) {
+			// The form supplies a default branch even for plain folders.
+			// Never downgrade an existing binding or a broken Git root.
+			for dir := a.RealPath; ; dir = filepath.Dir(dir) {
+				if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
+					if c.Branch == "" {
 						return nil, nil
 					}
-					if filepath.Dir(dir) == dir {
-						break
+					break
+				}
+				if filepath.Dir(dir) == dir {
+					if _, err := checkoutGit(ctx, a.RealPath, nil, "rev-parse", "--git-dir"); err == nil {
+						return nil, errOwnership
 					}
+					return &checkoutWorkspace{checkoutIdentity: checkoutIdentity{Tree: a.RealPath}}, nil
 				}
-				if _, err := checkoutGit(ctx, a.RealPath, nil, "rev-parse", "--git-dir"); err == nil {
-					return nil, errOwnership
-				}
-				return &checkoutWorkspace{checkoutIdentity: checkoutIdentity{Tree: a.RealPath}}, nil
 			}
+		} else if c.Branch == "" {
+			var saved managedBinding
+			state, err := filepath.EvalSymlinks(d.cfg.LocalStateDir)
+			if err != nil || readCheckoutFile(filepath.Join(state, "workflow", c.Cycle, "binding.json"), &saved) != nil || saved.Identity.Branch == "" {
+				return nil, errOwnership
+			}
+			copy := *c
+			copy.Branch = saved.Identity.Branch
+			c = &copy
 		}
 		return prepareWorkflowWorkspace(ctx, d.cfg.LocalStateDir, a, workflowCheckout{Project: c.Project, Issue: task.IssueID, Cycle: c.Cycle, Device: c.Device, Resource: c.Resource, Branch: c.Branch, Write: true})
 	}
