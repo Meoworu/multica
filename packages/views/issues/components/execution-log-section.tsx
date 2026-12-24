@@ -279,7 +279,7 @@ export function ActiveTaskRow({
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
-  const label = useStatusLabel(task.status, task);
+  const label = useStatusLabel(task.status);
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry
@@ -451,7 +451,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
   const timeAgo = useTimeAgo();
-  const label = useStatusLabel(task.status, task);
+  const label = useStatusLabel(task.status);
   const trigger = useTriggerText(task);
   const time = task.completed_at ? timeAgo(task.completed_at) : "—";
   // A failed run always explains itself. A cancelled one only when the SERVER
@@ -512,7 +512,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
           )}
           <TaskCommentCoverage task={task} />
           <RowStatus title={statusTitle} wrap={!!usage?.credits.size}>
-            <TaskStatusIcon status={task.status} task={task} />
+            <TaskStatusIcon status={task.status} />
             <span className="sr-only">{[label, time].filter(Boolean).join(" · ")}</span>
             {usage ? (
               <span className="tabular-nums">{formatSpend(usage)}</span>

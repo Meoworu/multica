@@ -3,7 +3,7 @@ import type { BuiltInIssueStatus, IssueStatusCategory } from "../../types";
 // These three are keyed on CATEGORY, not on status key. A workspace can define
 // any number of custom statuses, but every one belongs to exactly one of the
 // four lifecycle categories below. Concrete built-in status keys remain a
-// separate nine-value compatibility surface. (MUL-6243, MUL-7240)
+// separate seven-value compatibility surface. (MUL-6243, MUL-7240)
 
 export const STATUS_ORDER: IssueStatusCategory[] = [
   "unstarted",
@@ -14,7 +14,7 @@ export const STATUS_ORDER: IssueStatusCategory[] = [
 
 export const ALL_STATUSES: IssueStatusCategory[] = [...STATUS_ORDER];
 
-/** API boundary: accept the installed nine-value and interim five-value enums. */
+/** API boundary: accept the installed seven-value and interim five-value enums. */
 export function normalizeIssueStatusCategory(value: string): IssueStatusCategory | null {
   if (value === "completed") return "done";
   if (value === "canceled") return "closed";
@@ -27,8 +27,6 @@ export const BUILT_IN_STATUS_ORDER: BuiltInIssueStatus[] = [
   "todo",
   "in_progress",
   "in_review",
-  "awaiting_confirmation",
-  "pending_self_test",
   "blocked",
   "done",
   "cancelled",
@@ -39,8 +37,6 @@ export const BUILT_IN_STATUS_CATEGORY: Record<BuiltInIssueStatus, IssueStatusCat
   todo: "unstarted",
   in_progress: "started",
   in_review: "started",
-  awaiting_confirmation: "started",
-  pending_self_test: "started",
   blocked: "started",
   done: "done",
   cancelled: "closed",
@@ -51,8 +47,6 @@ export const BUILT_IN_STATUS_LABEL: Record<BuiltInIssueStatus, string> = {
   todo: "Todo",
   in_progress: "In Progress",
   in_review: "In Review",
-  awaiting_confirmation: "Awaiting confirmation",
-  pending_self_test: "Pending self-test",
   blocked: "Blocked",
   done: "Done",
   cancelled: "Cancelled",

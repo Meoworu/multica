@@ -891,7 +891,7 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
     if (!Array.isArray(value)) return fallback;
     const aliases: Record<string, string[]> = {
       unstarted: ["backlog", "todo"],
-      started: ["in_progress", "in_review", "awaiting_confirmation", "pending_self_test", "blocked"],
+      started: ["in_progress", "in_review", "blocked"],
       completed: ["done"],
       closed: ["cancelled"],
       canceled: ["cancelled"],

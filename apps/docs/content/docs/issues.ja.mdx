@@ -60,7 +60,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 
 ## ステータス
 
-どのワークスペースにも 9 つの組み込みステータスが用意されており、4 つのライフサイクルカテゴリに分類されます。
+どのワークスペースにも 7 つの組み込みステータスが用意されており、4 つのライフサイクルカテゴリに分類されます。
 
 <Tabs items={["カテゴリ別", "ステータス別"]}>
 <Tab value="カテゴリ別" id="status-categories">
@@ -68,7 +68,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | カテゴリ | 組み込みステータス | 意味 |
 |---|---|---|
 | `unstarted` | `backlog`、`todo` | まだ始まっていない作業。計画済みでも保留中でも同じです。 |
-| `started` | `in_progress`、`in_review`、`awaiting_confirmation`、`pending_self_test`、`blocked` | 着手済み、確認待ち、または今は先に進めない状態。 |
+| `started` | `in_progress`、`in_review`、`blocked` | 着手済み、確認待ち、または今は先に進めない状態。 |
 | `done` | `done` | 無事に完了した終了状態。 |
 | `closed` | `cancelled` | もう追いかけない終了状態で、成功による完了ではありません。 |
 
@@ -83,8 +83,6 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 | `todo` | 内容が固まり、開始を待っている。 |
 | `in_progress` | 作業中。 |
 | `in_review` | 結果が出て、確認待ち。 |
-| `awaiting_confirmation` | 確認待ち |
-| `pending_self_test` | 手動テスト待ち |
 | `done` | 完了。 |
 | `blocked` | 今は先に進めない。 |
 | `cancelled` | 中止したが、記録は残す。 |
@@ -240,8 +238,6 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 ## 課題内で質問に回答する
 
 ローカル版では、未回答の質問を開き、コメント欄のカードで回答を送信します。通常のコメントで選択は確定しません。回答が保存され、前の実行が終了処理中なら、次の実行をお待ちください。失敗した手順は同じカードから再試行できます。
-
-レビュー後は手動検収を開始または延期するか、UI テストを明示的に依頼できます。UI レポートの対象は選択したケースのみです。ローカルコミットには手動検収での明示的な承認が必要です。
 
 ## 次のステップ
 

@@ -1,4 +1,3 @@
-import { parseConfirmationHistory, parseDemandEntry, parseDemand, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -2070,31 +2069,6 @@ export class ApiClient {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
   }
 
-  async issueDemandEntry(workspaceId: string, issueId: string, squadId: string) {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${encodeURIComponent(issueId)}/demand/entry`,
-      { headers: workspaceHeader({ workspaceId }) },
-    );
-    return parseDemandEntry(raw, squadId);
-  }
-
-  async confirmationHistory(workspaceId:string,issueId:string,before=0) {
-    return parseConfirmationHistory(await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/history${before?"?before="+before:""}`,{headers:workspaceHeader({workspaceId})}))
-  }
-  async confirmationAccess(workspaceId:string,issueId:string,reason:string,id:string) {
-    await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/access-event`,{method:"POST",headers:workspaceHeader({workspaceId}),body:JSON.stringify({reason,id})})
-  }
-  async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${encodeURIComponent(issueId)}/demand${change ? "/" + change.op : ""}`,
-      {
-        headers: {...workspaceHeader({ workspaceId }), "X-Multica-Interaction":"frontend_interaction_v1"},
-        ...(change ? { method: "POST", body: JSON.stringify(change.input) } : {}),
-      },
-    );
-    return parseDemand(raw, workspaceId, issueId);
-  }
-
   async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {
     const raw = await this.fetch<unknown>(
       `/api/issues/${encodeURIComponent(id)}`,
@@ -2148,6 +2122,7 @@ export class ApiClient {
   }
 
   async quickCreateIssue(data: {
+    checkout?: { resource_id: string; branch: string };
     agent_id?: string;
     squad_id?: string;
     prompt: string;

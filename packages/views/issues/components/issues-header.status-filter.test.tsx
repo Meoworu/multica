@@ -142,8 +142,6 @@ describe("IssueFilterMenu status section", () => {
       "Todo",
       "In Progress",
       "In Review",
-      "Awaiting confirmation",
-      "Pending self-test",
       "Blocked",
       "Human Review",
       "Done",

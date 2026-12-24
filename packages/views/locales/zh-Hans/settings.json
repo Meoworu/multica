@@ -114,8 +114,6 @@
       "backlog": "搁置。把任务移到这里不会启动智能体。",
       "todo": "排队中。把任务移到这里会启动指派的智能体。",
       "in_progress": "正在进行。",
-      "awaiting_confirmation": "等待用户确认",
-      "pending_self_test": "等待用户自测",
       "in_review": "已交付，等待人工审核。会结束自动化运行。",
       "blocked": "被外部依赖阻塞。",
       "done": "已完成。",

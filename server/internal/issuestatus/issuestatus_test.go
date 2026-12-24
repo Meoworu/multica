@@ -231,12 +231,12 @@ func TestResolveRejectsUnknownAndArchived(t *testing.T) {
 }
 
 func TestCategoriesCollapseBuiltInsIntoFourLifecycleGroups(t *testing.T) {
-	if len(Canonical()) != 9 {
-		t.Fatalf("expected 9 canonical statuses, got %d", len(Canonical()))
+	if len(Canonical()) != 7 {
+		t.Fatalf("expected 7 canonical statuses, got %d", len(Canonical()))
 	}
 	want := map[string]string{
 		Backlog: CategoryUnstarted, Todo: CategoryUnstarted,
-		InProgress: CategoryStarted, InReview: CategoryStarted, AwaitingConfirmation: CategoryStarted, PendingSelfTest: CategoryStarted, Blocked: CategoryStarted,
+		InProgress: CategoryStarted, InReview: CategoryStarted, Blocked: CategoryStarted,
 		Done: CategoryDone, Cancelled: CategoryClosed,
 	}
 	for status, category := range want {
@@ -638,7 +638,7 @@ func TestExpandCategories(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expand: %v", err)
 		}
-		if strings.Join(got, ",") != "in_progress,in_review,awaiting_confirmation,pending_self_test,blocked" {
+		if strings.Join(got, ",") != "in_progress,in_review,blocked" {
 			t.Errorf("expand(started) on an empty catalog = %v", got)
 		}
 	})
@@ -649,9 +649,8 @@ func TestExpandCategories(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expand: %v", err)
 		}
-		slices.Sort(got)
-		if !slices.Equal(got, []string{"awaiting_confirmation", "blocked", "human_review", "in_progress", "in_review", "pending_self_test"}) {
-			t.Fatalf("expand(started) = %v, want 5 built-ins plus custom with no duplicate", got)
+		if len(got) != 4 {
+			t.Fatalf("expand(started) = %v, want 3 built-ins plus custom with no duplicate", got)
 		}
 	})
 

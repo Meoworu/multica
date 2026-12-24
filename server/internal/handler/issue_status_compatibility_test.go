@@ -13,10 +13,10 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Pin the local status keys independently of the production catalog.
-var localStatusBuckets = []string{
-	"backlog", "todo", "in_progress", "in_review", "awaiting_confirmation",
-	"pending_self_test", "blocked", "done", "cancelled",
+// Pin the built-in status keys independently of the production catalog.
+var builtinStatusBuckets = []string{
+	"backlog", "todo", "in_progress", "in_review",
+	"blocked", "done", "cancelled",
 }
 
 // Historical storage matrices are exercised by TestStatusCategoryContractUpgradePaths.
@@ -28,7 +28,7 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 			suffix := uuid.NewString()[:8]
 			expectedWire := map[string]string{}
 			expectedLifecycle := map[string]string{}
-			for i, builtin := range localStatusBuckets {
+			for i, builtin := range builtinStatusBuckets {
 				category, _ := issuestatus.CategoryForBehavior(builtin)
 				stored := category
 				key := fmt.Sprintf("compat_%s_%d", suffix, i)
@@ -74,7 +74,7 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 					seen := map[string]bool{}
 					for _, cell := range cells {
 						legacy := spec.Kind != "status" && spec.CategoryFormat == ""
-						if legacy && !slices.Contains(localStatusBuckets, cell.Value.Status) {
+						if legacy && !slices.Contains(builtinStatusBuckets, cell.Value.Status) {
 							t.Fatalf("unexpected status bucket %q", cell.Value.Status)
 						}
 						var cursor *string
@@ -121,8 +121,9 @@ func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 					}
 				})
 			}
-			// Each built-in review and acceptance bucket must keep its own card.
-			for _, bucket := range []string{"in_review", "awaiting_confirmation", "pending_self_test"} {
+			// Filtering by the review bucket returns only its card.
+			{
+				const bucket = "in_review"
 				var filtered issueTableGroupsResponse
 				testutil.Call(t, testHandler.ListIssueTableGroups, newRequest(http.MethodPost, "/api/issues/table/groups", issueTableGroupsRequest{
 					Query: query, Group: issueTableGroupSpec{Kind: "compound", Primary: "project", Secondary: "status_category", SecondaryValues: []string{bucket}}, Page: issueTablePageRequest{Limit: 1},
@@ -179,7 +180,7 @@ func TestStatusCompatibilityCatalogWritesAndTenantIsolation(t *testing.T) {
 }
 
 func TestStatusCompatibilityGCAfterContract(t *testing.T) {
-	for _, builtin := range localStatusBuckets {
+	for _, builtin := range builtinStatusBuckets {
 		category, _ := issuestatus.CategoryForBehavior(builtin)
 		for _, stored := range []string{category} {
 			t.Run(builtin+"/"+stored, func(t *testing.T) {

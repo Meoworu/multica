@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -314,7 +313,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, tx, q, params)
+		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
 		if innerErr != nil {
 			return innerErr
 		}
@@ -342,33 +341,14 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 	return current, nil
 }
 
-type confirmationActorKey struct{}
-
-func withConfirmationActor(r *http.Request) *http.Request {
-	if os.Getenv("MULTICA_LOCAL_MODE") != "1" || isMachineCredentialActor(r) || isTaskTokenRequest(r) || middleware.IsPersonalAccessToken(r.Context()) || r.Header.Get("X-Agent-ID") != "" {
-		return r
-	}
-	actor, err := util.ParseUUID(requestUserID(r))
-	if err != nil {
-		return r
-	}
-	return r.WithContext(context.WithValue(r.Context(), confirmationActorKey{}, actor))
-}
-
 // updateIssueStoppingWakeups writes params and, when the write moves the issue
 // into a done/closed status, ends its wakeups with the same queries. Callers
 // run it inside the status write's transaction and broadcast the returned runs
 // after commit.
-func updateIssueStoppingWakeups(ctx context.Context, tx pgx.Tx, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
-	}
-	if issue.Status == issuestatus.Cancelled && os.Getenv("MULTICA_LOCAL_MODE") == "1" {
-		id, _ := ctx.Value(confirmationActorKey{}).(pgtype.UUID)
-		if err := service.CancelIssueConfirmation(ctx, tx, issue, id); err != nil {
-			return db.Issue{}, nil, err
-		}
 	}
 	cancelled, err := service.StopClosedIssueWakeups(ctx, q, issue)
 	if err != nil {
@@ -388,14 +368,6 @@ func (h *Handler) broadcastCancelledWakeups(ctx context.Context, workspaceID pgt
 func writeIssueStatusRaceError(w http.ResponseWriter, err error) bool {
 	if errors.Is(err, service.ErrAssignmentWorkflowChanged) {
 		writeError(w, http.StatusConflict, "workflow assignee changed, reload the issue and retry")
-		return true
-	}
-	if errors.Is(err, service.ErrDemandForbidden) {
-		writeError(w, http.StatusForbidden, "only the initiator can cancel this confirmation")
-		return true
-	}
-	if errors.Is(err, service.ErrDemandConflict) {
-		writeError(w, http.StatusConflict, "confirmation changed")
 		return true
 	}
 	if errors.Is(err, errIssueStatusArchivedRace) {
@@ -3068,14 +3040,15 @@ func (h *Handler) ChildIssueProgress(w http.ResponseWriter, r *http.Request) {
 // keeping the sub-issue intent of the entry point regardless of whether
 // the user submits via manual or agent mode.
 type QuickCreateIssueRequest struct {
-	AgentID       string   `json:"agent_id,omitempty"`
-	SquadID       string   `json:"squad_id,omitempty"`
-	Prompt        string   `json:"prompt"`
-	Priority      string   `json:"priority,omitempty"`
-	DueDate       string   `json:"due_date,omitempty"`
-	ProjectID     string   `json:"project_id,omitempty"`
-	ParentIssueID string   `json:"parent_issue_id,omitempty"`
-	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	Checkout      *checkoutInput `json:"checkout,omitempty"`
+	AgentID       string         `json:"agent_id,omitempty"`
+	SquadID       string         `json:"squad_id,omitempty"`
+	Prompt        string         `json:"prompt"`
+	Priority      string         `json:"priority,omitempty"`
+	DueDate       string         `json:"due_date,omitempty"`
+	ProjectID     string         `json:"project_id,omitempty"`
+	ParentIssueID string         `json:"parent_issue_id,omitempty"`
+	AttachmentIDs []string       `json:"attachment_ids,omitempty"`
 }
 
 // QuickCreateIssueResponse echoes the queued task id so the frontend can
@@ -3294,7 +3267,11 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 		parentIssueUUID = pid
 	}
 
-	task, err := h.TaskService.EnqueueQuickCreateTask(r.Context(), wsUUID, requesterUUID, agentUUID, squadUUID, prompt, priority, dueDate, projectUUID, parentIssueUUID, attachmentIDs)
+	checkout, ok := h.resolveCheckout(w, r, wsUUID, projectUUID, req.Checkout)
+	if !ok {
+		return
+	}
+	task, err := h.TaskService.EnqueueQuickCreateTaskWithCheckout(r.Context(), wsUUID, requesterUUID, agentUUID, squadUUID, prompt, priority, dueDate, projectUUID, parentIssueUUID, attachmentIDs, checkout)
 	if err != nil {
 		if writeIssueBlockerError(w, err) {
 			return
@@ -3417,20 +3394,20 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
-	Development   *protocol.Development `json:"development,omitempty"`
-	BlockedBy     []string              `json:"blocked_by,omitempty"`
-	Title         string                `json:"title"`
-	Description   *string               `json:"description"`
-	Status        string                `json:"status"`
-	Priority      string                `json:"priority"`
-	AssigneeType  *string               `json:"assignee_type"`
-	AssigneeID    *string               `json:"assignee_id"`
-	ParentIssueID *string               `json:"parent_issue_id"`
-	ProjectID     *string               `json:"project_id"`
-	Stage         *int32                `json:"stage,omitempty"`
-	StartDate     *string               `json:"start_date"`
-	DueDate       *string               `json:"due_date"`
-	AttachmentIDs []string              `json:"attachment_ids,omitempty"`
+	Checkout      *checkoutInput `json:"checkout,omitempty"`
+	BlockedBy     []string       `json:"blocked_by,omitempty"`
+	Title         string         `json:"title"`
+	Description   *string        `json:"description"`
+	Status        string         `json:"status"`
+	Priority      string         `json:"priority"`
+	AssigneeType  *string        `json:"assignee_type"`
+	AssigneeID    *string        `json:"assignee_id"`
+	ParentIssueID *string        `json:"parent_issue_id"`
+	ProjectID     *string        `json:"project_id"`
+	Stage         *int32         `json:"stage,omitempty"`
+	StartDate     *string        `json:"start_date"`
+	DueDate       *string        `json:"due_date"`
+	AttachmentIDs []string       `json:"attachment_ids,omitempty"`
 	// LabelIDs are issue-scoped labels to attach to the new issue in the same
 	// transaction as the create. Unknown or non-issue ids are rejected with
 	// 400 (service.ErrIssueLabelNotFound) rather than silently dropped.
@@ -3887,22 +3864,12 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
-	if req.Development != nil {
-		if os.Getenv("MULTICA_LOCAL_MODE") != "1" || creatorType != "member" || isMachineCredentialActor(r) || isTaskTokenRequest(r) || middleware.IsPersonalAccessToken(r.Context()) || r.Header.Get("X-Agent-ID") != "" {
-			demandFailure(w, service.ErrDemandForbidden)
-			return
-		}
-		member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
-		if !ok {
-			return
-		}
-		if member.Role == "guest" || !projectID.Valid {
-			demandFailure(w, service.ErrDemandForbidden)
-			return
-		}
+	checkout, ok := h.resolveCheckout(w, r, wsUUID, projectID, req.Checkout)
+	if !ok {
+		return
 	}
 	createParams := service.IssueCreateParams{
-		Development:            req.Development,
+		Checkout:               checkout,
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -3948,7 +3915,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return map[string]any{"issue": publicBlockerResponse(payload)}
 		},
 	}
-	if req.AssigneeType == nil && req.AssigneeID == nil && workflowProjectID.Valid && req.Development == nil {
+	if req.AssigneeType == nil && req.AssigneeID == nil && workflowProjectID.Valid {
 		createOpts.AssignmentWorkflow = createWorkflow
 	}
 	res, err := h.IssueService.Create(r.Context(), createParams, createOpts)
@@ -4027,9 +3994,6 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	issue := res.Issue
-	if req.Development != nil {
-		h.notifyDevelopment(r, issue)
-	}
 	slog.Info("issue created", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "title", issue.Title, "status", issue.Status, "workspace_id", workspaceID)...)
 
 	resp := issueToResponse(issue, prefix)
@@ -4281,7 +4245,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, tx, qtx, params)
+	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4375,7 +4339,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
-	r = withConfirmationActor(h.withWakeupActor(r))
+	r = h.withWakeupActor(r)
 	id := chi.URLParam(r, "id")
 	prevIssue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
@@ -5227,11 +5191,6 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
-		if _, err := tx.Exec(ctx, `WITH purge_events AS (DELETE FROM confirmation_event WHERE workspace_id=$1 AND issue_id=$2),
- purge_notices AS (DELETE FROM confirmation_notice WHERE workspace_id=$1 AND issue_id=$2)
- DELETE FROM confirmation_decision WHERE workspace_id=$1 AND issue_id=$2`, issue.WorkspaceID, issue.ID); err != nil {
-			return issueDeleteResult{}, err
-		}
 		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
 		}
@@ -5284,7 +5243,7 @@ type BatchUpdateIssuesRequest struct {
 
 func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
-	r = withConfirmationActor(h.withWakeupActor(r))
+	r = h.withWakeupActor(r)
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read request body")

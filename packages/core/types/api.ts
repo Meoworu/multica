@@ -5,7 +5,7 @@ import type { Project, ProjectStatus } from "./project";
 
 // Issue API
 export interface CreateIssueRequest {
-  development?: { pmo: string; branch?: string; tech_doc_url?: string };
+  checkout?: { resource_id: string; branch: string };
  blocked_by?: string[];
   title: string;
   description?: string;

@@ -114,8 +114,6 @@
       "backlog": "擱置。把任務移到這裡不會啟動 AI 代理。",
       "todo": "排隊中。把任務移到這裡會啟動指派的 AI 代理。",
       "in_progress": "正在進行。",
-      "awaiting_confirmation": "Waiting for confirmation",
-      "pending_self_test": "Waiting for manual testing",
       "in_review": "已交付，等待人工審查。會結束自動化執行。",
       "blocked": "被外部依賴阻塞。",
       "done": "已完成。",

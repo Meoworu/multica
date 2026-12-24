@@ -24,7 +24,7 @@ type workflowPatch struct {
 }
 
 func openWorkflowPatch(ctx context.Context, root, base, tree string) (*workflowPatch, error) {
-	if !demandClean(root) || !demandHex.MatchString(base) || !demandHex.MatchString(tree) {
+	if !cleanCheckoutPath(root) || !gitObjectID.MatchString(base) || !gitObjectID.MatchString(tree) {
 		return nil, errCandidate
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -107,7 +107,7 @@ func (p *workflowPatch) transport() (string, error) {
 	return fmt.Sprintf("%s%d bytes, sha256=%x, binary files omitted by Git=%t", localPatchPrefix, p.Size, h.Sum(nil), p.Binary), nil
 }
 
-func (w *demandWorkspace) candidateDiff(ctx context.Context, tree string) (string, error) {
+func (w *checkoutWorkspace) candidateDiff(ctx context.Context, tree string) (string, error) {
 	p, err := openWorkflowPatch(ctx, w.Tree, w.BaseSHA, tree)
 	if err != nil {
 		return "", err
@@ -116,8 +116,8 @@ func (w *demandWorkspace) candidateDiff(ctx context.Context, tree string) (strin
 	return p.transport()
 }
 
-func (w *demandWorkspace) writeReviewDiff(ctx context.Context, tree, diff, path string) error {
-	if !demandClean(filepath.Dir(path)) {
+func (w *checkoutWorkspace) writeReviewDiff(ctx context.Context, tree, diff, path string) error {
+	if !cleanCheckoutPath(filepath.Dir(path)) {
 		return errOwnership
 	}
 	var source io.Reader = strings.NewReader(diff)

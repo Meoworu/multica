@@ -1,8 +1,6 @@
 "use client";
 
-import { useDevelopmentFields } from "./development-fields";
-import { AssigneePicker } from "../issues/components/pickers/assignee-picker";
-import type { IssueAssigneeType } from "@multica/core/types";
+import { useCheckoutFields } from "./checkout-fields";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -506,18 +504,16 @@ export function AgentCreatePanel({
   // refocus an editor that is about to unmount with the dialog.
   const refocusAfterAcceptRef = useRef(false);
 
-  const development = useDevelopmentFields(!!projectId && !anchorCommentId);
-  const [owner, setOwner] = useState<{ type?: IssueAssigneeType; id?: string }>();
-  const selectedOwner = owner ?? actor;
+  const checkout = useCheckoutFields(wsId, anchorCommentId ? undefined : projectId);
   const composer = useComposerSubmit({
     editorRef,
     uploadGate: gate,
     onSubmit: async (md): Promise<boolean> => {
       // The button already disables on !actor / versionBlocked, but the
       // ⌘+Enter path bypasses it — re-guard here and keep the draft in place.
-      if ((!development.input && (!actor || versionBlocked)) || (anchorCommentId && !sourcePreview)) return false;
+      if (((!actor || versionBlocked)) || (anchorCommentId && !sourcePreview)) return false;
       if (
-        !development.input && selectedRuntime?.provider === "qoder_cloud" &&
+        selectedRuntime?.provider === "qoder_cloud" &&
         pendingAttachments.some((a) => contentReferencesAttachment(md, a))
       ) {
         return false;
@@ -532,21 +528,6 @@ export function AgentCreatePanel({
         .map((a) => a.id);
       setError(null);
       try {
-        if (development.input) {
-          await api.createIssue({
-            title: md.trim().split("\n")[0]?.slice(0, 180) || development.input.pmo,
-            description: md,
-            development: development.input,
-            project_id: projectId ?? undefined,
-            assignee_type: selectedOwner?.type,
-            assignee_id: selectedOwner?.id,
-            priority,
-            due_date: dueDate || undefined,
-            parent_issue_id: parentIssueId,
-            attachment_ids: activeAttachmentIds,
-          });
-          return true;
-        }
         if (!actor) return false;
         if (anchorCommentId && sourcePreview) {
           await api.createCommentSubIssue(anchorCommentId, {
@@ -565,6 +546,7 @@ export function AgentCreatePanel({
           });
         } else {
           await api.quickCreateIssue({
+            ...checkout.input,
             ...(actor.type === "agent"
               ? { agent_id: actor.id }
               : { squad_id: actor.id }),
@@ -673,8 +655,7 @@ export function AgentCreatePanel({
         // Stay open for continuous creation — clear the editor so the user can
         // immediately type the next prompt.
         editorRef.current?.clearContent();
-        development.reset();
-        setOwner(undefined);
+        checkout.reset();
         setHasContent(false);
         setSentCount((c) => c + 1);
         setJustSent(true);
@@ -689,7 +670,7 @@ export function AgentCreatePanel({
     void composer.submit();
   };
   const submitting = composer.submitting;
-  const canCreate = !!development.input || (!!actor && !versionBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview));
+  const canCreate = (!!actor && !versionBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview));
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canCreate ? submit : undefined,
@@ -826,10 +807,7 @@ export function AgentCreatePanel({
             quick-create flow with the squad's Operating Protocol layered
             on top, so a squad pick is "ask this squad to file the issue". */}
         <div className="px-5 pt-1 pb-2 shrink-0">
-          {development.input ? (
-            <AssigneePicker assigneeType={selectedOwner?.type ?? null} assigneeId={selectedOwner?.id ?? null}
-              onUpdate={update => setOwner({ type: update.assignee_type ?? undefined, id: update.assignee_id ?? undefined })} />
-          ) : <ActorPicker
+          <ActorPicker
             actor={actor}
             frequentActors={frequentActors}
             visibleAgents={visibleAgents}
@@ -838,11 +816,11 @@ export function AgentCreatePanel({
             selectedSquad={selectedSquad}
             onPick={pickActor}
             t={t}
-          />}
+          />
         </div>
 
-        {development.fields}
-        {!development.input && selectedAgent && versionBlocked && (
+        {checkout.fields}
+        {selectedAgent && versionBlocked && (
           <div className="mx-5 mb-2 shrink-0 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
             {versionCheck.state === "missing"
               ? t(($) => $.create_issue.agent.version_missing, { min: versionCheck.min })
@@ -853,7 +831,7 @@ export function AgentCreatePanel({
           </div>
         )}
 
-        {!development.input && selectedAgent && qoderAttachmentBlocked && (
+        {selectedAgent && qoderAttachmentBlocked && (
           <div className="mx-5 mb-2 shrink-0 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
             {t(($) => $.create_issue.agent.qoder_attachments_unsupported)}
           </div>

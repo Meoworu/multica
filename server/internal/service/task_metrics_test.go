@@ -48,23 +48,7 @@ func TestTaskMetricsLifecycle(t *testing.T) {
 		}
 		return rows
 	}
-	exec("SAVEPOINT self_test")
-	exec(`INSERT INTO demand_workspace(workspace_id,project_id,issue_id,actor_id,resource_id,daemon_id,subscription_id,pmo,branch,owner)
-VALUES($1,$2,$3,$4,gen_random_uuid(),'test',gen_random_uuid(),'FD-777','dev','flash')`, ws, project, issueID, actor)
-	exec(`UPDATE task_metric_event SET data=data-'pmo' WHERE issue_id=$1 AND kind='demand'`, issueID)
-	status("awaiting_confirmation")
-	claim(0)
-	status("pending_self_test")
-	status("in_progress")
-	exec("UPDATE issue SET title='later' WHERE id=$1", issueID)
-	status("done")
-	frozen := claim(1)[0]
-	if !strings.Contains(string(frozen.Snapshot), "FD-777") || !strings.Contains(string(frozen.Snapshot), "待自测") || strings.Contains(string(frozen.Snapshot), "later") {
-		t.Fatal(string(frozen.Snapshot))
-	}
-	status("cancelled")
-	claim(0)
-	exec("ROLLBACK TO SAVEPOINT self_test")
+	status("in_review")
 	claim(0)
 	exec("INSERT INTO issue_status(workspace_id,key,name,category,color,position) VALUES($1,'abandoned','Abandoned','closed','#123456',1)", ws)
 	status("done")
@@ -236,16 +220,13 @@ func TestTaskMetricsWorkspaces(t *testing.T) {
 		exec(`INSERT INTO agent_runtime(id,workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES($1,$2,$3,'fixture','local','codex','online','test','{}',now(),'private',$4)`, runtime, ws, util.UUIDToString(runtime), actor)
 		agent := dbid.NewV7()
 		exec(`INSERT INTO agent(id,workspace_id,name,description,runtime_mode,runtime_config,runtime_id,visibility,owner_id)VALUES($1,$2,'fixture','','local','{}',$3,'private',$4)`, agent, ws, runtime, actor)
-		for n := 1; n <= 6; n++ {
+		for n := 1; n <= 5; n++ {
 			id := dbid.NewV7()
 			p := project
 			if n == 5 {
 				p = other
 			}
 			exec(`INSERT INTO issue(id,workspace_id,project_id,title,status,priority,creator_id,creator_type,number,position) VALUES($1,$2,$3,'same','in_progress','none',$4,'member',$5,1)`, id, ws, p, actor, n)
-			if n == 6 {
-				exec(`INSERT INTO demand_workspace(workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,pmo,branch,owner,preview) VALUES ($1,$2,$3,$4,gen_random_uuid(),'fixture',gen_random_uuid(),'FD-1','FD-1','flash',true)`, ws, id, p, actor)
-			}
 			for range n - 1 {
 				task := dbid.NewV7()
 				exec(`INSERT INTO agent_task_queue(id,agent_id,runtime_id,issue_id,status,priority,started_at) VALUES($1,$2,$3,$4,'running',0,now()-interval '1 minute')`, task, agent, runtime, id)

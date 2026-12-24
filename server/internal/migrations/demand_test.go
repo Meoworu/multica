@@ -4,11 +4,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-func TestDemandExclusionIsPerIssue(t *testing.T) {
+func TestNativeTaskMetricsMigration(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("requires migrated Postgres")
@@ -24,28 +23,29 @@ func TestDemandExclusionIsPerIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	ws, issue, res := uuid.New(), uuid.New(), uuid.New()
-	insert := func(workspace, original uuid.UUID, branch string, want int64) {
+	check := func(want int) {
 		t.Helper()
-		tag, err := tx.Exec(ctx, `INSERT INTO demand_workspace(workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,pmo,branch,owner)
- VALUES ($1,$2,gen_random_uuid(),gen_random_uuid(),$3,'local',gen_random_uuid(),'FD-1',$4,'flash') ON CONFLICT DO NOTHING`, workspace, original, res, branch)
-		if err != nil || tag.RowsAffected() != want {
-			t.Fatalf("insert %v: %v, want %d", tag, err, want)
+		var n int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_trigger
+			WHERE tgrelid IN ('issue'::regclass, 'demand_workspace'::regclass)
+			AND tgname IN ('metric_demand','capture_general_metric','delete_manual_acceptance')`).Scan(&n)
+		if err != nil || n != want {
+			t.Fatalf("business triggers: got %d, want %d, err %v", n, want, err)
 		}
 	}
-	insert(ws, issue, "FD-1", 1)
-	insert(ws, issue, "FD-2", 0)
-	insert(ws, uuid.New(), "FD-1", 1)
-	insert(ws, uuid.New(), "FD-2", 1)
-	insert(uuid.New(), issue, "FD-1", 1)
-	for _, s := range []string{"blocked", "cancelled_retained", "archived", "released"} {
-		if _, err := tx.Exec(ctx, "UPDATE demand_workspace SET status=$1 WHERE workspace_id=$2 AND issue_id=$3", s, ws, issue); err != nil {
+	check(0)
+	for _, direction := range []string{"down", "up"} {
+		sql, err := os.ReadFile("../../migrations/868_native_task_metrics." + direction + ".sql")
+		if err != nil {
 			t.Fatal(err)
 		}
-		var want int64
-		if s == "released" {
-			want = 1
+		if _, err = tx.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
 		}
-		insert(ws, issue, "FD-3", want)
+		if direction == "down" {
+			check(3)
+		} else {
+			check(0)
+		}
 	}
 }

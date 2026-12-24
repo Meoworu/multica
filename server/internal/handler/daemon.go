@@ -4682,6 +4682,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if os.Getenv("MULTICA_LOCAL_MODE") == "1" && !task.IsLeaderTask && localTargetChanged(task.Context, resp.ProjectResources, runtime.DaemonID.String) {
 		reason = "Local task target changed. Review the project folder and retry."
 	}
+	if checkout := resources.Checkout; checkout != nil {
+		if checkout.Device != runtime.DaemonID.String || checkout.Project != resp.ProjectID || !slices.ContainsFunc(resp.ProjectResources, func(res ProjectResourceData) bool {
+			return res.ResourceType == "local_directory" && res.ID == checkout.Resource
+		}) {
+			reason = "Local checkout no longer matches the project folder. Review the folder and retry."
+		} else {
+			resp.Checkout = checkout
+		}
+	}
 	if reason != "" {
 		slog.Error("task claim: unsafe local target",
 			"task_id", uuidToString(task.ID),
@@ -4763,15 +4772,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
-	demand, demandErr := h.TaskService.ClaimDemand(r.Context(), runtime.WorkspaceID, *task, runtime.DaemonID.String, requestClientCapabilities(r)...)
-	if demandErr != nil {
-		reason := "demand_workspace_unavailable"
-		if errors.Is(demandErr, service.ErrDemandConflict) {
-			reason = demandErr.Error()
-		}
-		return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, reason, taskfailure.ReasonResourceBindingInvalid, "demand_unavailable", http.StatusConflict, reason)
-	}
-	resp.Demand = demand
 	resp.AgentQuestionsEnabled = true
 	return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, nil
 }
@@ -5461,12 +5461,11 @@ func (h *Handler) ReportTaskProgress(w http.ResponseWriter, r *http.Request) {
 
 // CompleteTask marks a running task as completed.
 type TaskCompleteRequest struct {
-	MaterialWait      *protocol.MaterialWait `json:"material_wait,omitempty"`
-	MetricsRepository string                 `json:"metrics_repository,omitempty"`
-	PRURL             string                 `json:"pr_url"`
-	Output            string                 `json:"output"`
-	SessionID         string                 `json:"session_id"` // Claude session ID for future resumption
-	WorkDir           string                 `json:"work_dir"`   // working directory used during execution
+	MetricsRepository string `json:"metrics_repository,omitempty"`
+	PRURL             string `json:"pr_url"`
+	Output            string `json:"output"`
+	SessionID         string `json:"session_id"` // Claude session ID for future resumption
+	WorkDir           string `json:"work_dir"`   // working directory used during execution
 	// DurableWorkDir is the configured project directory that replaces a
 	// disposable task worktree after the daemon confirms the worktree is gone.
 	DurableWorkDir string `json:"durable_work_dir,omitempty"`
@@ -5535,15 +5534,6 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// re-route below feeds req.Output into the failure classifier, and that
 	// classifier must see exactly the text we are going to persist.
 	sanitizeTaskCompleteRequest(&req)
-	req.MaterialWait = nil
-	if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
-		wait, err := h.TaskService.MaterialCompletionWait(r.Context(), parseUUID(workspaceID), parseUUID(taskID))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "cannot read material waiting state")
-			return
-		}
-		req.MaterialWait = wait
-	}
 
 	// GH #6402: a daemon whose backend does not (yet) read the provider's
 	// structured terminal reason reports a context-exhausted run as a clean
@@ -7222,14 +7212,6 @@ func issueTimelineTaskResponse(task AgentTaskResponse) AgentTaskResponse {
 	task.Result = nil
 	if comment, ok := result["comment"].(string); ok {
 		task.Result = map[string]any{"comment": comment}
-	}
-	if wait, ok := result["material_wait"].(map[string]any); ok && task.Status == "completed" && wait["question_id"] == task.ID {
-		projection, _ := task.Result.(map[string]any)
-		if projection == nil {
-			projection = map[string]any{}
-		}
-		projection["material_wait"] = map[string]any{"reason": wait["reason"], "question_id": wait["question_id"], "revision": wait["revision"]}
-		task.Result = projection
 	}
 	return task
 }

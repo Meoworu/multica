@@ -99,8 +99,8 @@ func TestEnsureIsIdempotent(t *testing.T) {
 			systemByKey[e.Key] = e
 		}
 	}
-	if len(systemByKey) != 9 {
-		t.Fatalf("expected exactly 9 built-in rows after double seeding, got %d", len(systemByKey))
+	if len(systemByKey) != 7 {
+		t.Fatalf("expected exactly 7 built-in rows after double seeding, got %d", len(systemByKey))
 	}
 	// Every built-in must be its own category's canonical — the invariant that
 	// makes Effective an identity function on built-in keys.
@@ -129,7 +129,7 @@ func TestCatalogOrderMatchesLifecycleGroups(t *testing.T) {
 			gotSystem = append(gotSystem, e.Key)
 		}
 	}
-	want := []string{"backlog", "todo", "in_progress", "in_review", "awaiting_confirmation", "pending_self_test", "blocked", "done", "cancelled"}
+	want := []string{"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"}
 	for i := range want {
 		if i >= len(gotSystem) || gotSystem[i] != want[i] {
 			t.Fatalf("built-in order = %v, want %v (frontend STATUS_ORDER)", gotSystem, want)
@@ -137,7 +137,7 @@ func TestCatalogOrderMatchesLifecycleGroups(t *testing.T) {
 	}
 }
 
-func TestListIssueStatusesPreservesBuiltInCategories(t *testing.T) {
+func TestListIssueStatusesPreservesLegacyWireCategories(t *testing.T) {
 	seedTestCatalog(t)
 	rec := httptest.NewRecorder()
 	testHandler.ListIssueStatuses(rec, newRequest(http.MethodGet, "/api/issue-statuses", nil))
@@ -152,22 +152,28 @@ func TestListIssueStatusesPreservesBuiltInCategories(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !slices.Equal(resp.Categories, localStatusBuckets) {
-		t.Fatalf("categories = %v, want %v", resp.Categories, localStatusBuckets)
+	wantCategories := issuestatus.Canonical()
+	if !slices.Equal(resp.Categories, wantCategories) {
+		t.Fatalf("categories = %v, want %v", resp.Categories, wantCategories)
 	}
 
-	gotSystemCategories := make(map[string]string, len(localStatusBuckets))
+	wantSystemCategories := map[string]string{
+		"backlog": "backlog", "todo": "todo",
+		"in_progress": "in_progress", "in_review": "in_review", "blocked": "blocked",
+		"done": "done", "cancelled": "cancelled",
+	}
+	gotSystemCategories := make(map[string]string, len(wantSystemCategories))
 	for _, status := range resp.Statuses {
 		if status.IsSystem {
 			gotSystemCategories[status.Key] = status.Category
 		}
 	}
-	if len(gotSystemCategories) != len(localStatusBuckets) {
-		t.Fatalf("system statuses = %v, want %d built-ins", gotSystemCategories, len(localStatusBuckets))
+	if len(gotSystemCategories) != len(wantSystemCategories) {
+		t.Fatalf("system statuses = %v, want exactly seven", gotSystemCategories)
 	}
-	for _, key := range localStatusBuckets {
-		if got := gotSystemCategories[key]; got != key {
-			t.Errorf("status %q category = %q, want %q", key, got, key)
+	for key, want := range wantSystemCategories {
+		if got := gotSystemCategories[key]; got != want {
+			t.Errorf("status %q category = %q, want %q", key, got, want)
 		}
 	}
 }
@@ -205,8 +211,8 @@ func TestUnseededWorkspaceStillAcceptsBuiltInStatuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ActiveKeys: %v", err)
 	}
-	if len(keys) != 9 {
-		t.Errorf("ActiveKeys on an unseeded workspace = %v, want the 9 built-ins", keys)
+	if len(keys) != 7 {
+		t.Errorf("ActiveKeys on an unseeded workspace = %v, want the 7 built-ins", keys)
 	}
 }
 

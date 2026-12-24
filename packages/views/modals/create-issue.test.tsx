@@ -363,6 +363,7 @@ vi.mock("@multica/core/api", async () => {
       createCommentSubIssue: mockCreateCommentSubIssue,
       listProperties: mockListProperties,
       listProjects: mockListProjects,
+      listProjectResources: async () => ({ resources: [{ id: "dir", resource_type: "local_directory", resource_ref: {local_path: "/workspace"} }] }),
       setIssueProperty: mockSetIssueProperty,
       uploadFile: mockApiUploadFile,
     },
@@ -951,11 +952,11 @@ describe("CreateIssueModal", () => {
       const user = userEvent.setup();
       renderModal(<CreateIssueModal data={{project_id:"proj-1"}} onClose={vi.fn()} />);
       await user.type(screen.getByPlaceholderText("Issue title"),"Booking");
-      await user.type(screen.getByLabelText("PMO"),"FD-447631");
-      await user.type(screen.getByLabelText(/Branch/),"feature/booking");
+      expect(screen.queryByLabelText("PMO")).toBeNull();
+      await user.type(await screen.findByLabelText(/Branch/),"feature/booking");
       await user.click(screen.getByRole("button",{name:"Create issue"}));
       await waitFor(()=>expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
-        development:{pmo:"FD-447631",branch:"feature/booking"},
+        checkout:{resource_id:"dir",branch:"feature/booking"},
       })));
     } finally { vi.unstubAllGlobals(); }
   });
@@ -2544,10 +2545,4 @@ describe("CreateIssueModal", () => {
       expect(create.className).toContain("justify-self-end");
     });
   });
-});
-
-import { developmentInput } from "./development-fields";
-it("only creates development input from explicit fields", () => {
-  expect(developmentInput("", "")).toBeUndefined();
-  expect(developmentInput("FD-447631", "feature/booking")).toEqual({pmo:"FD-447631",branch:"feature/booking"});
 });

@@ -47,7 +47,7 @@ function entry(overrides: Partial<IssueStatusEntry>): IssueStatusEntry {
 }
 
 const BUILT_INS: IssueStatusEntry[] = (
-  ["backlog", "todo", "in_progress", "in_review", "awaiting_confirmation", "pending_self_test", "done", "blocked", "cancelled"] as const
+  ["backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"] as const
 ).map((key) =>
   entry({
     id: key,
@@ -62,9 +62,9 @@ const BUILT_INS: IssueStatusEntry[] = (
 );
 
 describe("useStatusOptions", () => {
-  // A cold render must offer all built-in statuses, or the picker
+  // A cold render must offer the same 7 statuses it always did, or the picker
   // opens empty on first paint and on any workspace whose catalog fetch failed.
-  it("offers the 9 built-ins when the catalog has not loaded", () => {
+  it("offers the 7 built-ins when the catalog has not loaded", () => {
     catalogEntries = undefined;
     const { result } = renderHook(() => useStatusOptions("workspace-1"));
 
@@ -73,8 +73,6 @@ describe("useStatusOptions", () => {
       "todo",
       "in_progress",
       "in_review",
-      "awaiting_confirmation",
-      "pending_self_test",
       "blocked",
       "done",
       "cancelled",
@@ -93,8 +91,6 @@ describe("useStatusOptions", () => {
       "todo",
       "in_progress",
       "in_review",
-      "awaiting_confirmation",
-      "pending_self_test",
       "blocked",
       "qa",
       "done",

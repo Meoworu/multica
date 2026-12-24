@@ -218,7 +218,6 @@ func daemonHTTPClientCapabilities() string {
 
 func daemonCommonCapabilities() []string {
 	return []string{
-		protocol.PreparedAgentCapability, protocol.InteractionCapability, protocol.MaterialsCapability, protocol.ConfirmationCapability,
 		protocol.DaemonCapabilityForceRecheckV1,
 		protocol.DaemonCapabilitySkillBundlesV1,
 		protocol.DaemonCapabilityResourceSnapshotsV1,

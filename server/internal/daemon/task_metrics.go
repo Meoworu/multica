@@ -15,7 +15,7 @@ func (d *Daemon) metricRepository(ctx context.Context, dir string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	remote, err := demandGit(ctx, dir, nil, "config", "--get", "remote.origin.url")
+	remote, err := checkoutGit(ctx, dir, nil, "config", "--get", "remote.origin.url")
 	if err != nil || !strings.Contains(remote, "/") || strings.ContainsAny(remote, "?#") {
 		return ""
 	}

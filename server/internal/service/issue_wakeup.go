@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -268,11 +267,6 @@ func StopClosedIssueWakeups(ctx context.Context, q *db.Queries, issue db.Issue) 
 	active, err := wakeupIssueActive(ctx, q, issue)
 	if err != nil || active {
 		return nil, err
-	}
-	if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
-		if err = q.ReleaseClosedDevelopment(ctx, db.ReleaseClosedDevelopmentParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
-			return nil, err
-		}
 	}
 	if err = q.DisableIssueWakeups(ctx, issue.ID); err != nil {
 		return nil, err

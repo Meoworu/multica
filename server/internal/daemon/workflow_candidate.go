@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
+var errCandidate = errors.New("candidate_changed")
+
 // Build a candidate against the pinned parent without staging user files.
 // The caller supplies the owned paths and closes the temporary index.
-func (w *demandWorkspace) workflowIndex(ctx context.Context) (func(...string) (string, error), func(), error) {
-	if !demandHex.MatchString(w.BaseSHA) {
+func (w *checkoutWorkspace) workflowIndex(ctx context.Context) (func(...string) (string, error), func(), error) {
+	if !gitObjectID.MatchString(w.BaseSHA) {
 		return nil, nil, errBranch
 	}
 	dir, e := os.MkdirTemp("", "multica-candidate-")
@@ -20,7 +22,7 @@ func (w *demandWorkspace) workflowIndex(ctx context.Context) (func(...string) (s
 	}
 	cleanup := func() { os.RemoveAll(dir) }
 	git := func(args ...string) (string, error) {
-		return demandGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}, args...)
+		return checkoutGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}, args...)
 	}
 	if _, e = git("read-tree", w.BaseSHA); e != nil {
 		cleanup()
@@ -31,15 +33,15 @@ func (w *demandWorkspace) workflowIndex(ctx context.Context) (func(...string) (s
 
 // Called only after the caller checks the action grant. Verify-only retries
 // must never create a commit, even if the branch still points to the parent.
-func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg string, verifyOnly bool, check func() error) (string, error) {
-	if !demandHex.MatchString(w.BaseSHA) || !demandHex.MatchString(tree) || strings.TrimSpace(msg) == "" || check == nil {
+func (w *checkoutWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg string, verifyOnly bool, check func() error) (string, error) {
+	if !gitObjectID.MatchString(w.BaseSHA) || !gitObjectID.MatchString(tree) || strings.TrimSpace(msg) == "" || check == nil {
 		return "", errCandidate
 	}
 	head, e := w.git(ctx, "rev-parse", "HEAD")
-	if e != nil || !demandHex.MatchString(head) {
+	if e != nil || !gitObjectID.MatchString(head) {
 		return "", errBranch
 	}
-	if _, e = prepareDirect(ctx, w.Tree, w.Branch, head); e != nil {
+	if _, e = verifyCheckoutHead(ctx, w.Tree, w.Branch, head); e != nil {
 		return "", e
 	}
 	if head != w.BaseSHA {
@@ -51,7 +53,7 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 		// The ref can advance before the index is installed. Never overwrite
 		// a possibly user-edited index or acknowledge an incomplete transaction.
 		index, err := w.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
-		if err != nil || !demandClean(index) {
+		if err != nil || !cleanCheckoutPath(index) {
 			return "", errors.New("index_update_failed")
 		}
 		if _, err = os.Lstat(index + ".lock"); !os.IsNotExist(err) {
@@ -60,7 +62,7 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 		if _, err = w.git(ctx, "diff", "--cached", "--quiet", head, "--"); err != nil {
 			return "", errors.New("index_update_failed")
 		}
-		if _, e = prepareDirect(ctx, w.Tree, w.Branch, head); e != nil {
+		if _, e = verifyCheckoutHead(ctx, w.Tree, w.Branch, head); e != nil {
 			return "", e
 		}
 		return head, nil
@@ -81,7 +83,7 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 	}
 	// Hold Git's index lock until the CAS succeeds. Never stage unapproved bytes.
 	index, e := w.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if e != nil || !demandClean(index) {
+	if e != nil || !cleanCheckoutPath(index) {
 		return "", errCandidate
 	}
 	lock := index + ".lock"
@@ -97,11 +99,11 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 	if f.Close() != nil {
 		return "", errCandidate
 	}
-	if _, e = demandGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + lock}, "read-tree", tree); e != nil {
+	if _, e = checkoutGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + lock}, "read-tree", tree); e != nil {
 		return "", errCandidate
 	}
 	sha, e := w.git(ctx, "commit-tree", tree, "-p", w.BaseSHA, "-m", msg)
-	if e != nil || !demandHex.MatchString(sha) {
+	if e != nil || !gitObjectID.MatchString(sha) {
 		return "", errors.New("commit_failed")
 	}
 	if e = check(); e != nil {
@@ -110,7 +112,7 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 	if _, e = w.git(ctx, "diff", "--cached", "--quiet", w.BaseSHA, "--"); e != nil {
 		return "", errCandidate
 	}
-	if _, e = prepareDirect(ctx, w.Tree, w.Branch, w.BaseSHA); e != nil {
+	if _, e = verifyCheckoutHead(ctx, w.Tree, w.Branch, w.BaseSHA); e != nil {
 		return "", e
 	}
 	if _, e = w.git(ctx, "update-ref", "refs/heads/"+w.Branch, sha, w.BaseSHA); e != nil {
@@ -129,12 +131,12 @@ func (w *demandWorkspace) applyWorkflowCommit(ctx context.Context, tree, msg str
 
 // Exclude pre-existing user edits and refuse to attribute subsequent edits
 // to the task if their initial fingerprint can no longer be established.
-func (w *demandWorkspace) protectLocalEdits(filters []string) ([]string, error) {
+func (w *checkoutWorkspace) protectLocalEdits(filters []string) ([]string, error) {
 	if w.bindingDir != "" {
 		var protected map[string]string
 		file := filepath.Join(w.bindingDir, "protected.json")
 		if _, err := os.Lstat(file); !os.IsNotExist(err) {
-			if demandRead(file, &protected) != nil {
+			if readCheckoutFile(file, &protected) != nil {
 				return nil, errors.New("local_edit_baseline_unavailable")
 			}
 			for name, baseline := range protected {

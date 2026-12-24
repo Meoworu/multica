@@ -114,8 +114,6 @@
       "backlog": "En attente. Affecter une tâche ici ne démarre jamais un agent.",
       "todo": "En file. Déplacer une tâche ici démarre l'agent qui lui est affecté.",
       "in_progress": "En cours de traitement.",
-      "awaiting_confirmation": "Waiting for confirmation",
-      "pending_self_test": "Waiting for manual testing",
       "in_review": "Livré, en attente d'une relecture humaine. Clôt l'exécution de l'autopilote.",
       "blocked": "À l'arrêt, en attente d'une dépendance extérieure.",
       "done": "Terminé.",

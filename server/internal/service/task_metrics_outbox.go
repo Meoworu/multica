@@ -89,10 +89,6 @@ func ClaimMetrics(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, hidden []pgtyp
 					version = generalVersion
 				}
 			}
-		} else {
-			if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT workflow_version FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version=$3 ORDER BY created_at DESC LIMIT 1),'')`, ws, id, generalVersion).Scan(&version); err != nil {
-				return nil, err
-			}
 		}
 		verify := o.Intent.Valid && r.Mode == "" || version == generalVersion && (o.Intent.Valid || o.WriteUncertain)
 		mode := o.WriteMode

@@ -28,10 +28,8 @@ func TestIssueTimelineTaskResponse(t *testing.T) {
 		t.Fatal("provider-only output must not enter the timeline index")
 	}
 	full.Result = map[string]any{"output": "private", "material_wait": map[string]any{"reason": "ui-save", "question_id": "task", "revision": 1, "message": "private source URL"}}
-	waitIndex := issueTimelineTaskResponse(full)
-	wait := waitIndex.Result.(map[string]any)["material_wait"].(map[string]any)
-	if len(wait) != 3 || wait["reason"] != "ui-save" {
-		t.Fatal(wait)
+	if issueTimelineTaskResponse(full).Result != nil {
+		t.Fatal("task evidence became a business status")
 	}
 	full.Status = "failed"
 	if issueTimelineTaskResponse(full).Result != nil {

@@ -221,7 +221,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const name = getActorName("agent", task.agent_id);
-  const status = useStatusLabel(task.status, task);
+  const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
   // One label says how the run ended (MUL-7692). The raw error stays
@@ -384,7 +384,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
           outcomeIsContent ? "text-body text-foreground" : "max-w-[50%] shrink-0 text-label text-muted-foreground",
           showProgress && "sr-only")}
           role="status" data-run-status>
-          <TaskStatusIcon status={cancelled ? "cancelled" : task.status} task={task} />
+          <TaskStatusIcon status={cancelled ? "cancelled" : task.status} />
           {rawError && rawError !== statusText && !needsAction ? <Tooltip>
             <TooltipTrigger render={<span className="truncate">{statusText}</span>} />
             <TooltipContent side="top" className="flex-col items-start">

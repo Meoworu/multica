@@ -17,6 +17,8 @@ import (
 
 var errMetricReplay = errors.New("inconsistent metric replay")
 
+const generalVersion = "general-v1"
+
 type metricFact struct {
 	TimingIncomplete                                                                           bool `json:"timing_incomplete"`
 	ID, Run, Exec, Role, Team, Branch, Repo, Parent, Retry, Demand, Phase, Status, Reason, PMO string

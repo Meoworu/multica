@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // The existing slash picker only exposes enabled agent skills. Capture those
@@ -187,6 +188,7 @@ func ReopenResourceCycle(ctx context.Context, tx pgx.Tx, prev, next db.Issue) er
 }
 
 type TaskResources struct {
+	Checkout            *protocol.WorkflowCheckout
 	ManagedWithoutIssue bool
 	Agent               *ResourceAgent
 	Squad               *ResourceSquad
@@ -245,6 +247,14 @@ func (s *TaskService) TaskResources(ctx context.Context, ws pgtype.UUID, task db
 	}
 	if err != nil {
 		return result, err
+	}
+	if len(cycle.Checkout) > 0 && !task.IsLeaderTask {
+		var checkout protocol.WorkflowCheckout
+		if cycle.ClosedAt.Valid || json.Unmarshal(cycle.Checkout, &checkout) != nil || checkout.Branch == "" {
+			return result, ErrResourceScope
+		}
+		checkout.Cycle = cycle.ID.String()
+		result.Checkout = &checkout
 	}
 	pins, err := q.ListCyclePins(ctx, db.ListCyclePinsParams{WorkspaceID: ws, CycleID: cycle.ID})
 	if err != nil {
@@ -490,4 +500,27 @@ func verifyAssignmentWorkflow(ctx context.Context, tx pgx.Tx, ws, project pgtype
 		return ErrAssignmentWorkflowChanged
 	}
 	return nil
+}
+
+// The optional checkout is part of the same transaction as issue creation.
+// Reopening starts a new cycle without inheriting a previous checkout.
+func bindIssueCheckout(ctx context.Context, tx pgx.Tx, issue db.Issue, checkout protocol.WorkflowCheckout) error {
+	if !issue.ProjectID.Valid || checkout.Project != issue.ProjectID.String() || checkout.Branch == "" || checkout.Device == "" {
+		return ErrResourceAccess
+	}
+	raw, err := json.Marshal(checkout)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE resource_cycle SET checkout=$3
+ WHERE workspace_id=$1 AND issue_id=$2 AND closed_at IS NULL AND released_at IS NULL AND generation=1`, issue.WorkspaceID, issue.ID, raw)
+	if err != nil || tag.RowsAffected() == 1 {
+		return err
+	}
+	cycle, err := startResourceCycle(ctx, tx, issue, db.AgentTaskQueue{}, 1)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE resource_cycle SET checkout=$3 WHERE workspace_id=$1 AND id=$2`, issue.WorkspaceID, cycle, raw)
+	return err
 }

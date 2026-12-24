@@ -109,7 +109,6 @@ import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
 import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { IssuePropertyPills } from "./issue-property-pills";
-import { DemandPanel } from "./demand-panel";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
@@ -4679,10 +4678,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
-            {issue.project_id && !guest && (
-              <DemandPanel wsId={wsId} issueId={issue.id} projectId={issue.project_id}
-                squadId={issue.assignee_type === "squad" ? issue.assignee_id : null} userId={user?.id} />
-            )}
             <LocalDirectoryHint
               projectId={issue.project_id}
               assignedAgent={issue.assignee_type === "agent"

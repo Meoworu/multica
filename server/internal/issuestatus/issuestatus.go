@@ -23,17 +23,15 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// The 9 canonical status keys. They remain the stored behavior vocabulary.
+// The 7 canonical status keys. They remain the stored behavior vocabulary.
 const (
-	Backlog              = "backlog"
-	Todo                 = "todo"
-	InProgress           = "in_progress"
-	AwaitingConfirmation = "awaiting_confirmation"
-	PendingSelfTest      = "pending_self_test"
-	InReview             = "in_review"
-	Done                 = "done"
-	Blocked              = "blocked"
-	Cancelled            = "cancelled"
+	Backlog    = "backlog"
+	Todo       = "todo"
+	InProgress = "in_progress"
+	InReview   = "in_review"
+	Done       = "done"
+	Blocked    = "blocked"
+	Cancelled  = "cancelled"
 )
 
 // The four stored lifecycle categories.
@@ -52,7 +50,6 @@ var canonicalOrder = []string{
 	Todo,
 	InProgress,
 	InReview,
-	AwaitingConfirmation, PendingSelfTest,
 	Blocked,
 	Done,
 	Cancelled,
@@ -98,14 +95,14 @@ type Querier interface {
 	ListIssueStatusKeysByCategories(ctx context.Context, arg db.ListIssueStatusKeysByCategoriesParams) ([]string, error)
 }
 
-// Canonical returns the 9 canonical status keys in display order.
+// Canonical returns the 7 canonical status keys in display order.
 func Canonical() []string {
 	out := make([]string, len(canonicalOrder))
 	copy(out, canonicalOrder)
 	return out
 }
 
-// IsBuiltIn reports whether key is one of the 9 canonical, platform-owned
+// IsBuiltIn reports whether key is one of the 7 canonical, platform-owned
 // statuses. None of them can be reused as a custom key.
 func IsBuiltIn(key string) bool {
 	_, ok := canonicalRank[key]
@@ -140,7 +137,7 @@ func CategoryForBehavior(behavior string) (string, bool) {
 	switch behavior {
 	case Backlog, Todo:
 		return CategoryUnstarted, true
-	case InProgress, InReview, AwaitingConfirmation, PendingSelfTest, Blocked:
+	case InProgress, InReview, Blocked:
 		return CategoryStarted, true
 	case Done:
 		return CategoryDone, true
@@ -158,7 +155,7 @@ func BehaviorsForCategory(category string) []string {
 	case CategoryUnstarted:
 		return []string{Backlog, Todo}
 	case CategoryStarted:
-		return []string{InProgress, InReview, AwaitingConfirmation, PendingSelfTest, Blocked}
+		return []string{InProgress, InReview, Blocked}
 	case CategoryDone:
 		return []string{Done}
 	case CategoryClosed:
@@ -366,7 +363,7 @@ func truncateForSuffix(base string, suffixLen int) string {
 	return strings.TrimRight(base[:limit], "_")
 }
 
-// Ensure idempotently seeds a workspace's 9 built-in statuses. Safe to call
+// Ensure idempotently seeds a workspace's 7 built-in statuses. Safe to call
 // concurrently — the unique (workspace_id, key) index turns a losing racer into
 // a no-op, which matters during a rolling deploy where an old pod may create a
 // workspace while a new pod seeds it.
@@ -445,7 +442,7 @@ func categoryAndName(ctx context.Context, q Querier, workspaceID pgtype.UUID, st
 // catalog entry. Write paths use this; it is the application-layer replacement
 // for the enum CHECK that migration 337 dropped.
 //
-// The 9 built-in keys resolve even when the workspace has no catalog row for
+// The 7 built-in keys resolve even when the workspace has no catalog row for
 // them. The catalog EXTENDS the built-in statuses; it does not define them, and
 // a workspace has always been able to use all 7. Requiring a row would mean a
 // workspace whose seed has not landed yet — created by a pod that predates this

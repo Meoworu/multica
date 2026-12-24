@@ -2329,6 +2329,7 @@ type ResourceCycle struct {
 	ClosedAt    pgtype.Timestamptz `json:"closed_at"`
 	SkillLinks  []byte             `json:"skill_links"`
 	WorkflowID  pgtype.UUID        `json:"workflow_id"`
+	Checkout    []byte             `json:"checkout"`
 }
 
 type ResourceExecution struct {

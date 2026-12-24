@@ -5093,9 +5093,6 @@ func (d *Daemon) runRuntimeHeartbeat(ctx context.Context, rid string) {
 // runHeartbeatTick returns true when the HTTP heartbeat hit a transient
 // failure that should count toward stale idle-connection cleanup.
 func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
-	if d.cfg.LocalControl {
-		go d.claimDevelopment(ctx, rid)
-	}
 	// Skip HTTP heartbeat for runtimes that successfully acked a recent
 	// WebSocket heartbeat. The WS path keeps last_seen_at fresh and delivers
 	// actions, so the HTTP write would be a duplicate DB update. If the WS
@@ -5219,9 +5216,6 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	if kind == protocol.PendingWorkKindEnvironmentCommand {
 		if ctx := d.recoveryContext(); ctx.Err() == nil {
 			d.environments.claimCommands(ctx, runtimeID)
-			if d.cfg.LocalControl {
-				go d.claimDevelopment(ctx, runtimeID)
-			}
 		}
 		return
 	}
@@ -6612,20 +6606,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}
 	if err := d.verifyWorkbenchTask(task, provider); err != nil {
 		terminalSummaryPhase = "failed"
-		if task.Demand != nil {
-			_ = d.demandReport(ctx, task, nil, "failed", "grant_expired", map[string]any{})
-		}
 		if reportErr := d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: err.Error(), failureReason: "local_directory_error"}); reportErr != nil {
 			taskLog.Warn("could not report missing local authorization")
 		}
-		return
-	}
-	if task.Demand != nil && !task.Demand.Direct && !task.Demand.General {
-		if releasePendingEnvMark != nil {
-			releasePendingEnvMark()
-		}
-		terminalSummaryPhase = "failed"
-		_ = d.reportTerminalTask(ctx, terminalTaskReport{kind: terminalTaskReportFail, taskID: task.ID, errorMessage: "unsupported demand mode", failureReason: "local_directory_error"})
 		return
 	}
 	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
@@ -6697,13 +6680,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}
 	var result TaskResult
 	var err error
-	if task.Demand != nil && task.Demand.General {
-		result, err = d.runGeneral(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
-	} else if task.Demand != nil && task.Demand.Direct {
-		result, err = d.runDirect(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
-	} else {
-		result, err = d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
-	}
+	result, err = d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
 	// The run is over. The pre-completion status check below covers the rest
 	// of this function, and a live watcher would only answer the server's
 	// terminal hint for this daemon's own completion report with a redundant
@@ -7084,7 +7061,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// what lets sibling tasks on one directory run concurrently. Path
 	// validation above still applies — git needs to write worktree
 	// registrations into the user's repo.
-	if assignment.UsesWorktree() && (task.Demand == nil || !task.Demand.Interaction) {
+	if assignment.UsesWorktree() && task.Checkout == nil {
 		taskLog.Info("local_directory: worktree mode, skipping path mutex")
 		return nil, false
 	}
@@ -9065,14 +9042,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Repos are passed as metadata only — the agent checks them out on demand
 	// via `multica repo checkout <url>`.
 	taskCtx := execenv.TaskContextForEnv{
-		PlatformConfirmation: task.Demand != nil && task.Demand.Direct && (task.Demand.ConfirmVersion == 1 || task.Demand.RoleKey == "materials" && task.Demand.Materials != nil),
-		IssueID:              task.IssueID,
-		TriggerCommentID:     task.TriggerCommentID,
-		TriggerThreadID:      task.TriggerThreadID,
-		CommentReplyTargets:  commentReplyThreads(task),
-		NewCommentCount:      task.NewCommentCount,
-		NewCommentsSince:     task.NewCommentsSince,
-		PriorSessionResumed:  task.PriorSessionID != "",
+		IssueID:             task.IssueID,
+		TriggerCommentID:    task.TriggerCommentID,
+		TriggerThreadID:     task.TriggerThreadID,
+		CommentReplyTargets: commentReplyThreads(task),
+		NewCommentCount:     task.NewCommentCount,
+		NewCommentsSince:    task.NewCommentsSince,
+		PriorSessionResumed: task.PriorSessionID != "",
 		// MUL-5305: the server sets this when a more recent Codex session was
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or
 		// absent). Seed the brief's continuity disclosure from it; the local
@@ -9207,14 +9183,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// LocalWorkDir into execenv. handleTask already validated + locked the
 	// path for worker tasks; leader tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
-	// Managed worktrees persist across members. Never pass them to per-task Finalize.
-	if task.Demand != nil && task.Demand.Interaction {
-		tree := task.directEnv["QSPEC_MULTICA_WORKSPACE"]
-		if localAssignment == nil || !demandClean(tree) || task.directEnv["QSPEC_AGENT_TASK"] != task.ID {
-			return TaskResult{}, errOwnership
+	if task.Checkout != nil {
+		w, err := d.openTaskCheckout(ctx, task, localAssignment)
+		if err != nil {
+			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare branch %q: %w", task.Checkout.Branch, err))
 		}
-		localAssignment.AbsPath, localAssignment.RealPath = tree, tree
-		localAssignment.Ref.LocalPath = tree
+		localAssignment.AbsPath = w.Tree
+		localAssignment.RealPath = w.Tree
+		localAssignment.Ref.LocalPath = w.Tree
 		localAssignment.Ref.ExecutionMode = localDirectoryModeInPlace
 	}
 	// Reuse intentionally skipped for local_directory tasks: the prior
@@ -9663,9 +9639,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		} else {
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
-				if task.generalReviewDir != "" {
-					prepParams.LocalWorkDir = task.generalReviewDir
-				}
 			}
 			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
 			if err != nil {
@@ -10084,10 +10057,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	for k, v := range task.directEnv {
-		agentEnv[k] = v
-		daemonManagedEnvKeys = append(daemonManagedEnvKeys, k)
-	}
 	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings
 	// cannot override the loopback proxy address, ephemeral CA, or token.
 	if larkSidecar != nil {
@@ -10152,10 +10121,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		codexShellEnv[agent.TaskEnvFileEnv] = "1"
 	}
-	// A parked process could retain another run's QSpec identity.
-	if len(task.directEnv) > 0 {
-		taskWarmPool = nil
-	}
 	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
 		return TaskResult{}, err
 	}
@@ -10191,23 +10156,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CodexVersion:   codexVersion,
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
-	}
-	if task.generalReviewDir != "" {
-		if env.WorkDir != task.generalReviewDir {
-			return TaskResult{}, errOwnership
-		}
-		privateDirs := []string{agentEnv["TMPDIR"]}
-		if provider == "codex" {
-			if store := execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx); store != "" && demandClean(store) {
-				privateDirs = append(privateDirs, store)
-			}
-		}
-		path, prefix, e := generalSandbox(task, backendConfig.ExecutablePath, env.RootDir, privateDirs...)
-		if e != nil {
-			return TaskResult{}, e
-		}
-		backendConfig.ExecutablePath = path
-		backendConfig.LaunchPrefix = append(prefix, backendConfig.LaunchPrefix...)
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can

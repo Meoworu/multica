@@ -60,7 +60,7 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
-	Development   *protocol.Development
+	Checkout      *protocol.WorkflowCheckout
 	BlockedBy     []pgtype.UUID
 	WorkspaceID   pgtype.UUID
 	Title         string
@@ -559,6 +559,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		if parseErr != nil || contextWorkspaceID != p.WorkspaceID {
 			return IssueCreateResult{}, errors.New("quick-create origin context has invalid workspace")
 		}
+		if quickCreate.Checkout != nil {
+			if !task.OriginatorUserID.Valid || task.OriginatorUserID.String() != quickCreate.RequesterID || quickCreate.ProjectID != issue.ProjectID.String() {
+				return IssueCreateResult{}, ErrResourceAccess
+			}
+			p.Checkout = quickCreate.Checkout
+		}
 		if quickCreate.SourceContextID != "" {
 			contextID, parseErr := util.ParseUUID(quickCreate.SourceContextID)
 			if parseErr != nil {
@@ -591,6 +597,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
+	if p.Checkout != nil {
+		if err := bindIssueCheckout(ctx, tx, issue, *p.Checkout); err != nil {
+			return IssueCreateResult{}, err
+		}
+	}
 	// Attach labels inside the create transaction so the issue and its
 	// labels commit together — the old flow created the issue first and
 	// attached labels in a second, non-atomic round-trip whose partial
@@ -618,11 +629,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	if p.Development != nil {
-		if err := saveDevelopment(ctx, tx, issue, p.CreatorID, *p.Development, issue.ID.String(), ""); err != nil {
-			return IssueCreateResult{}, err
-		}
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
 	}
@@ -660,7 +666,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
-	if p.Development == nil && opts.AssignedAgentRunFireAt.IsZero() {
+	if opts.AssignedAgentRunFireAt.IsZero() {
 		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
 	}
 	// Creating an issue already assigned to an agent is the member delegating
@@ -1076,7 +1082,7 @@ func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, iss
 	if err != nil || blocked {
 		return false
 	}
-	return !s.requiresGeneralStart(ctx, issue) && s.isSquadLeaderReady(ctx, issue)
+	return s.isSquadLeaderReady(ctx, issue)
 }
 
 func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) bool {

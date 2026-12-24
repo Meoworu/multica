@@ -2540,12 +2540,6 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 // infrastructure error that stays an unclassified internal error rather than
 // leaking the raw message.
 func commentEnqueueFailureReason(err error) DispatchReasonCode {
-	if errors.Is(err, service.ErrDemandConflict) || errors.Is(err, service.ErrDemandInvalid) {
-		return DispatchReasonCode("development_target_conflict")
-	}
-	if errors.Is(err, service.ErrDemandForbidden) {
-		return ReasonProjectAccessBlocked
-	}
 	if errors.Is(err, service.ErrAttributionFailClosed) {
 		return ReasonAttributionBlocked
 	}

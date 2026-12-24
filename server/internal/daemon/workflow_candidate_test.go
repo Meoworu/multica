@@ -8,8 +8,8 @@ import (
 
 func TestWorkflowCandidateRecovery(t *testing.T) {
 	ctx := t.Context()
-	root, _ := developmentRepo(t)
-	w := &demandWorkspace{demandIdentity: demandIdentity{Branch: "feature"}}
+	root, _ := workflowTestRepo(t)
+	w := &checkoutWorkspace{checkoutIdentity: checkoutIdentity{Branch: "feature"}}
 	w.Tree = root
 	git := func(args ...string) string {
 		s, e := w.git(ctx, args...)

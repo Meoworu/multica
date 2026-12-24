@@ -827,10 +827,6 @@ func writeWorkflowAutopilot(b *strings.Builder) {
 // Squad dispatch leaves work in progress until a later turn confirms delivery.
 // The per-task leader role may change brief bytes across a resumed session.
 func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
-	if ctx.PlatformConfirmation {
-		b.WriteString("Follow the assigned role's file protocol. The platform owns status, comments and handoff. Never set blocked for a human question.\n")
-		return
-	}
 	b.WriteString("**Every issue turn runs the same workflow.** The per-turn user message carries what triggered this run — an assignment handoff, or a triggering comment with its id and your `--parent` value — plus this issue's real id and ready-to-run context-read commands; assemble other calls from `## Available Commands`.\n\n")
 
 	b.WriteString("1. Read the issue (`multica issue get`) to understand the context.\n")
@@ -1214,10 +1210,6 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		}
 		writeDocsBoundary(b, kind, ctx)
 	default:
-		if ctx.PlatformConfirmation {
-			b.WriteString("Return results through the assigned files only and exit normally. Do not post a comment.\n")
-			return
-		}
 		if ctx.IsSquadLeader {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		} else {

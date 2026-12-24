@@ -25,7 +25,7 @@ func TestProjectStatusKeySetsFallBackToBuiltInKeys(t *testing.T) {
 	if want := []string{issuestatus.Done}; !slices.Equal(got.completed, want) {
 		t.Fatalf("completed keys = %v, want %v", got.completed, want)
 	}
-	if want := []string{issuestatus.InProgress, issuestatus.InReview, issuestatus.AwaitingConfirmation, issuestatus.PendingSelfTest, issuestatus.Blocked}; !slices.Equal(sortedCopy(got.started...), sortedCopy(want...)) {
+	if want := []string{issuestatus.InProgress, issuestatus.InReview, issuestatus.Blocked}; !slices.Equal(sortedCopy(got.started...), sortedCopy(want...)) {
 		t.Fatalf("started keys = %v, want %v", got.started, want)
 	}
 }

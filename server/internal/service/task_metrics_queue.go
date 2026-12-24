@@ -92,34 +92,6 @@ func metricSnapshot(ctx context.Context, tx pgx.Tx, o db.TaskMetricOutbox, r pro
 			return nil, err
 		}
 	}
-	// Recover missing delegation metadata only from this issue and its
-	// captured run. Ambiguous bindings fall back to the snapshot title.
-	var run string
-	var known, ambiguous bool
-	for _, row := range facts {
-		var f metricFact
-		if json.Unmarshal(row.Data, &f) != nil {
-			continue
-		}
-		if (row.Kind == "demand" || row.Kind == generalVersion) && metricPMO.MatchString(f.PMO) {
-			known = true
-		}
-		if f.Run != "" {
-			if run != "" && run != f.Run {
-				ambiguous = true
-			}
-			run = f.Run
-		}
-	}
-	if !known && !ambiguous {
-		var pmo string
-		if err := tx.QueryRow(ctx, `SELECT coalesce(min(pmo),'') FROM demand_workspace
-   WHERE workspace_id=$1 AND issue_id=$2 AND NOT preview AND created_at <= $3
-   AND ($4::text='' OR run_id::text=$4) HAVING count(DISTINCT pmo)=1`, o.WorkspaceID, o.IssueID, o.EndedAt, run).Scan(&pmo); err == nil && metricPMO.MatchString(pmo) {
-			data, _ := json.Marshal(metricFact{PMO: pmo})
-			facts = append(facts, db.ListMetricFactsRow{Kind: "binding", Data: data})
-		}
-	}
 	fields, err := MetricSnapshot(o, facts, r.Developer, r.PMOBase)
 	if err != nil {
 		return nil, err

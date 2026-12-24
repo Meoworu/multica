@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +16,11 @@ func TestWorkflowWorkspace(t *testing.T) {
 	}
 	for _, mode := range []string{"in_place", "worktree"} {
 		t.Run(mode, func(t *testing.T) {
-			root, _ := developmentRepo(t)
+			root, _ := workflowTestRepo(t)
 			state := t.TempDir()
 			a := &localDirectoryAssignment{RealPath: root, AbsPath: root, Ref: localDirectoryRef{DaemonID: "device", ExecutionMode: mode}}
 			spec := workflowCheckout{Project: "project", Issue: "issue", Cycle: "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7", Device: "device", Resource: "repo"}
-			open := func() (*demandWorkspace, error) { return prepareWorkflowWorkspace(ctx, state, a, spec) }
+			open := func() (*checkoutWorkspace, error) { return prepareWorkflowWorkspace(ctx, state, a, spec) }
 			if w, err := open(); err != nil || w != nil {
 				t.Fatal("missing branch created a writable directory")
 			}
@@ -40,7 +42,7 @@ func TestWorkflowWorkspace(t *testing.T) {
 				t.Fatal("cycle escaped state root")
 			}
 			spec.Cycle = "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7"
-			if _, err := demandGit(ctx, root, nil, "branch", spec.Branch); err != nil {
+			if _, err := checkoutGit(ctx, root, nil, "branch", spec.Branch); err != nil {
 				t.Fatal(err)
 			}
 			user := filepath.Join(root, "notes")
@@ -83,10 +85,10 @@ func TestWorkflowWorkspace(t *testing.T) {
 }
 
 func TestWorkflowLargePatch(t *testing.T) {
-	root, _ := developmentRepo(t)
+	root, _ := workflowTestRepo(t)
 	git := func(args ...string) string {
 		t.Helper()
-		out, err := demandGit(t.Context(), root, nil, args...)
+		out, err := checkoutGit(t.Context(), root, nil, args...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +126,7 @@ func TestWorkflowLargePatch(t *testing.T) {
 	if err != nil || len(ref) > 512<<10 || !strings.HasPrefix(ref, localPatchPrefix) {
 		t.Fatal("transport", err)
 	}
-	w := demandWorkspace{demandIdentity: demandIdentity{Tree: root}, BaseSHA: base}
+	w := checkoutWorkspace{checkoutIdentity: checkoutIdentity{Tree: root}, BaseSHA: base}
 	target := filepath.Join(root, "review.diff")
 	if err := w.writeReviewDiff(t.Context(), tree, ref, target); err != nil {
 		t.Fatal(err)
@@ -140,5 +142,34 @@ func TestWorkflowLargePatch(t *testing.T) {
 	}
 	if _, err := patch.ReadChunk(0); err == nil {
 		t.Fatal("truncated patch marked complete")
+	}
+}
+
+func TestWorkflowCheckoutClaim(t *testing.T) {
+	root, _ := workflowTestRepo(t)
+	ctx := t.Context()
+	if _, err := checkoutGit(ctx, root, nil, "branch", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	d := Daemon{cfg: Config{DaemonID: "device", LocalControl: true, LocalStateDir: t.TempDir()}}
+	ref := localDirectoryRef{LocalPath: root, DaemonID: "device", ExecutionMode: "worktree"}
+	raw, _ := json.Marshal(ref)
+	task := Task{IssueID: "issue", ProjectID: "project", ProjectResources: []ProjectResourceData{{ID: "dir", ResourceType: localDirectoryResourceType, ResourceRef: raw}}, Checkout: &protocol.WorkflowCheckout{Branch: "feature", Cycle: "7cc857d6-7506-4cf4-a3d5-e6fd31083eb7", Project: "project", Resource: "dir", Device: "device"}}
+	a, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := d.openTaskCheckout(ctx, task, a)
+	if err != nil || w.Tree == root || w.Branch != "feature" {
+		t.Fatal("explicit branch not prepared", err)
+	}
+	task.Checkout.Resource = "other"
+	if _, err = d.openTaskCheckout(ctx, task, a); err == nil {
+		t.Fatal("unbound folder accepted")
+	}
+	task.Checkout.Resource = "dir"
+	task.ProjectID = "other"
+	if _, err = d.openTaskCheckout(ctx, task, a); err == nil {
+		t.Fatal("unrelated project accepted")
 	}
 }

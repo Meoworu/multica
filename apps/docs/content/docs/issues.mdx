@@ -60,7 +60,7 @@ Assignment does not bypass an agent's Access; when assigning to a squad, the lea
 
 ## Status
 
-Every workspace starts with nine built-in statuses, grouped into four lifecycle categories.
+Every workspace starts with seven built-in statuses, grouped into four lifecycle categories.
 
 <Tabs items={["By category", "By status"]}>
 <Tab value="By category" id="status-categories">
@@ -68,7 +68,7 @@ Every workspace starts with nine built-in statuses, grouped into four lifecycle 
 | Category | Built-in statuses | Meaning |
 |---|---|---|
 | `unstarted` | `backlog`, `todo` | Work that has not started, whether planned or deferred. |
-| `started` | `in_progress`, `in_review`, `awaiting_confirmation`, `pending_self_test`, `blocked` | Work has started, is awaiting review, or cannot continue for now. |
+| `started` | `in_progress`, `in_review`, `blocked` | Work has started, is awaiting review, or cannot continue for now. |
 | `done` | `done` | Successfully finished; terminal. |
 | `closed` | `cancelled` | No longer pursued; terminal, not successful completion. |
 
@@ -83,8 +83,6 @@ Categories only tell you which part of the lifecycle an issue is in. Boards, lis
 | `todo` | Scoped and waiting to start. |
 | `in_progress` | Being worked on. |
 | `in_review` | Has a result waiting for review. |
-| `awaiting_confirmation` | Awaiting a user decision after review. |
-| `pending_self_test` | Manual testing deferred by the user. |
 | `done` | Finished. |
 | `blocked` | Cannot continue for now. |
 | `cancelled` | No longer pursued; the record stays. |
@@ -242,8 +240,6 @@ Deletion cannot be undone: the issue with its comments, attachments, and linked 
 ## Answer a question in an issue
 
 In Local, open the pending question in the discussion and submit your choice on the card. A comment does not confirm a choice. If your answer is saved and the previous run is still finishing, wait for the next run. Retry a failed step from the same card.
-
-After review, you can start manual acceptance, defer it, or explicitly request a UI test. A UI report only covers the selected cases. Only the final manual acceptance action can authorize a local commit.
 
 ## Next steps
 

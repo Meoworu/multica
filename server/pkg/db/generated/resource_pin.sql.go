@@ -188,7 +188,7 @@ func (q *Queries) ReadPinnedIssueWorkflow(ctx context.Context, arg ReadPinnedIss
 }
 
 const readTaskResourceCycle = `-- name: ReadTaskResourceCycle :one
-SELECT c.id, c.workspace_id, c.issue_id, c.generation, c.fixed_at, c.released_at, c.closed_at, c.skill_links, c.workflow_id FROM resource_execution e JOIN resource_cycle c
+SELECT c.id, c.workspace_id, c.issue_id, c.generation, c.fixed_at, c.released_at, c.closed_at, c.skill_links, c.workflow_id, c.checkout FROM resource_execution e JOIN resource_cycle c
   ON c.id=e.cycle_id AND c.workspace_id=e.workspace_id
 WHERE e.workspace_id=$1 AND e.task_id=$2 AND c.issue_id=$3 AND c.released_at IS NULL
 `
@@ -212,6 +212,7 @@ func (q *Queries) ReadTaskResourceCycle(ctx context.Context, arg ReadTaskResourc
 		&i.ClosedAt,
 		&i.SkillLinks,
 		&i.WorkflowID,
+		&i.Checkout,
 	)
 	return i, err
 }

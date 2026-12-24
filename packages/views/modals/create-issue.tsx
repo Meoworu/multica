@@ -1,6 +1,6 @@
 "use client";
 
-import { useDevelopmentFields } from "./development-fields";
+import { useCheckoutFields } from "./checkout-fields";
 
 import { issueStatusCategory } from "@multica/core/issues";
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
@@ -430,13 +430,13 @@ export function ManualCreatePanel({
     start_date: manualFields.includes("start_date") || startDate !== null || startDatePickerOpen,
   };
 
-  const development = useDevelopmentFields(!!projectId && !anchorCommentId);
+  const checkout = useCheckoutFields(wsId, anchorCommentId ? undefined : projectId);
   const createIssueMutation = useCreateIssue();
   const createCommentSubIssueMutation = useCreateCommentSubIssue();
   const updateIssueMutation = useUpdateIssue();
   const attachLabelMutation = useAttachLabelToIssue();
   const resetForNextIssue = () => {
-    development.reset();
+    checkout.reset();
     titleRef.current = "";
     setHasTitle(false);
     setTitleSeed("");
@@ -557,7 +557,7 @@ export function ManualCreatePanel({
         });
       } else {
         issue = await createIssueMutation.mutateAsync({
-          ...(development.input && { development: development.input }),
+          ...checkout.input,
           title: titleRef.current.trim(),
           description,
           status,
@@ -1031,7 +1031,7 @@ export function ManualCreatePanel({
               </div>
             </div>
 
-            {development.fields}
+            {checkout.fields}
             {/* Title */}
             <div className="px-5 pb-2 shrink-0" onFocusCapture={voice.onFocusCapture}>
               <TitleEditor

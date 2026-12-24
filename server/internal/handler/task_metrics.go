@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path"
@@ -58,7 +61,7 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 		req.Issue = q.Get("issue")
 	}
 	if r.Method == "POST" {
-		if !decodeDemand(w, r, &req) {
+		if !decodeMetricRequest(w, r, &req) {
 			return
 		}
 		if _, e := hex.DecodeString(req.Target); !localOnly && (e != nil || len(req.Target) != 64 || req.Since < 0) {
@@ -159,4 +162,15 @@ func (h *Handler) TaskMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, response)
+}
+
+func decodeMetricRequest(w http.ResponseWriter, r *http.Request, v any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err != nil || rejectDuplicateJSONKeys(data) != nil || dec.Decode(v) != nil {
+		writeError(w, 422, "invalid metrics payload")
+		return false
+	}
+	return true
 }

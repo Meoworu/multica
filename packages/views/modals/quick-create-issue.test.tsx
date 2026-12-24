@@ -11,7 +11,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const mockDevelopmentCreate = vi.hoisted(() => vi.fn());
 const mockQuickCreateIssue = vi.hoisted(() => vi.fn());
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
@@ -167,6 +166,7 @@ vi.mock("@tanstack/react-query", () => ({
     if (queryKey[0] === "workspaces" && queryKey[2] === "squads") {
       return { data: mockSquadsData.list };
     }
+    if (queryKey[0] === "directories") return {data: [{ id: "dir", resource_type: "local_directory", resource_ref: { local_path: "/workspace" } }]};
     switch (queryKey[0]) {
       case "members":
         return { data: [{ user_id: "user-1", role: "admin" }] };
@@ -202,7 +202,6 @@ vi.mock("@multica/core/api", () => ({
   api: {
     createCommentSubIssue: mockCreateCommentSubIssue,
     quickCreateIssue: mockQuickCreateIssue,
-    createIssue: mockDevelopmentCreate,
     uploadFile: mockApiUploadFile,
   },
   ApiError,
@@ -234,6 +233,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
   }),
 }));
 
+vi.mock("@multica/core/projects", () => ({ isProjectArchived: () => false, projectResourcesOptions: () => ({ queryKey: ["directories"] }) }));
 vi.mock("@multica/core/projects/queries", () => ({
   projectListOptions: () => ({ queryKey: ["projects"] }),
 }));
@@ -690,22 +690,19 @@ describe("AgentCreatePanel", () => {
     expect(screen.getByTestId("due-date-picker")).toHaveTextContent("Due date 2026-08-01");
   });
 
-  it("saves a development prompt even when no filing agent is available", async () => {
+  it("keeps the selected actor and checkout on the quick-create path", async () => {
     vi.stubGlobal("desktopAPI", { resourceSubscription: vi.fn() });
     try {
-      mockAgentsData.list = [];
       mockProjectsQuery.data = [{ id: "proj-1", title: "Web", icon: null }];
       const user = userEvent.setup();
       renderPanel({ onClose:vi.fn(), data:{project_id:"proj-1"}, isExpanded:false, setIsExpanded:vi.fn() });
-      const editor = screen.getByPlaceholderText(/Tell the agent/);
-      await user.clear(editor);
-      await user.type(editor, "Implement booking");
-      await user.type(screen.getByLabelText("PMO"),"FD-447631");
+      expect(screen.queryByLabelText("PMO")).toBeNull();
+      await user.type(screen.getByPlaceholderText(/Tell the agent/), "Implement booking");
+      await user.type(screen.getByLabelText(/Branch/), "feature/booking");
       await user.click(screen.getByRole("button",{name:/^Create$/i}));
-      await waitFor(()=>expect(mockDevelopmentCreate).toHaveBeenCalledWith(expect.objectContaining({
-        title:"Implement booking",project_id:"proj-1",development:{pmo:"FD-447631"},
+      await waitFor(()=>expect(mockQuickCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        project_id:"proj-1", agent_id:"agent-1", checkout:{resource_id:"dir",branch:"feature/booking"},
       })));
-      expect(mockQuickCreateIssue).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -1477,10 +1474,4 @@ describe("AgentCreatePanel", () => {
       expect(chipNames()).toEqual(["Cyd", "Dex", "Bohan"]);
     });
   });
-});
-
-import { developmentInput } from "./development-fields";
-it("leaves the omitted quick development branch to the server", () => {
-  expect(developmentInput("FD-447631", "")).toEqual({pmo:"FD-447631"});
-  expect(developmentInput("", "feature/booking")).toBeUndefined();
 });

@@ -36,7 +36,7 @@ export interface IssueStatusEntry {
   /** Empty/absent means category default. Unknown future values render a fallback. */
   icon?: string | null;
   /**
-   * True for the 9 built-ins. They cannot be renamed, recolored, archived, or
+   * True for the 7 built-ins. They cannot be renamed, recolored, archived, or
    * have their category changed.
    */
   is_system: boolean;
