@@ -2,8 +2,9 @@ package service
 
 import (
 	"bytes"
-	"github.com/multica-ai/multica/server/internal/service/resourcetest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/service/resourcetest"
 )
 
 func TestResourcePackage(t *testing.T) {
@@ -82,6 +83,27 @@ func TestResourceSteps(t *testing.T) {
 			if err == nil {
 				t.Errorf("accepted invalid variant %d", v)
 			}
+		}
+	}
+}
+
+func TestResourceAgentLimits(t *testing.T) {
+	for _, value := range []any{nil, false, "3", 1.2, 0, -1, 51, 1 << 40, []int{2}, map[string]int{"a": 1}, 1, 50} {
+		release := resourcetest.WithLimits(map[string]any{"analyst": value, "review": 3})
+		var files []ResourceFile
+		for path, raw := range release.Files {
+			files = append(files, ResourceFile{path, "100644", raw})
+		}
+		p, err := ParseResourcePackage(release.Manifest, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := int32(0)
+		if n, ok := value.(int); ok && (n == 1 || n == 50) {
+			want = int32(n)
+		}
+		if p.Agents[0].MaxConcurrentTasks != want || p.Agents[1].MaxConcurrentTasks != 3 || p.Agents[2].MaxConcurrentTasks != 0 || (len(p.Warnings) > 0) != (want == 0) {
+			t.Fatalf("value %v: %+v %v", value, p.Agents, p.Warnings)
 		}
 	}
 }

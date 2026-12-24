@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -25,6 +26,10 @@ func MergeResourceValue(base, local, next string, accept bool) (string, bool) {
 		}
 		return local, true
 	}
+	return mergeResourceField(base, local, next, accept)
+}
+
+func mergeResourceField[T comparable](base, local, next T, accept bool) (T, bool) {
 	switch {
 	case next == base || local == next:
 		return local, false
@@ -33,6 +38,16 @@ func MergeResourceValue(base, local, next string, accept bool) (string, bool) {
 	default:
 		return local, true
 	}
+}
+
+func mergeResourceLimit(base, local, next int32, accept bool) (int32, bool) {
+	if base == 0 {
+		base = 1
+	}
+	if next == 0 {
+		return local, false
+	}
+	return mergeResourceField(base, local, next, accept)
 }
 
 type LocalResourceState struct {
@@ -163,7 +178,7 @@ func ReadLocalResources(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, current 
 			if err = json.Unmarshal(o.Value, &a); err != nil {
 				return l, bindingError(*o, err)
 			}
-			err = tx.QueryRow(ctx, `SELECT name,instructions FROM agent WHERE workspace_id=$1 AND id=$2 AND archived_at IS NULL FOR NO KEY UPDATE NOWAIT`, ws, o.ID).Scan(&a.Name, &a.Instructions)
+			err = tx.QueryRow(ctx, `SELECT name,instructions,max_concurrent_tasks FROM agent WHERE workspace_id=$1 AND id=$2 AND archived_at IS NULL FOR NO KEY UPDATE NOWAIT`, ws, o.ID).Scan(&a.Name, &a.Instructions, &a.MaxConcurrentTasks)
 			if err != nil {
 				return l, bindingError(*o, err)
 			}
@@ -412,6 +427,11 @@ func (l LocalResourceState) Merge(ctx context.Context, tx pgx.Tx, ws pgtype.UUID
 			for i := range p.Agents {
 				a := &p.Agents[i]
 				if a.Key == o.Key {
+					limit, conflict := mergeResourceLimit(b.MaxConcurrentTasks, v.MaxConcurrentTasks, a.MaxConcurrentTasks, accept)
+					if conflict {
+						changes = append(changes, fmt.Sprintf("%s/max_concurrent_tasks · %d → %d", key, v.MaxConcurrentTasks, a.MaxConcurrentTasks))
+					}
+					a.MaxConcurrentTasks = limit
 					merged := links("skills", skillSet(b), skillSet(v), skillSet(*a))
 					a.Skills = slices.Sorted(maps.Keys(merged))
 					for _, k := range a.Skills {

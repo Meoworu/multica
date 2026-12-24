@@ -2,13 +2,14 @@ package handler
 
 import (
 	"encoding/json"
-	"github.com/multica-ai/multica/server/internal/service"
-	"github.com/multica-ai/multica/server/internal/service/resourcetest"
-	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/service/resourcetest"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func installResourceFixture(t *testing.T) (string, string) {
@@ -201,6 +202,7 @@ func TestResourceReleasePair(t *testing.T) {
 	source := resourceInstallSource()
 	source["runtime_id"] = rt
 	fx := testutil.New(testPool, ws, testUserID)
+	var checkInFlight func()
 	for i, dir := range []string{a, b, a} {
 		op := resourceInstallPost(t, ws, "prepare", source, 200)
 		release := readExternalRelease(t, dir)
@@ -213,6 +215,48 @@ func TestResourceReleasePair(t *testing.T) {
 			t.Fatal(result)
 		}
 		source = map[string]any{"subscription_id": result["subscription_id"], "revision": i + 1, "automatic": true}
+		if checkInFlight != nil {
+			checkInFlight()
+		}
+		var roles []service.ResourceAgent
+		if err := json.Unmarshal(release.Files["agents.json"], &roles); err != nil {
+			t.Fatal(err)
+		}
+		tested := map[int32]bool{}
+		var sample service.ResourceAgent
+		for _, role := range roles {
+			var live int32
+			var instructions string
+			dbfx.QueryRow(t, `SELECT a.max_concurrent_tasks,a.instructions FROM agent a JOIN resource_binding b ON b.object_id=a.id WHERE b.workspace_id=$1 AND b.kind='agent' AND b.package_key=$2`, ws, role.Key).Scan(&live, &instructions)
+			if instructions != role.Instructions || role.MaxConcurrentTasks != 0 && live != role.MaxConcurrentTasks {
+				t.Fatalf("installed role %s: limit %d", role.Key, live)
+			}
+			if role.MaxConcurrentTasks == 0 {
+				continue
+			}
+			if sample.Key == "" {
+				sample = role
+			}
+			if !tested[live] && (live == 1 || live == 3 || live == 5) {
+				tested[live] = true
+				exerciseResourceCapacity(t, ws, rt, role.Key, int(live))
+			}
+		}
+		checkInFlight = nil
+		if sample.Key != "" {
+			queueResourceProjects(t, ws, rt, sample.Key, 1)
+			running := claimResourceBatch(t, rt, 1)[0]
+			checkInFlight = func() {
+				resources, err := testHandler.TaskService.TaskResources(t.Context(), parseUUID(ws), running)
+				if err != nil || resources.Agent == nil || resources.Agent.Instructions != sample.Instructions {
+					t.Fatalf("lost pinned instructions for %s: %v", sample.Key, err)
+				}
+				finishResourceTask(t, running)
+			}
+			if i == 2 {
+				checkInFlight()
+			}
+		}
 		for _, name := range []string{"frontend-delivery", "general-delivery"} {
 			var flow string
 			dbfx.QueryRow(t, "SELECT object_id::text FROM resource_binding WHERE workspace_id=$1 AND kind='workflow' AND package_key LIKE '%'||$2||'%'", ws, name).Scan(&flow)
@@ -227,6 +271,13 @@ func TestResourceReleasePair(t *testing.T) {
 				t.Fatal(err)
 			}
 			dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1 AND issue_id=$2", task.ID, issue.ID)
+			resources, err := testHandler.TaskService.TaskResources(t.Context(), parseUUID(ws), *task)
+			if err != nil || resources.Agent == nil {
+				t.Fatalf("missing initial role: %v", err)
+			}
+			if dbfx.Count(t, "SELECT count(*) FROM agent WHERE id=$1 AND instructions=$2", agent, resources.Agent.Instructions) != 1 {
+				t.Fatal("wrong first task instructions")
+			}
 			questionBody := exportQuestionBody("")
 			delete(questionBody, "parent_id")
 			q := agentRequest("POST", "/api/issues/"+issue.ID+"/comments", questionBody, agent, task.ID.String())
@@ -302,5 +353,109 @@ func TestResourceReleasePair(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func applyLimitRelease(t *testing.T, ws string, source map[string]any, limits map[string]any, commit string) map[string]any {
+	t.Helper()
+	op := resourceInstallPost(t, ws, "prepare", source, 200)
+	body := resourceInstallCandidate(op["operation_id"], resourcetest.WithLimits(limits))
+	body["git_commit"] = strings.Repeat(commit, 40)
+	return resourceInstallPost(t, ws, "evaluate", body, 200)
+}
+
+func TestResourceLimitUpdates(t *testing.T) {
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	recorder := &terminalWakeupRecorder{}
+	previous := testHandler.TaskService.Wakeup
+	testHandler.TaskService.Wakeup = recorder
+	t.Cleanup(func() { testHandler.TaskService.Wakeup = previous })
+	apply := func(commit string, limits map[string]any, wakes int) map[string]any {
+		t.Helper()
+		recorder.calls = nil
+		result := applyLimitRelease(t, ws, source, limits, commit)
+		if len(recorder.calls) != wakes || wakes == 1 && recorder.calls[0].runtimeID != rt {
+			t.Fatalf("wakes %v, result %v", recorder.calls, result)
+		}
+		if result["state"] == "applied" {
+			source = map[string]any{"subscription_id": result["subscription_id"], "revision": result["revision"], "automatic": true}
+		}
+		return result
+	}
+	check := func(key string, live, base int) {
+		t.Helper()
+		if dbfx.Count(t, `SELECT count(*) FROM resource_binding b JOIN agent a ON a.id=b.object_id
+			WHERE b.workspace_id=$1 AND b.kind='agent' AND b.package_key=$2 AND a.max_concurrent_tasks=$3
+			AND COALESCE((b.upstream->'value'->>'max_concurrent_tasks')::int,1)=$4`, ws, key, live, base) != 1 {
+			t.Fatalf("%s expected live %d baseline %d", key, live, base)
+		}
+	}
+	warn := func(r map[string]any, key string) {
+		reason, _ := r["reason"].(string)
+		if r["state"] != "applied" || !strings.Contains(reason, key) || !strings.Contains(reason, "max_concurrent_tasks") || !strings.Contains(reason, "1–50") {
+			t.Fatal(r)
+		}
+	}
+	warn(apply("a", map[string]any{"analyst": 5, "review": false}, 0), "review")
+	check("analyst", 5, 5)
+	check("review", 1, 1)
+	check("deliver", 1, 1)
+	warn(apply("b", map[string]any{"analyst": nil, "review": 3, "deliver": 50}, 1), "analyst")
+	check("analyst", 5, 5)
+	check("review", 3, 3)
+	check("deliver", 50, 50)
+	apply("c", map[string]any{"analyst": 3}, 1)
+	check("analyst", 3, 3)
+	apply("a", map[string]any{"analyst": 5, "review": false}, 1)
+	check("analyst", 5, 5)
+	edit := func(n int) {
+		dbfx.Exec(t, `UPDATE agent SET max_concurrent_tasks=$2 WHERE workspace_id=$1 AND name='分析员'`, ws, n)
+	}
+	edit(4)
+	apply("d", nil, 0)
+	check("analyst", 4, 5)
+	preview := func() map[string]any {
+		t.Helper()
+		r := apply("c", map[string]any{"analyst": 3}, 0)
+		raw, _ := json.Marshal(r["changes"])
+		if r["state"] != "pending" || !strings.Contains(string(raw), "analyst/max_concurrent_tasks · 4 → 3") {
+			t.Fatal(r)
+		}
+		return r
+	}
+	r := preview()
+	edit(2)
+	r["decision"] = "apply"
+	resourceInstallPost(t, ws, "evaluate", r, 409)
+	check("analyst", 2, 5)
+	edit(4)
+	r["decision"] = "keep"
+	kept := resourceInstallPost(t, ws, "evaluate", r, 200)
+	if len(recorder.calls) != 0 {
+		t.Fatal(recorder.calls)
+	}
+	check("analyst", 4, 5)
+	source["revision"] = kept["revision"]
+	source["automatic"] = false
+	r = preview()
+	r["decision"] = "apply"
+	resourceInstallPost(t, ws, "evaluate", r, 200)
+	check("analyst", 3, 3)
+	if len(recorder.calls) != 1 {
+		t.Fatal(recorder.calls)
+	}
+
+	recorder.calls = nil
+	source["revision"] = kept["revision"].(float64) + 1
+	source["automatic"] = false
+	pending := apply("e", map[string]any{"analyst": 2}, 0)
+	pending["decision"] = "apply"
+	failResourceCommit(t, ws)
+	resourceInstallPost(t, ws, "evaluate", pending, 500)
+	check("analyst", 3, 3)
+	if len(recorder.calls) != 0 {
+		t.Fatal("rolled back update notified runtime")
 	}
 }

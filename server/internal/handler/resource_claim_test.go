@@ -7,12 +7,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/service/resourcetest"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -704,5 +707,186 @@ func TestResourceWithdrawalDuringExecution(t *testing.T) {
 	}
 	if dbfx.Count(t, `SELECT count(*) FROM resource_cycle c JOIN resource_execution e ON c.id=e.cycle_id JOIN resource_pin p ON c.id=p.cycle_id WHERE c.issue_id=$1 AND e.task_id=$2 AND c.generation=1 AND p.snapshot_id=$3 AND c.released_at IS NOT NULL`, issue, task.ID, initial) != 1 {
 		t.Fatal("closed cycle not released")
+	}
+}
+
+// Each queued issue belongs to a different project. A claim alone does not
+// demonstrate that a worker has entered its directory.
+func queueResourceProjects(t *testing.T, ws, rt, key string, count int) map[string]string {
+	t.Helper()
+	var agent string
+	dbfx.QueryRow(t, "SELECT object_id::text FROM resource_binding WHERE workspace_id=$1 AND kind='agent' AND package_key=$2", ws, key).Scan(&agent)
+	fx := testutil.New(testPool, ws, testUserID)
+	paths := map[string]string{}
+	for range count {
+		dir := t.TempDir()
+		project := fx.Project(t, dir)
+		id := fx.Issue(t, "work", testutil.Cols{"project_id": project, "status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
+		task := fx.Task(t, agent, testutil.Cols{"issue_id": id, "runtime_id": rt, "originator_user_id": testUserID, "accountable_user_id": testUserID})
+		paths[task] = dir
+	}
+	return paths
+}
+
+func claimResourceBatch(t *testing.T, rt string, want int) []db.AgentTaskQueue {
+	t.Helper()
+	id := parseUUID(rt)
+	// The official batch API selects at most one task per agent per poll.
+	var tasks []db.AgentTaskQueue
+	for {
+		batch, _, err := testHandler.TaskService.ClaimTasksForRuntimes(t.Context(), []pgtype.UUID{id}, 10, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		tasks = append(tasks, batch...)
+		if len(tasks) > want {
+			t.Fatalf("claimed %d, want %d", len(tasks), want)
+		}
+		for _, task := range batch {
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task.ID)
+		}
+	}
+	if len(tasks) != want {
+		t.Fatalf("claimed %d, want %d", len(tasks), want)
+	}
+	return tasks
+}
+
+func finishResourceTask(t *testing.T, task db.AgentTaskQueue) {
+	t.Helper()
+	if _, err := testHandler.TaskService.CompleteTask(t.Context(), task.ID, []byte("{}"), "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exerciseResourceCapacity(t *testing.T, ws, rt, key string, limit int) {
+	t.Helper()
+	paths := queueResourceProjects(t, ws, rt, key, limit+1)
+	locker := daemon.NewLocalPathLocker()
+	start := func(task db.AgentTaskQueue) func() {
+		id := task.ID.String()
+		dir, ok := paths[id]
+		if !ok {
+			t.Fatalf("unexpected or duplicate task %s", id)
+		}
+		delete(paths, id)
+		release, err := locker.Acquire(t.Context(), dir, id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "started"), []byte(id), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return func() { release(); finishResourceTask(t, task) }
+	}
+	var running []func()
+	for _, task := range claimResourceBatch(t, rt, limit) {
+		running = append(running, start(task))
+	}
+	claimResourceBatch(t, rt, 0)
+	running[0]()
+	running[0] = start(claimResourceBatch(t, rt, 1)[0])
+	for _, finish := range running {
+		finish()
+	}
+	claimResourceBatch(t, rt, 0)
+	if len(paths) != 0 {
+		t.Fatal("unclaimed work")
+	}
+}
+
+func TestResourceCapacity(t *testing.T) {
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	a := map[string]any{"analyst": 1, "review": 3, "deliver": 5}
+	result := applyLimitRelease(t, ws, source, a, "a")
+	if result["state"] != "applied" {
+		t.Fatal(result)
+	}
+	for key, limit := range a {
+		exerciseResourceCapacity(t, ws, rt, key, limit.(int))
+	}
+	dbfx.Exec(t, "UPDATE agent_runtime SET max_concurrent_tasks=1 WHERE id=$1", rt)
+	exerciseResourceCapacity(t, ws, rt, "deliver", 1)
+	dbfx.Exec(t, "UPDATE agent_runtime SET max_concurrent_tasks=NULL WHERE id=$1", rt)
+	queueResourceProjects(t, ws, rt, "analyst", 4)
+	running := claimResourceBatch(t, rt, 1)
+	update := func(rev int, limits map[string]any, commit string) {
+		next := applyLimitRelease(t, ws, map[string]any{"subscription_id": result["subscription_id"], "automatic": true, "revision": rev}, limits, commit)
+		if next["state"] != "applied" {
+			t.Fatal(next)
+		}
+	}
+	update(1, map[string]any{"analyst": 3}, "b")
+	running = append(running, claimResourceBatch(t, rt, 2)...)
+	update(2, a, "a")
+	for _, task := range running {
+		claimResourceBatch(t, rt, 0)
+		if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='running'", task.ID) != 1 {
+			t.Fatal("task interrupted")
+		}
+		finishResourceTask(t, task)
+	}
+	finishResourceTask(t, claimResourceBatch(t, rt, 1)[0])
+	claimResourceBatch(t, rt, 0)
+}
+
+func TestResourceSharedDirectory(t *testing.T) {
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	applyLimitRelease(t, ws, source, map[string]any{"analyst": 3, "review": 3}, "a")
+	for _, key := range []string{"analyst", "review"} {
+		queueResourceProjects(t, ws, rt, key, 1)
+	}
+	tasks := claimResourceBatch(t, rt, 2)
+	locker := daemon.NewLocalPathLocker()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "writer")
+	first, second := tasks[0].ID.String(), tasks[1].ID.String()
+	unlock, err := locker.Acquire(t.Context(), dir, first, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err = os.WriteFile(path, []byte(first), 0600); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		release, err := locker.Acquire(t.Context(), dir, second, func(holder string) { waiting <- holder })
+		if err == nil {
+			err = os.WriteFile(path, []byte(second), 0600)
+			release()
+		}
+		done <- err
+	}()
+	select {
+	case holder := <-waiting:
+		if holder != first {
+			t.Fatal(holder)
+		}
+	case err := <-done:
+		t.Fatalf("second worker did not wait: %v", err)
+	}
+	verify := func(want string) {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatal(string(got), err)
+		}
+	}
+	verify(first)
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	verify(second)
+	for _, task := range tasks {
+		finishResourceTask(t, task)
 	}
 }

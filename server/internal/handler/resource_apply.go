@@ -2,14 +2,15 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"net/http"
 )
 
 func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx pgx.Tx, s db.ResourceSubscription, current db.ResourceInstall, user, op pgtype.UUID, source resourceRequest, req resourceCandidate, p *service.ResourcePackage, rt db.AgentRuntime) {
@@ -46,7 +47,11 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		return
 	}
 	req.LocalDigest = local.Hash
-	upstream := p.Objects()
+	upstream, err := p.UpstreamObjects(local)
+	if err != nil {
+		resourceFailure(w, err)
+		return
+	}
 	conflicts, err := local.Merge(ctx, tx, s.WorkspaceID, current, p, req.Decision == "apply")
 	if err != nil {
 		resourceFailure(w, err)
@@ -82,6 +87,7 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		writeJSON(w, 200, response)
 		return
 	}
+	changed := map[pgtype.UUID]struct{}{}
 	response := resourceResponse{"state": "applied", "subscription_id": s.ID, "revision": s.Revision + 1}
 	if req.Decision == "keep" && source.Branch != s.Branch {
 		// Clients that only know the update preview send keep instead of cancel.
@@ -89,8 +95,11 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 	} else if req.Decision == "keep" {
 		_, err = tx.Exec(ctx, `UPDATE resource_subscription SET revision=revision+1,auto_update=false,authorized_by=$3,removed_at=NULL,checked_at=now(),check_result='idle' WHERE workspace_id=$1 AND id=$2`, s.WorkspaceID, s.ID, user)
 	} else {
+		if len(p.Warnings) > 0 {
+			response["reason"] = strings.Join(p.Warnings, " · ")
+		}
 		var objects []service.ResourceObject
-		objects, err = h.syncResourceObjects(ctx, tx, s.WorkspaceID, user, rt, p, local.Objects, s.ID)
+		objects, err = h.syncResourceObjects(ctx, tx, s.WorkspaceID, user, rt, p, local.Objects, s.ID, changed)
 		install := resourceID()
 		if err == nil {
 			err = service.RecordResourceInstall(ctx, tx, s.WorkspaceID, s.ID, install, req.Commit, req.Manifest, p, objects, upstream)
@@ -105,6 +114,9 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 	if err != nil {
 		resourceFailure(w, err)
 		return
+	}
+	for runtimeID := range changed {
+		h.TaskService.NotifyRuntimeCapacityChanged(runtimeID)
 	}
 	if len(p.Workflows) > 0 && response["state"] == "applied" {
 		h.publishIssueWorkflowChanged(uuidToString(s.WorkspaceID), db.Member{UserID: user}, "updated")

@@ -117,6 +117,29 @@ func Build(v Variant) Release {
 			files["workflows/analysis-demo.json"] = []byte(workflow)
 		}
 	}
+	return seal(files, v)
+}
+
+func WithLimits(limits map[string]any) Release {
+	files := Build(Analysis).Files
+	var agents []map[string]any
+	if err := json.Unmarshal(files["agents.json"], &agents); err != nil {
+		panic(err)
+	}
+	for _, agent := range agents {
+		if value, ok := limits[agent["key"].(string)]; ok {
+			agent["max_concurrent_tasks"] = value
+		}
+	}
+	raw, err := json.Marshal(agents)
+	if err != nil {
+		panic(err)
+	}
+	files["agents.json"] = raw
+	return seal(files, Analysis)
+}
+
+func seal(files map[string][]byte, v Variant) Release {
 	hashes := map[string]string{}
 	for k, b := range files {
 		hashes[k] = fmt.Sprintf("%x", sha256.Sum256(b))

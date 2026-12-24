@@ -25,6 +25,7 @@ type ResourceManifest struct {
 	Files         map[string]string `json:"files"`
 }
 type ResourcePackage struct {
+	Warnings  []string
 	Manifest  ResourceManifest
 	Files     map[string][]byte
 	Skills    map[string]string

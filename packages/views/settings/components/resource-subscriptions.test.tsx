@@ -15,6 +15,9 @@ vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
 }));
 
+const success = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { success, error: vi.fn(), info: vi.fn() } }));
+
 const invoke = vi.fn();
 
 function addSource() {
@@ -100,7 +103,7 @@ describe("ResourceSubscriptionsTab", () => {
         changes: ["+ Analysis · 1", "= analysis/todo · todo → Reader", "! started → done · Delivery"],
         runtimes: [{ id: "rt", name: "My runtime" }],
       };
-      return { state: action === "resume" ? "applied" : "cancelled" };
+      return { state: action === "resume" ? "applied" : "cancelled", reason: "reader: ignored max_concurrent_tasks" };
     });
     mountResourceTab(invoke);
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Git repository" })).toBeEnabled());
@@ -114,6 +117,9 @@ describe("ResourceSubscriptionsTab", () => {
       ...(action === "resume" ? { runtime_id: "rt", candidate_id: "candidate" } : {}),
     })));
     expect(invoke.mock.calls.filter(([input]) => input.action === "install")).toHaveLength(1);
+    if (action === "resume") {
+      await waitFor(() => expect(success).toHaveBeenCalledWith(expect.any(String), { description: "reader: ignored max_concurrent_tasks" }));
+    }
   });
 
   it("does not submit a candidate when there are no compatible runtimes", async () => {

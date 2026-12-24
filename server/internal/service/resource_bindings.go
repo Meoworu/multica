@@ -2,13 +2,16 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
+	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 )
 
 type ResourceAgent struct {
+	MaxConcurrentTasks             int32 `json:"max_concurrent_tasks,omitempty"`
 	Key, Name, Instructions, Model string
 	ThinkingLevel                  string `json:"thinking_level"`
 	Skills                         []string
@@ -93,8 +96,26 @@ type ResourceWorkflow struct {
 func (p *ResourcePackage) resolveBindings() error {
 	const agents = ResourcePathError("agents.json")
 	const squads = ResourcePathError("squads.json")
-	if b, ok := p.Files[string(agents)]; ok && !uniqueJSON(b, &p.Agents) {
-		return agents
+	if b, ok := p.Files[string(agents)]; ok {
+		var entries []struct {
+			ResourceAgent
+			Limit json.RawMessage `json:"max_concurrent_tasks"`
+		}
+		if !uniqueJSON(b, &entries) {
+			return agents
+		}
+		for _, entry := range entries {
+			a := entry.ResourceAgent
+			if entry.Limit != nil {
+				var limit int32
+				if json.Unmarshal(entry.Limit, &limit) == nil && agentconfig.IsValidMaxConcurrentTasks(limit) {
+					a.MaxConcurrentTasks = limit
+				} else {
+					p.Warnings = append(p.Warnings, fmt.Sprintf("%s: ignored max_concurrent_tasks (expected integer %d–%d)", a.Key, agentconfig.MinMaxConcurrentTasks, agentconfig.MaxMaxConcurrentTasks))
+				}
+			}
+			p.Agents = append(p.Agents, a)
+		}
 	}
 	if b, ok := p.Files[string(squads)]; ok && !uniqueJSON(b, &p.Squads) {
 		return squads

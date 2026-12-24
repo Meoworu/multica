@@ -401,11 +401,14 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 		resourceFailure(w, err)
 		return
 	}
-	objects, err := h.syncResourceObjects(ctx, tx, ws, user, runtime, pkg, nil, sub)
+	objects, err := h.syncResourceObjects(ctx, tx, ws, user, runtime, pkg, nil, sub, nil)
 	if err == nil {
 		err = service.RecordResourceInstall(ctx, tx, ws, sub, install, req.Commit, req.Manifest, pkg, objects, objects)
 	}
 	response := resourceResponse{"state": "applied", "subscription_id": sub, "revision": 1}
+	if len(pkg.Warnings) > 0 {
+		response["reason"] = strings.Join(pkg.Warnings, " · ")
+	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE resource_check SET state='applied',candidate=NULL,result=$3,subscription_id=$4 WHERE workspace_id=$1 AND id=$2`, ws, id, response, sub)
 	}

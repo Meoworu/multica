@@ -40,6 +40,25 @@ func (p *ResourcePackage) SkillFiles(key string) map[string][]byte {
 	return files
 }
 
+// UpstreamObjects preserves the last declared limit across omitted releases.
+// Only the binding inherits this value. The manifest and local edits stay separate.
+func (p *ResourcePackage) UpstreamObjects(local LocalResourceState) ([]ResourceObject, error) {
+	upstream := *p
+	upstream.Agents = slices.Clone(p.Agents)
+	for i, a := range upstream.Agents {
+		prev, ok := local.Baseline["agent/"+a.Key]
+		if !ok || a.MaxConcurrentTasks != 0 {
+			continue
+		}
+		var old ResourceAgent
+		if err := json.Unmarshal(prev.Value, &old); err != nil {
+			return nil, err
+		}
+		upstream.Agents[i].MaxConcurrentTasks = old.MaxConcurrentTasks
+	}
+	return upstream.Objects(), nil
+}
+
 func (p *ResourcePackage) Objects() []ResourceObject {
 	var result []ResourceObject
 	for _, key := range slices.Sorted(maps.Keys(p.Skills)) {

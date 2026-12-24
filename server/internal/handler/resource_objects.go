@@ -52,7 +52,7 @@ func (h *Handler) createResourceAgent(ctx context.Context, q *db.Queries, ws, us
 	params := db.CreateAgentParams{
 		WorkspaceID: ws, Name: a.Name, Instructions: a.Instructions, OwnerID: user,
 		RuntimeID: rt.ID, RuntimeMode: rt.RuntimeMode, RuntimeConfig: []byte("{}"),
-		Visibility: perm.legacyVisibility(), PermissionMode: perm.mode, MaxConcurrentTasks: 1,
+		Visibility: perm.legacyVisibility(), PermissionMode: perm.mode, MaxConcurrentTasks: max(1, a.MaxConcurrentTasks),
 		Model: resourceText(a.Model), ThinkingLevel: resourceText(a.ThinkingLevel),
 	}
 	if err := h.setEmptyAgentSecrets(&params); err != nil {
@@ -109,7 +109,7 @@ func resourceMetadata(v any) json.RawMessage {
 	return data
 }
 
-func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, rt db.AgentRuntime, p *service.ResourcePackage, old []service.ResourceObject, sub pgtype.UUID) ([]service.ResourceObject, error) {
+func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, rt db.AgentRuntime, p *service.ResourcePackage, old []service.ResourceObject, sub pgtype.UUID, changed map[pgtype.UUID]struct{}) ([]service.ResourceObject, error) {
 	if _, err := tx.Exec(ctx, "SET LOCAL multica.resource_install = 'on'"); err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user p
 		}
 		if prev.ID.Valid {
 			o.ID = prev.ID
-			if err := syncExistingResource(ctx, tx, ws, user, p, *o, prev, skills, agents, oldSkills, oldAgents); err != nil {
+			if err := syncExistingResource(ctx, tx, ws, user, p, *o, prev, skills, agents, oldSkills, oldAgents, changed); err != nil {
 				return nil, err
 			}
 			if o.Kind == "skill" {
@@ -209,7 +209,7 @@ func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user p
 	return objects, nil
 }
 
-func syncExistingResource(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, p *service.ResourcePackage, o, prev service.ResourceObject, skills, agents, oldSkills, oldAgents map[string]pgtype.UUID) error {
+func syncExistingResource(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, p *service.ResourcePackage, o, prev service.ResourceObject, skills, agents, oldSkills, oldAgents map[string]pgtype.UUID, changed map[pgtype.UUID]struct{}) error {
 	q := db.New(tx)
 	switch o.Kind {
 	case "skill":
@@ -232,8 +232,16 @@ func syncExistingResource(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, 
 		if err := json.Unmarshal(o.Value, &a); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE agent SET name=$3,instructions=$4,updated_at=now() WHERE workspace_id=$1 AND id=$2`, ws, o.ID, a.Name, a.Instructions); err != nil {
+		var before service.ResourceAgent
+		if err := json.Unmarshal(prev.Value, &before); err != nil {
 			return err
+		}
+		var runtimeID pgtype.UUID
+		if err := tx.QueryRow(ctx, `UPDATE agent SET name=$3,instructions=$4,max_concurrent_tasks=$5,updated_at=now() WHERE workspace_id=$1 AND id=$2 RETURNING runtime_id`, ws, o.ID, a.Name, a.Instructions, a.MaxConcurrentTasks).Scan(&runtimeID); err != nil {
+			return err
+		}
+		if before.MaxConcurrentTasks != a.MaxConcurrentTasks && runtimeID.Valid {
+			changed[runtimeID] = struct{}{}
 		}
 		for _, k := range prev.Bindings {
 			if !slices.Contains(a.Skills, k) {

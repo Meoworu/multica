@@ -79,7 +79,7 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
         if (input.action !== "toggle" && !(input.action === "decision" && input.decision === "keep")) {
           toast.success(input.action === "install" || (input.action === "resume" && !input.subscription_id)
             ? t(($) => $.resources.installed)
-            : t(($) => $.resources.updated));
+            : t(($) => $.resources.updated), { description: result.reason });
         }
         break;
       case "removed":
