@@ -7,22 +7,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type ResourceObject struct {
-	ID          pgtype.UUID       `json:"id"`
-	Key         string            `json:"key"`
-	Kind        string            `json:"kind"`
-	Name        string            `json:"name"`
-	FileDigests map[string]string `json:"file_digests,omitempty"`
-	Description *string           `json:"description,omitempty"`
-	Version     string            `json:"version,omitempty"`
-	Files       []string          `json:"files,omitempty"`
-	Bindings    []string          `json:"bindings,omitempty"`
-	Value       json.RawMessage   `json:"value,omitempty"`
+	Roles       map[string]string    `json:"roles,omitempty"`
+	StatusKeys  map[string]string    `json:"status_keys,omitempty"`
+	Steps       []issueworkflow.Step `json:"steps,omitempty"`
+	ID          pgtype.UUID          `json:"id"`
+	Key         string               `json:"key"`
+	Kind        string               `json:"kind"`
+	Name        string               `json:"name"`
+	FileDigests map[string]string    `json:"file_digests,omitempty"`
+	Description *string              `json:"description,omitempty"`
+	Version     string               `json:"version,omitempty"`
+	Files       []string             `json:"files,omitempty"`
+	Bindings    []string             `json:"bindings,omitempty"`
+	Value       json.RawMessage      `json:"value,omitempty"`
 }
 
 func (p *ResourcePackage) SkillFiles(key string) map[string][]byte {
@@ -47,7 +52,7 @@ func (p *ResourcePackage) Objects() []ResourceObject {
 	}
 	for _, key := range slices.Sorted(maps.Keys(p.Workflows)) {
 		w := p.Workflows[key]
-		result = append(result, ResourceObject{Key: key, Kind: "workflow", Name: w.Name, Version: w.Version, Bindings: slices.Sorted(maps.Keys(w.Roles)), Value: w.Definition})
+		result = append(result, ResourceObject{Key: key, Kind: "workflow", Name: w.Name, Version: w.Version, Bindings: slices.Sorted(maps.Keys(w.Roles)), Value: w.Definition, Roles: maps.Clone(w.Roles), StatusKeys: maps.Clone(w.StatusKeys), Steps: slices.Clone(w.Resolved)})
 	}
 	for _, s := range p.Squads {
 		v, _ := json.Marshal(s)
@@ -62,6 +67,18 @@ func RecordResourceInstall(ctx context.Context, tx pgx.Tx, ws, sub, install pgty
 	upstream = slices.Clone(upstream)
 	for i, obj := range objects {
 		upstream[i].ID = obj.ID
+		if obj.Kind == "workflow" {
+			if p.Workflows[obj.Key].Preserved != nil {
+				var previous ResourceObject
+				if err := tx.QueryRow(ctx, "SELECT upstream FROM resource_binding WHERE workspace_id=$1 AND subscription_id=$2 AND kind='workflow' AND object_id=$3 AND package_key=$4", ws, sub, obj.ID, obj.Key).Scan(&previous); err != nil {
+					return err
+				}
+				upstream[i].Steps = previous.Steps
+				upstream[i].StatusKeys = previous.StatusKeys
+			} else {
+				upstream[i] = obj
+			}
+		}
 		if obj.Kind == "skill" {
 			// Retain the last upstream baseline even after the install snapshot is collected.
 			upstream[i].FileDigests = map[string]string{}

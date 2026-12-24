@@ -51,7 +51,6 @@ it.each(["", "diff --git a/button b/button"])(
         diff ? "Accept and commit locally" : "Accept without a commit",
       ),
     );
-    fireEvent.click(screen.getByTestId("agent-question-submit"));
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
         choice: "accept_commit",
@@ -62,111 +61,6 @@ it.each(["", "diff --git a/button b/button"])(
     );
   },
 );
-
-it("offers only two choices after review and defers without starting tests", () => {
-  const submit = vi.fn();
-  const item = {
-    status: "awaiting_user",
-    phase: "review",
-    run_id: "run",
-    state: {
-      head: "head",
-      candidate_tree: "tree",
-      manual: { stage: "choice", round: 0 },
-    },
-  } as unknown as Demand;
-  renderWithI18n(<DemandApproval item={item} submit={submit} />);
-  expect(screen.getAllByRole("radio")).toHaveLength(2);
-  fireEvent.click(screen.getByText("Test later"));
-  fireEvent.click(screen.getByTestId("agent-question-submit"));
-  expect(submit).toHaveBeenCalledTimes(1);
-  expect(submit).toHaveBeenCalledWith(
-    expect.objectContaining({ choice: "defer_self_test", round: 0 }),
-  );
-});
-
-it("separates saving from final local approval", () => {
-  const submit = vi.fn();
-  const item = {
-    status: "verifying",
-    run_id: "r",
-    branch: "FD-7",
-    state: {
-      interaction: true,
-      head: "head",
-      candidate_tree: "tree",
-      manual: {
-        stage: "path",
-        round: 2,
-        digest: "d",
-        pending: ["a", "b"],
-        paths: ["a", "b"].map((id) => ({
-          id,
-          name: id,
-          steps: ["open"],
-          assertions: [{ id, expected: "visible", required: true }],
-        })),
-      },
-    },
-  } as unknown as Demand;
-  renderWithI18n(<DemandApproval item={item} submit={submit} />);
-  const radios = screen.getAllByRole("radio");
-  expect(radios).toHaveLength(6);
-  fireEvent.click(radios[0]!);
-  fireEvent.click(radios[3]!);
-  expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Save draft"));
-  expect(submit.mock.calls[0]?.[0]).toMatchObject({
-    choice: "save_manual_draft",
-  });
-  expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("final_action");
-  fireEvent.click(screen.getByText("Save draft"));
-  expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1]);
-});
-
-it.each([
-  ["Pass", "Submit results", "report_only"],
-  ["Skip", "Submit results", "report_only"],
-])("sends the final intent for %s", (label, button, action) => {
-  const submit = vi.fn();
-  const item = {
-    status: "verifying",
-    run_id: "r",
-    branch: "FD-7",
-    state: {
-      interaction: true,
-      head: "head",
-      candidate_tree: "tree",
-      manual: {
-        stage: "path",
-        round: 2,
-        digest: "d",
-        draft_revision: 3,
-        pending: ["a"],
-        paths: [
-          {
-            id: "a",
-            name: "one",
-            steps: ["open"],
-            assertions: [{ id: "a1", expected: "visible", required: true }],
-          },
-        ],
-      },
-    },
-  } as unknown as Demand;
-  renderWithI18n(<DemandApproval item={item} submit={submit} />);
-  fireEvent.click(screen.getByRole("radio", { name: label }));
-  if (label === "Skip")
-    fireEvent.click(screen.getByText("Environment unavailable"));
-  fireEvent.click(screen.getByRole("button", { name: button }));
-  expect(submit).toHaveBeenCalledWith(
-    expect.objectContaining({
-      choice: "submit_manual_batch",
-      draft_revision: 3,
-      final_action: action,
-    }),
-  );
-});
 
 it("requires a separate explicit report decision even when all checks pass", () => {
   const submit = vi.fn();
@@ -208,33 +102,8 @@ it("requires a separate explicit report decision even when all checks pass", () 
   } as unknown as Demand;
   renderWithI18n(<DemandApproval item={item} submit={submit} />);
   expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Record results only"));
-  expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: /Submit|Continue/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Record results only" }));
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({ choice: "record_only", report_digest: "report" }),
-  );
-});
-
-it("continues deferred verification on the current candidate without reassigning the issue", () => {
-  const submit = vi.fn();
-  const item = {
-    status: "deferred",
-    phase: "review",
-    run_id: "run",
-    state: {
-      interaction: true,
-      head: "head",
-      candidate_tree: "tree",
-      manual: { stage: "deferred", round: 0 },
-    },
-  } as unknown as Demand;
-  renderWithI18n(<DemandApproval item={item} submit={submit} />);
-  expect(screen.queryByText("Test later")).toBeNull();
-  fireEvent.click(screen.getByText("Continue manual verification"));
-  expect(submit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByTestId("agent-question-submit"));
-  expect(submit).toHaveBeenCalledWith(
-    expect.objectContaining({ choice: "start_manual", candidate_tree: "tree" }),
   );
 });

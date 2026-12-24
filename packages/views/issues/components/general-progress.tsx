@@ -1,8 +1,6 @@
 import type { Demand, DemandInput } from "@multica/core/issues";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
-import { DemandQuestion } from "./demand-question";
-import { GeneralSelfTest } from "./general-self-test";
 
 type Props = {
   item: Demand;
@@ -58,15 +56,11 @@ export function GeneralProgress({item,allowed,send}: Props) {
       {info.timing_incomplete && <p>{t($ => $.demand.timing)}</p>}
       {item.blocked_reason && <p role="alert">{item.blocked_reason === "candidate_changed" ? t($ => $.demand.candidateChanged) : item.blocked_reason}</p>}
       {allowed && status === "blocked" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
-      {allowed && phase === "product" && status === "awaiting_user" && state.question && (
-        <DemandQuestion questionId={state.question_id} question={state.question}
-          submit={input => send("decision",input)} />
-      )}
       {allowed && selfTest && (current ? (
-        <GeneralSelfTest key={item.revision} submit={input => send("decision", {
-          ...input, round:item.round, candidate_tree:state.candidate_tree, report_digest:info.report_digest,
-        })} />
-      ) : <p role="alert">{t($ => $.demand.unknownStage)}</p>)}
+        <Button size="sm" onClick={() => send("decision", {
+          choice: "accept", round: item.round, candidate_tree: state.candidate_tree, report_digest: info.report_digest,
+        })}>{t($ => $.demand.complete)}</Button>
+       ) : <p role="alert">{t($ => $.demand.unknownStage)}</p>)}
       {allowed && ["blocked","awaiting_user"].includes(status) && (
         <Button size="sm" variant="ghost" onClick={() => send("cancel")}>{t($ => $.demand.stop)}</Button>
       )}

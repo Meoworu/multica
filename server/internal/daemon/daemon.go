@@ -201,6 +201,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
 	}
+	if task.IssueID != "" {
+		env["MULTICA_ISSUE_ID"] = task.IssueID
+	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
 	// would lose it. Forward it explicitly (MUL-10770).
@@ -278,16 +281,15 @@ const (
 // reportTerminalTask gives the durable outbox one insertion point without
 // revisiting every task exit when it is added.
 type terminalTaskReport struct {
-	pendingQuestions string
-	kind             terminalTaskReportKind
-	taskID           string
-	output           string
-	branchName       string
-	errorMessage     string
-	sessionID        string
-	workDir          string
-	durableWorkDir   string
-	failureReason    string
+	kind           terminalTaskReportKind
+	taskID         string
+	output         string
+	branchName     string
+	errorMessage   string
+	sessionID      string
+	workDir        string
+	durableWorkDir string
+	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
@@ -7282,7 +7284,6 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionID:             result.SessionID,
 			workDir:               result.WorkDir,
 			durableWorkDir:        result.DurableWorkDir,
-			pendingQuestions:      result.pendingQuestions,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		})
@@ -7328,7 +7329,6 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
-			pendingQuestions:      result.pendingQuestions,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
@@ -7436,11 +7436,6 @@ func (d *Daemon) terminalReportClock() time.Time {
 func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report *terminalTaskReport, persisted bool, schedule []time.Duration) error {
 	if d.terminalReportSend != nil {
 		return d.terminalReportSend(ctx, *report, schedule)
-	}
-	if report.pendingQuestions != "" {
-		if err := d.syncPendingQuestions(ctx, report, persisted); err != nil {
-			return err
-		}
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
@@ -10004,14 +9999,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
-	if task.IssueID != "" && taskTempDir != "" && task.Demand == nil {
-		agentEnv["MULTICA_QUESTION_OUTBOX"] = taskTempDir
-		defer func() {
-			if e := reconcileTaskQuestions(ctx, taskTempDir, task, agentToken, d.cfg.ServerBaseURL, &taskResult.pendingQuestions); e != nil {
-				taskLog.Warn("question reconciliation incomplete", "error", e)
-			}
-		}()
-	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}

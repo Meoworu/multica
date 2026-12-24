@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -56,17 +54,11 @@ func (w *demandWorkspace) generalSnapshot(ctx context.Context) (ev protocol.Gene
 	if _, err = w.git(ctx, "diff", "--cached", "--quiet", "HEAD", "--"); err != nil {
 		return ev, errCandidate
 	}
-	temp, e := os.MkdirTemp("", "general-index-")
+	git, closeIndex, e := w.workflowIndex(ctx)
 	if e != nil {
 		return ev, e
 	}
-	defer os.RemoveAll(temp)
-	git := func(args ...string) (string, error) {
-		return demandGit(ctx, w.Tree, []string{"GIT_INDEX_FILE=" + filepath.Join(temp, "index")}, args...)
-	}
-	if _, err = git("read-tree", w.BaseSHA); err != nil {
-		return
-	}
+	defer closeIndex()
 	if _, err = git("add", "-A", "--", ".", ":(exclude)"+w.FeatureRel); err != nil {
 		return
 	}
@@ -83,8 +75,8 @@ func (w *demandWorkspace) generalSnapshot(ctx context.Context) (ev protocol.Gene
 	if e != nil || !demandHex.MatchString(ev.Tree) {
 		return ev, errCandidate
 	}
-	ev.Diff, e = git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", w.BaseSHA, "--")
-	if e != nil || len(ev.Diff) > 512*1024 || !utf8.ValidString(ev.Diff) {
+	ev.Diff, e = w.candidateDiff(ctx, ev.Tree)
+	if e != nil {
 		return ev, errCandidate
 	}
 	if ev.Diff != "" {

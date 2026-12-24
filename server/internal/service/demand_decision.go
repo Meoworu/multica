@@ -6,36 +6,16 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"slices"
-	"strings"
 )
 
 func (d *demandRecord) decide(actor pgtype.UUID, r DemandRequest) (bool, error) {
 	s := &d.State
-	if materialAction(r.Choice) {
-		return d.decideMaterials(actor, r)
-	}
 	if s.Materials != nil && (r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc") {
-		return false, ErrDemandConflict
-	}
-	if s.Materials != nil && d.Phase == "materials" && r.Choice == "answer" &&
-		(s.Materials.Question == nil || s.Materials.Wait == nil || s.Materials.Wait.Reason != "feishu-account" || !slices.Contains(s.Materials.Question.AvailableActions, "answer")) {
 		return false, ErrDemandConflict
 	}
 	m := s.Manual
 	if r.Choice == "replace_tech_doc" || r.Choice == "withdraw_tech_doc" {
 		return d.changeTechnicalSource(actor, r)
-	}
-	if r.Choice == "answer" {
-		if actor != d.ActorID || d.Status != "awaiting_user" || s.Question == "" || (!questionPhase(d.Phase) && !(choicePhase(d.Phase) && s.Confirmation != nil && len(s.Confirmation.Questions) > 0)) || s.QuestionID == "" || r.QuestionID != s.QuestionID || !safeDemandText(r.Note) || r.Development != nil {
-			return false, ErrDemandInvalid
-		}
-		if s.FeishuQuestion && !protocol.ValidFeishuUser(strings.TrimSpace(r.Note)) {
-			return false, ErrDemandInvalid
-		}
-		s.Answer = r.Note
-		s.Question = ""
-		d.Status = "preparing"
-		return true, nil
 	}
 	if actor != d.ActorID || !d.RunID.Valid || r.RunID != util.UUIDToString(d.RunID) || r.Head != s.Head || r.CandidateTree != s.CandidateTree || !demandSHA.MatchString(r.CandidateTree) || s.Review == nil || s.Review.Verdict != "PASS" || s.Review.Tree != r.CandidateTree || s.Review.Head != r.Head || m == nil || m.Round != r.Round {
 		return false, ErrDemandConflict

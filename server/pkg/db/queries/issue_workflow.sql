@@ -124,16 +124,21 @@ ORDER BY created_at, id;
 
 -- name: CountProjectIssuesByStatus :many
 -- Status census for a workflow switch or step removal, including terminal
--- issues: every issue of the project must end on a status its workflow lists.
+-- issues. Active pinned issues keep the workflow selected at dispatch.
 SELECT status, COUNT(*)::bigint AS issue_count
-FROM issue
-WHERE workspace_id = sqlc.arg('workspace_id')::uuid
-  AND project_id = ANY(sqlc.arg('project_ids')::uuid[])
+FROM issue AS i
+WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
+  AND i.project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM resource_cycle c
+    WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id
+      AND c.workflow_id IS NOT NULL AND c.closed_at IS NULL
+  )
 GROUP BY status
 ORDER BY status;
 
 -- name: RemapProjectIssueStatus :many
--- Moves every issue of the given projects from one status to another as part
+-- Moves unpinned issues of the given projects from one status to another as part
 -- of an administrative workflow change. Mirrors UpdateIssueStatus: the issue
 -- is re-ranked to the top of its new column, the revision advances, and a
 -- duplicate mark only survives cancelled -> cancelled (never the case here,
@@ -155,6 +160,11 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
   AND i.project_id = ANY(sqlc.arg('project_ids')::uuid[])
   AND i.status = sqlc.arg('from_status')::text
   AND i.status <> sqlc.arg('to_status')::text
+  AND NOT EXISTS (
+    SELECT 1 FROM resource_cycle c
+    WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id
+      AND c.workflow_id IS NOT NULL AND c.closed_at IS NULL
+  )
 RETURNING i.*;
 
 -- name: LockProjectForWorkflowChange :one

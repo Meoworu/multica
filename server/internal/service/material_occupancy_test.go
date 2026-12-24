@@ -7,7 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/dbid"
-	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestMaterialOccupancyAcrossResourceBindings(t *testing.T) {
@@ -95,18 +94,4 @@ func TestMaterialOccupancyAcrossResourceBindings(t *testing.T) {
 	check(b.index, true)
 	exec(update+"daemon_id='other' WHERE id=$1", demands[a.index].ID)
 	check(b.index, false)
-}
-
-func TestMaterialOccupancyDeniedByDaemon(t *testing.T) {
-	d, _ := materialDecisionFixture()
-	d.TaskID = dbid.NewV7()
-	m := d.State.Materials
-	m.Recovery = &protocol.MaterialRecovery{SafetyCheck: "clear"}
-	q := &protocol.MaterialQuestion{Kind: "materials-conflict", QuestionID: util.UUIDToString(d.TaskID), TaskID: util.UUIDToString(d.IssueID), RunID: util.UUIDToString(d.RunID), SourceRevision: m.Input.SourceRevision, AvailableActions: []string{"recheck_conflict"}, Display: "occupied"}
-	if err := d.acceptMaterialQuestion(protocol.DirectEvidence{MaterialQuestion: q, Question: q.Display}); err != nil {
-		t.Fatal(err)
-	}
-	if m.Recovery.SafetyCheck != "occupied" {
-		t.Fatal("denied claim kept the reservation")
-	}
 }

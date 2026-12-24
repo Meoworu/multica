@@ -1,3 +1,4 @@
+import type { IssueWorkflow } from "./issue-workflow";
 import type { Label } from "./label";
 import type { IssuePropertyValues } from "./property";
 
@@ -202,6 +203,7 @@ export interface IssueAutopilotOrigin {
 }
 
 export interface Issue {
+  pinned_workflow?: Pick<IssueWorkflow, "id" | "name" | "steps">;
  blocked_by?: IssueBlocker[];
  blocked_count?: number;
  /** The issues waiting on this one. Only the detail read carries it. */

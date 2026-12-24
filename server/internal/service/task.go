@@ -41,7 +41,6 @@ import (
 )
 
 type TaskService struct {
-	questionWake chan pgtype.UUID
 	// RecordMemberActivity enables the member_delegation_day ledger, which
 	// only feeds self-host telemetry. Off unless the server enables telemetry
 	// at startup, so DO_NOT_TRACK stops collection, not just delivery.
@@ -364,7 +363,7 @@ func NewTaskService(q *db.Queries, tx TxStarter, hub *realtime.Hub, bus *events.
 	if len(wakeups) > 0 {
 		wakeup = wakeups[0]
 	}
-	return &TaskService{questionWake: make(chan pgtype.UUID, 64), Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup}
+	return &TaskService{Queries: q, TxStarter: tx, Hub: hub, Bus: bus, Wakeup: wakeup}
 }
 
 var trivialDoneMarkers = []string{
@@ -7082,11 +7081,7 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				// projects a nonterminal custom key onto a built-in, so this is
 				// a key comparison on purpose. (MUL-6243, MUL-7240)
 				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-				managed := false
-				if os.Getenv("MULTICA_LOCAL_MODE") == "1" && effectiveStatus == "in_progress" {
-					managed, _ = s.ConfirmationManaged(ctx, issue.WorkspaceID, issue.ID, "fallback_denied")
-				}
-				if !managed && effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
+				if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
 					processedIssues[issueKey] = true
 					hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
 					if checkErr != nil {
@@ -8233,10 +8228,6 @@ func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQ
 // is not available; the hint only means that a queued successor may have
 // become claimable because an agent-capacity or serialization barrier cleared.
 func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
-	select {
-	case s.questionWake <- task.ID:
-	default:
-	}
 	s.forgetTaskReclaim(task)
 	s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
 }

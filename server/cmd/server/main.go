@@ -758,7 +758,6 @@ func main() {
 	if os.Getenv("MULTICA_LOCAL_MODE") == "1" {
 		go service.RunMetricMaintenance(sweepCtx, pool)
 		go h.TaskService.RunGeneral(sweepCtx, pool)
-		go h.TaskService.RunConfirmations(sweepCtx, pool)
 	}
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())

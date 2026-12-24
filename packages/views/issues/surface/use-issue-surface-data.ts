@@ -449,15 +449,16 @@ export function useIssueSurfaceData({
         columnStatus.negated,
       ),
       projectWorkflow,
+      projectId,
     );
-  }, [columnStatus, catalog, projectWorkflow]);
+  }, [columnStatus, catalog, projectWorkflow, projectId]);
 
   // The columns Display can show or hide: this surface's workflow steps, or
   // the whole catalog without a workflow. A status filter does not change
   // them, since it overrides hidden columns rather than replacing them.
   const columnStatuses = useMemo<IssueStatus[]>(
-    () => workflowColumns(statusColumnKeys(catalog), scopeWorkflow),
-    [catalog, scopeWorkflow],
+    () => workflowColumns(statusColumnKeys(catalog), scopeWorkflow, projectId),
+    [catalog, scopeWorkflow, projectId],
   );
 
   const activeFilters = useMemo(

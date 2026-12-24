@@ -44,6 +44,8 @@ export interface IssueWorkflowStep {
 }
 
 export interface IssueWorkflow {
+  retained_statuses?: Record<string, string[]>;
+  resource?: { subscription_id: string; key: string; version: string; git_commit: string; squad_ids: string[] };
   id: string;
   workspace_id: string;
   name: string;

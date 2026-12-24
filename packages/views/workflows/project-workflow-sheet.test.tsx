@@ -74,6 +74,19 @@ describe("ProjectWorkflowSheet", () => {
     expect(screen.getByRole("button", { name: /todo/ })).toBeInTheDocument();
   });
 
+  it("shows the selected package revision without requiring a Git project", () => {
+    releaseWorkflow.resource = {
+      key: "analysis", version: "2", subscription_id: "sub", git_commit: "1234567890", squad_ids: ["research"],
+    };
+    try {
+      renderWithI18n(<ProjectWorkflowSheet project={project} open onOpenChange={vi.fn()} />);
+      expect(screen.getByText("analysis · 2 · 12345678")).toBeInTheDocument();
+      expect(screen.getByText("Release workflow")).toBeInTheDocument();
+    } finally {
+      delete releaseWorkflow.resource;
+    }
+  });
+
   it("closes the panel before going to workflow settings", () => {
     const onOpenChange = vi.fn();
     renderWithI18n(<ProjectWorkflowSheet project={project} open onOpenChange={onOpenChange} />);

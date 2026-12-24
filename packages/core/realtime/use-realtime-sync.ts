@@ -1758,19 +1758,12 @@ export function useRealtimeSync(
       const docId = (p as { doc_id?: string } | undefined)?.doc_id;
       if (wsId && docId) void qc.invalidateQueries({ queryKey: docKeys.comments(wsId, docId) });
     }));
-    const invalidateQuestions = (issueId:string) => {
-      const workspace=getCurrentWsId();
-      if (!workspace) return;
-      void qc.invalidateQueries({queryKey:["workspace",workspace,"issue",issueId,"questions"]});
-      void qc.invalidateQueries({queryKey:["workspace",workspace,"pending-questions"]});
-    };
     const unsubCommentCreated = ws.on("comment:created", (p) => {
       const payload = p as CommentCreatedPayload;
       const { comment, issue_revision: issueRevision } = payload;
       if (!comment?.issue_id) return;
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
-      invalidateQuestions(comment.issue_id);
       // A new comment bumps the parent issue's updated_at server-side
       // (MUL-5009), so any open board/list sorted by "Updated date" has
       // drifted. Refetch just those keys to re-sort the commented card into
@@ -1798,7 +1791,6 @@ export function useRealtimeSync(
       if (!comment?.issue_id) return;
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
-      invalidateQuestions(comment.issue_id);
       const wsId = getCurrentWsId();
       if (wsId) {
         invalidateLastActivitySortedIssueLists(qc, wsId);
@@ -1817,7 +1809,6 @@ export function useRealtimeSync(
       if (!issue_id) return;
       invalidateTimeline(issue_id);
       invalidateCommentFiles(issue_id);
-      invalidateQuestions(issue_id);
       const wsId = getCurrentWsId();
       if (wsId) {
         invalidateLastActivitySortedIssueLists(qc, wsId);

@@ -114,10 +114,10 @@ func TestResourceInstallResumeAndRepeat(t *testing.T) {
  JOIN agent_skill b ON b.agent_id=a.id JOIN skill k ON k.id=b.skill_id AND k.workspace_id=a.workspace_id
  JOIN squad s ON s.workspace_id=a.workspace_id AND s.leader_id=a.id
  JOIN squad_member m ON m.squad_id=s.id AND m.member_id=a.id AND m.member_type='agent'
- JOIN resource_workflow w ON w.workspace_id=a.workspace_id
+ JOIN issue_workflow w ON w.workspace_id=a.workspace_id
  WHERE a.workspace_id=$1 AND a.runtime_id=$2 AND a.name='Reader' AND k.name='sample'
  AND s.name='Team' AND s.handoff_mode='leader' AND m.role='Reader'
- AND w.definition->>'workflow'='sample' AND w.version='1'`, ws, runtimeID); n != 1 {
+ AND w.name='Sample' AND w.steps @> jsonb_build_array(jsonb_build_object('status_key','todo','handler',jsonb_build_object('type','agent','id',a.id::text)))`, ws, runtimeID); n != 1 {
 		t.Fatalf("expected one complete set of bound resources, got %d", n)
 	}
 	other, _ := resourceInstallWorkspace(t)
@@ -235,7 +235,7 @@ func TestResourceExternalReleaseInstall(t *testing.T) {
 	if installed["state"] != "applied" {
 		t.Fatal(installed)
 	}
-	for kind, count := range map[string]int{"agent": 14, "skill": 29, "squad": 2, "workflow": 0} {
+	for kind, count := range map[string]int{"agent": 14, "skill": 29, "squad": 2, "workflow": 2} {
 		if dbfx.Count(t, `SELECT count(*) FROM resource_binding WHERE workspace_id=$1 AND kind=$2`, ws, kind) != count {
 			t.Fatal(kind)
 		}

@@ -11,9 +11,15 @@ import type { IssueStatus, IssueWorkflow } from "@multica/core/types";
 export function workflowColumns(
   visible: readonly IssueStatus[] | null,
   workflow: IssueWorkflow | null,
+  projectId?: string | null,
 ): IssueStatus[] {
   if (!workflow) return visible ? [...visible] : [];
   const keys = workflow.steps.map((s) => s.status_key as IssueStatus);
+  if (projectId) {
+    for (const key of workflow.retained_statuses?.[projectId] ?? []) {
+      if (!keys.includes(key)) keys.push(key);
+    }
+  }
   if (!visible) return keys;
   const allowed = new Set(visible);
   return keys.filter((key) => allowed.has(key));
@@ -22,7 +28,7 @@ export function workflowColumns(
 /**
  * The workflow a surface's columns follow (MUL-7420). A project surface shows
  * its project's columns. Elsewhere, columns follow Default.
- * A status outside the workflow is never a column; a status filter
+ * Occupied pinned columns remain visible on the project board. A status filter
  * that picks keys explicitly shows exactly those — on a project too, which is
  * how an issue left in a status its workflow no longer lists is found.
  */

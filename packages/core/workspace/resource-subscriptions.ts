@@ -3,6 +3,8 @@ import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query
 import { z } from "zod";
 import { api, parseWithFallback } from "../api";
 import { parseResourceOperation, type ResourceOperation } from "../api/resource-subscriptions";
+import { issueWorkflowKeys } from "../issue-workflows/queries";
+import { issueStatusKeys } from "../issue-statuses/queries";
 import { workspaceKeys } from "./queries";
 
 export { canConfirmResourceOperation } from "../api/resource-subscriptions";
@@ -69,7 +71,7 @@ export function useResourceMutation(
     onSettled: (result) => {
       void client.invalidateQueries({ queryKey: resourceSubscriptionsOptions(wsId).queryKey });
       if (result?.state === "applied") {
-        for (const key of [workspaceKeys.agents, workspaceKeys.skills, workspaceKeys.squads]) {
+        for (const key of [workspaceKeys.agents, workspaceKeys.skills, workspaceKeys.squads, issueWorkflowKeys.all, issueStatusKeys.all]) {
           void client.invalidateQueries({ queryKey: key(wsId) });
         }
       }

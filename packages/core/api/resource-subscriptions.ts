@@ -37,6 +37,7 @@ const resource = z.object({
   key: id,
   name: text,
   version: text,
+  steps: z.array(z.object({ status_key: id })).optional().catch(undefined),
   files: strings.catch([]),
   bindings: strings.catch([]),
 });

@@ -1881,7 +1881,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
 		r.Post("/tasks/{taskId}/demand", h.ReportDemand)
 		r.Post("/tasks/{taskId}/progress", h.ReportTaskProgress)
-		r.Post("/tasks/{taskId}/pending-questions", h.StageTaskQuestions)
 		r.Post("/tasks/{taskId}/complete", h.CompleteTask)
 		r.Post("/tasks/{taskId}/fail", h.FailTask)
 		r.Post("/tasks/{taskId}/usage", h.ReportTaskUsage)
@@ -2474,7 +2473,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// The caller's issues with an agent result they have not seen
 				// yet; backs the sidebar's unread dot.
 				r.Get("/unread", h.ListIssueUnread)
-				r.With(handler.RequireHumanActor).Get("/pending-questions", h.ListPendingQuestions)
 				// The caller's subscribed issue ids; backs the "subscribed"
 				// relation filter on client-filtered surfaces.
 				r.Get("/subscribed", h.ListSubscribedIssueIDs)
@@ -2490,10 +2488,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetIssue)
 					r.Get("/demand", h.IssueDemand)
-					r.With(handler.RequireHumanActor).Get("/questions", h.IssueQuestions)
-					r.With(handler.RequireHumanActor).Post("/questions/{questionID}/retry", h.IssueQuestions)
-					r.With(handler.RequireHumanActor).Post("/questions/{questionID}/answer", h.IssueQuestions)
-					r.With(handler.RequireHumanActor).Post("/questions/{questionID}/ui-action", h.IssueQuestions)
 					r.Get("/demand/entry", h.IssueDemand)
 					r.Get("/demand/history", h.IssueDemand)
 					r.Post("/demand/access-event", h.IssueDemand)
@@ -3290,10 +3284,6 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", h.GetIssue)
 				r.Get("/demand", h.IssueDemand)
-				r.With(handler.RequireHumanActor).Get("/questions", h.IssueQuestions)
-				r.With(handler.RequireHumanActor).Post("/questions/{questionID}/retry", h.IssueQuestions)
-				r.With(handler.RequireHumanActor).Post("/questions/{questionID}/answer", h.IssueQuestions)
-				r.With(handler.RequireHumanActor).Post("/questions/{questionID}/ui-action", h.IssueQuestions)
 				r.Get("/demand/entry", h.IssueDemand)
 				r.Get("/demand/history", h.IssueDemand)
 				r.Post("/demand/access-event", h.IssueDemand)

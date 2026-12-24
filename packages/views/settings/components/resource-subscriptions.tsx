@@ -227,6 +227,11 @@ function Subscriptions({ host, wsId }: { host: LocalResourceHost; wsId: string }
           </DialogHeader>
           {choice ? (
             <>
+              {choice.changes?.length > 0 && (
+                <ul className="space-y-1 break-all">
+                  {choice.changes.map((change) => <li key={change}>{change}</li>)}
+                </ul>
+              )}
               {choice.runtimes.length === 0 && <p>{t(($) => $.resources.no_runtime)}</p>}
               {choice.runtimes.map((option) => (
                 <label key={option.id} className="flex items-center gap-2">
@@ -378,7 +383,9 @@ function ResourceDetails({ wsId, id }: { wsId: string; id: string }) {
       {pack.resources.map((resource) => (
         <div key={resource.kind + resource.id} className="border-t border-surface-border pt-3">
           <h4 className="font-medium">{resource.name} · {resource.key} {resource.version}</h4>
-          {resource.kind === "workflow" && <p>{t(($) => $.resources.definition)}</p>}
+          {resource.kind === "workflow" && (
+            <p>{resource.steps?.length ? resource.steps.map((step) => step.status_key).join(" → ") : t(($) => $.resources.definition)}</p>
+          )}
           {resource.kind === "workflow" && pack.workflow_roles?.[resource.id]?.length ? (
             <ul>
               {pack.workflow_roles[resource.id]?.map(({ role, agent_id, name }) => (

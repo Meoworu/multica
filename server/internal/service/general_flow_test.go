@@ -160,11 +160,11 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		}
 		return snapshot
 	}
+	disablePlanning := true
 	omit := true
 	tree := strings.Repeat("a", 40)
 	inputs := strings.Repeat("b", 64)
 	gate := "BLOCKED"
-	question := true
 	step := func(phase string) {
 		t.Helper()
 		d := read()
@@ -203,10 +203,6 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		if c.BaseSHA == "" {
 			report("prepared", ev)
 		}
-		if question {
-			ev.Question = "which scope?"
-			question = false
-		}
 		switch phase {
 		case "recheck":
 			if drift {
@@ -239,6 +235,10 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 			t.Fatal("premature", e)
 		}
 		exec("UPDATE agent_task_queue SET completed_at=clock_timestamp(),status='completed' WHERE id=$1", task.ID)
+		if phase == "product" && disablePlanning {
+			exec("UPDATE agent_skill SET enabled=false WHERE agent_id=$1", objects[2].ID)
+			disablePlanning = false
+		}
 		if missing && phase == "review" && gate == "PASS" && !read().State.General.TimingIncomplete {
 			exec("UPDATE agent_task_queue SET started_at=NULL WHERE id=$1", task.ID)
 			exec("DELETE FROM task_metric_event WHERE issue_id=$1 AND kind='run' AND data->>'id'=$2", issueID, c.TaskID)
@@ -314,11 +314,6 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 		closeIssue()
 		return
 	}
-	if !svc.WaitingForDemandAnswer(ctx, db.Issue{ID: issueID, WorkspaceID: ws, Status: "awaiting_confirmation"}) {
-		t.Fatal("comment should not answer")
-	}
-	exec("UPDATE agent_skill SET enabled=false WHERE agent_id=$1", objects[2].ID)
-	decide("answer", "")
 	blocked := read()
 	if blocked.Status != "blocked" || blocked.TaskID.Valid {
 		t.Fatal("disabled role dispatched")
@@ -330,7 +325,6 @@ func testGeneralFlow(t *testing.T, title, pmo, branch, want string) {
 	if read().RunID != blocked.RunID {
 		t.Fatal("run replaced on resume")
 	}
-	step("product")
 	step("planning")
 	step("planning")
 	step("develop")

@@ -107,11 +107,8 @@ func TestManualPlanConfirmation(t *testing.T) {
 	if _, err := d.decide(dbid.NewV7(), r); err == nil {
 		t.Fatal("unrelated actor")
 	}
-	if enqueue, err := d.decide(d.ActorID, r); err != nil || !enqueue || d.State.Answer != r.Note || d.State.Question != "" || d.Phase != "planning" || d.Status != "preparing" {
-		t.Fatal(d, err)
-	}
-	if _, err := d.decide(d.ActorID, r); err == nil {
-		t.Fatal("duplicate response")
+	if enqueue, err := d.decide(d.ActorID, r); err == nil || enqueue || d.State.Answer != "" || d.Status != "awaiting_user" {
+		t.Fatal("business plan answer accepted", err)
 	}
 }
 
@@ -156,11 +153,8 @@ func TestDirectMaterialsAnswer(t *testing.T) {
 	if _, err := d.decide(dbid.NewV7(), r); err == nil {
 		t.Fatal("wrong actor")
 	}
-	if enqueue, err := d.decide(d.ActorID, r); err != nil || !enqueue || d.State.Answer != r.Note || d.Status != "preparing" || d.Phase != "materials" {
-		t.Fatal(d, err)
-	}
-	if _, err := d.decide(d.ActorID, r); err == nil {
-		t.Fatal("duplicate reply")
+	if enqueue, err := d.decide(d.ActorID, r); err == nil || enqueue || d.State.Answer != "" || d.Status != "awaiting_user" {
+		t.Fatal("business answer changed demand", err)
 	}
 	d.Status = "blocked"
 	replacement := DemandRequest{QuestionID: d.State.QuestionID, Choice: "replace_tech_doc", Development: &protocol.Development{PMO: d.PMO, TechDocURL: "https://example.feishu.cn/docx/test"}}

@@ -59,6 +59,12 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 		}
 	}
 	if confirm && req.Decision == "" {
+		details, err := resourceWorkflowChanges(ctx, db.New(tx), s.WorkspaceID, p, local.Objects)
+		if err != nil {
+			resourceFailure(w, err)
+			return
+		}
+		diff = append(diff, details...)
 		req.Candidate = uuid.NewString()
 		response := resourceResponse{"state": "pending", "operation_id": op, "subscription_id": s.ID, "revision": s.Revision, "candidate_id": req.Candidate, "manifest_sha256": req.Digest, "git_commit": req.Commit, "changes": diff}
 		if source.Branch != s.Branch {
@@ -99,6 +105,10 @@ func (h *Handler) applyResourceUpdate(w http.ResponseWriter, r *http.Request, tx
 	if err != nil {
 		resourceFailure(w, err)
 		return
+	}
+	if len(p.Workflows) > 0 && response["state"] == "applied" {
+		h.publishIssueWorkflowChanged(uuidToString(s.WorkspaceID), db.Member{UserID: user}, "updated")
+		h.publishIssueStatusChanged(uuidToString(s.WorkspaceID), db.Member{UserID: user}, "updated")
 	}
 	h.publish("resource_subscription:updated", uuidToString(s.WorkspaceID), "user", uuidToString(user), response)
 	writeJSON(w, 200, response)

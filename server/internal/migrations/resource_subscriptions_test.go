@@ -61,6 +61,15 @@ func TestResourceSubscriptionsMigrations(t *testing.T) {
 	apply("833_resource_subscriptions.down")
 	tables(0)
 	apply("833_resource_subscriptions.up")
+	exec("INSERT INTO resource_cycle(workspace_id,issue_id,generation) VALUES(gen_random_uuid(),gen_random_uuid(),1)")
+	for range 2 {
+		apply("866_resource_cycle_workflow.up")
+		var optional bool
+		if err := conn.QueryRow(ctx, "SELECT workflow_id IS NULL FROM resource_cycle").Scan(&optional); err != nil || !optional {
+			t.Fatalf("legacy cycle: %v", err)
+		}
+		apply("866_resource_cycle_workflow.down")
+	}
 	indexes := []string{"subscription_source", "binding_key", "binding_owner", "cycle_generation", "check_active"}
 	for i, name := range indexes {
 		apply(fmt.Sprintf("%d_resource_%s_idx.up", 834+i, name))

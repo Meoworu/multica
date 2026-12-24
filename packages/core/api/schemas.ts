@@ -726,6 +726,11 @@ const IssueWorkflowStepSchema = z.object({
 }).loose();
 
 export const IssueWorkflowSchema = z.object({
+  retained_statuses: z.record(z.string(), z.array(z.string())).optional(),
+  resource: z.object({
+    subscription_id: z.string(), key: z.string(), version: z.string(),
+    git_commit: z.string(), squad_ids: z.array(z.string()).default([]),
+  }).optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string(),
   name: z.string(),
@@ -1294,8 +1299,7 @@ export const AgentQuestionItemSchema = z.object({
   title: z.string().min(1),
   description: z.string().optional().catch(undefined),
   options: z.array(AgentQuestionOptionSchema).min(1),
-  allow_other: z.boolean().catch(false),
-  allow_supplement: z.boolean().optional().catch(false),
+  allow_other: z.boolean().catch(true),
 });
 
 const AgentQuestionSchema = z.object({
@@ -1309,13 +1313,13 @@ const AgentQuestionAnswerSchema = z.object({
     question_id: z.string(),
     option_ids: z.array(z.string()).catch([]),
     other: z.string().optional().catch(undefined),
-    supplement: z.string().optional().catch(undefined),
   })),
 }).nullable().optional().catch(undefined);
 
 const agentQuestionFields = {
   question: AgentQuestionSchema,
   question_answer: AgentQuestionAnswerSchema,
+  question_dismissed: z.boolean().optional(),
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
 };
@@ -1811,6 +1815,7 @@ const IssueAutopilotOriginSchema = z.object({
 }).loose();
 
 export const IssueSchema = z.object({
+  pinned_workflow: IssueWorkflowSchema.pick({ id: true, name: true, steps: true }).optional(),
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
   // Detail reads only: the issues waiting on this one.

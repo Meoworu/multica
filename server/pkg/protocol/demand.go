@@ -224,52 +224,6 @@ type GeneralItem struct {
 	Evidence string `json:"evidence,omitempty"`
 }
 
-const IssueQuestionCapability = "issue_question_v1"
-
-type QuestionPage struct {
-	Items           []QuestionCard `json:"items"`
-	ActionableCount int            `json:"actionable_count"`
-	Before          string         `json:"before,omitempty"`
-}
-type QuestionCard struct {
-	Attempt         int                `json:"attempt,omitempty"`
-	AuthorizationID string             `json:"authorization_id,omitempty"`
-	SubjectRevision int64              `json:"subject_revision"`
-	ID              string             `json:"id"`
-	Version         int32              `json:"version"`
-	Kind            string             `json:"kind"`
-	CommentID       string             `json:"comment_id,omitempty"`
-	QuestionID      string             `json:"question_id"`
-	RunID           string             `json:"run_id,omitempty"`
-	Status          string             `json:"status"`
-	Delivery        string             `json:"delivery"`
-	Snapshot        json.RawMessage    `json:"snapshot,omitempty"`
-	CanAnswer       bool               `json:"can_answer"`
-	AllowedActions  []string           `json:"allowed_actions"`
-	RetryActions    []string           `json:"retry_actions"`
-	Reply           *QuestionReply     `json:"reply,omitempty"`
-	Execution       *QuestionExecution `json:"execution,omitempty"`
-	SuccessorID     string             `json:"successor_id,omitempty"`
-}
-type QuestionReply struct {
-	ID       string          `json:"reply_id"`
-	Actor    string          `json:"actor_id"`
-	Created  string          `json:"created_at"`
-	Snapshot json.RawMessage `json:"snapshot"`
-}
-type QuestionExecution struct {
-	Agent   string `json:"target_agent"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason"`
-	Attempt int32  `json:"attempt"`
-	Step    string `json:"step"`
-}
-type QuestionRetry struct {
-	Step      string `json:"step"`
-	RequestID string `json:"request_id"`
-	Attempt   int32  `json:"attempt"`
-}
-
 type UISession struct {
 	Independent bool      `json:"independent,omitempty"`
 	ID          string    `json:"session_id"`
@@ -298,11 +252,4 @@ type UIAction struct {
 	Action   string   `json:"action"`
 	Cases    []string `json:"case_ids,omitempty"`
 	Report   string   `json:"report_digest,omitempty"`
-}
-
-// QuestionEnvelope is scoped to a single task and its private terminal report.
-// No authentication data or arbitrary request fields cross the process boundary.
-type QuestionEnvelope struct {
-	Task, Issue, Parent, Key string
-	Payload                  agentquestion.Payload
 }

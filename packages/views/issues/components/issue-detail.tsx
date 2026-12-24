@@ -109,14 +109,10 @@ import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
 import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { IssuePropertyPills } from "./issue-property-pills";
-import { QuestionContext } from "./question-context";
-import { questionOptions, useRetryQuestion } from "@multica/core/issues";
 import { DemandPanel } from "./demand-panel";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
-import { initialQuestionTarget } from "./demand-question";
-import { pendingQuestionsOptions } from "@multica/core/issues";
 import { IssueQuestionHeaderChip } from "./agent-question-card";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import { isPendingCommentId, usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
@@ -169,8 +165,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { issueKeys } from "@multica/core/issues/queries";
+import { useQuery } from "@tanstack/react-query";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -2363,79 +2358,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [id, allItems, effectiveTimelineFilter, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
   );
-  const myQuestions=useQuery({...pendingQuestionsOptions(wsId,guest?undefined:user?.id),select:items=>items[issue?.id??""]});
-  const pendingTargets=myQuestions.isError ? undefined : myQuestions.data;
-  const cards=useQuery(questionOptions(wsId,issue?.id??"",guest?undefined:user?.id));
-  const resend=useRetryQuestion(wsId,issue?.id??"");
-  const undelivered=cards.data?.items.find(q=>q.retry_actions.includes("delivery"));
-  const questionCache=useQueryClient();
-  const [anchor,setAnchor]=useState("");
-  useEffect(()=>{
-    const read=()=>setAnchor(window.location.hash.replace(/^#demand-question-/,""));
-    read();
-    window.addEventListener("hashchange",read);
-    return ()=>window.removeEventListener("hashchange",read);
-  },[id]);
-  const targetID=anchor && !anchor.startsWith("#")?anchor:pendingTargets?.find(v=>v.startsWith("demand-question-"))?.slice(16);
-  const needTarget=!!targetID && !!cards.data && !cards.data.items.some(q=>q.question_id===targetID);
-  const older=useQuery(questionOptions(wsId,issue?.id??"",needTarget&&!guest?user?.id:undefined,{question_id:targetID}));
-  const cardItems=useMemo(()=>needTarget&&older.data?[...(cards.data?.items??[]),...older.data.items]:cards.data?.items,[cards.data,older.data,needTarget]);
-  const latestCard=cardItems?.[0]?.comment_id;
-  useEffect(()=>{
-    if(!issue?.id || !latestCard)return;
-    void questionCache.invalidateQueries({queryKey:issueKeys.timeline(issue.id)});
-  },[latestCard,issue?.id,questionCache]);
-  useEffect(()=>{
-    if(!issue?.id || !timelineUpdatedAt || guest)return;
-    void questionCache.invalidateQueries({queryKey:["workspace",wsId,"issue",issue.id,"questions"]});
-    void questionCache.invalidateQueries({queryKey:["workspace",wsId,"pending-questions"]});
-  },[timelineUpdatedAt,wsId,issue?.id,guest,questionCache]);
-  // A pending target can arrive before its comment event after reconnecting.
-  const pendingKey = JSON.stringify(pendingTargets);
-  useEffect(() => {
-    if (!issue?.id || guest || !pendingKey) return;
-    void questionCache.invalidateQueries({ queryKey: ["workspace", wsId, "issue", issue.id, "questions"] });
-  }, [pendingKey, wsId, issue?.id, guest, questionCache]);
-  const firstPending=pendingTargets?.[0];
-  const autoJumped=useRef("");
-  useEffect(()=>{autoJumped.current=""},[id,anchor]);
-  useEffect(()=>{
-    const stop=()=>{autoJumped.current=id};
-    const hash=window.location.hash.slice(1);
-    if(highlightCommentId || highlightAppRequestId || highlightRequestPending || openDeliverable || (hash && !hash.startsWith("demand-question"))) stop();
-    if(autoJumped.current===id)return;
-    for(const event of ["wheel","pointerdown","keydown","touchstart"]) window.addEventListener(event,stop,{passive:true});
-    let observer:MutationObserver|undefined;
-    const historical=cardItems?.some(q=>"demand-question-"+q.question_id===hash);
-    const jumpTarget=historical?hash:initialQuestionTarget(pendingTargets,hash);
-    if(timelineReady && jumpTarget){
-      const jump=()=>{
-        if(autoJumped.current===id)return;
-        if(jumpTarget.startsWith("comment-")){
-          stop();
-          jumpToPinnedComment(jumpTarget.slice(8));
-          return;
-        }
-        const linked=cardItems?.find(q=>"demand-question-"+q.question_id===jumpTarget);
-        if(linked?.comment_id && !document.getElementById(jumpTarget)){
-          stop();observer?.disconnect();jumpToPinnedComment(linked.comment_id);return;
-        }
-        const target=document.getElementById(jumpTarget);
-        if(!target)return;
-        stop();
-        observer?.disconnect();
-        target.scrollIntoView({block:"center"});
-        target.focus({preventScroll:true});
-      };
-      observer=new MutationObserver(jump);
-      observer.observe(document.body,{childList:true,subtree:true});
-      jump();
-    }
-    return ()=>{
-      observer?.disconnect();
-      for(const event of ["wheel","pointerdown","keydown","touchstart"])window.removeEventListener(event,stop);
-    };
-  },[id,anchor,highlightCommentId,highlightAppRequestId,highlightRequestPending,openDeliverable,timelineReady,pendingTargets,jumpToPinnedComment,cardItems]);
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
   const firstNewCommentId = newComments.ids[0];
@@ -3549,7 +3471,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               />
             </PropRow>
           )}
-          <IssueWorkflowPropRow projectId={issue.project_id} status={issue.status} label={t(($) => $.workflows.project.label)} />
+          <IssueWorkflowPropRow pinned={issue.pinned_workflow} projectId={issue.project_id} status={issue.status} label={t(($) => $.workflows.project.label)} />
 
           {/* Optional props — rendered only when set on the issue OR added
               via "+ Add property" in this session. Row order follows the
@@ -3913,7 +3835,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
-    <QuestionContext.Provider value={{ws:wsId,issue:issue.id,user:user?.id,items:cardItems??[],jump:jumpToPinnedComment}}>
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
     <div
       data-mc="issue-detail"
@@ -3975,16 +3896,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     onJump={jumpToCollaborator}
                   />
                 )}
-                {firstPending?.startsWith("demand-question-") ?
-                  <button type="button" className="text-caption font-medium text-brand" onClick={()=>{
-                    const target=document.getElementById(firstPending);
-                    const linked=cardItems?.find(q=>"demand-question-"+q.question_id===firstPending);
-                    if(!target && linked?.comment_id)jumpToPinnedComment(linked.comment_id);
-                    target?.scrollIntoView({block:"center"});target?.focus({preventScroll:true});
-                  }}>
-                    {t($=>$.comment.question.header_chip,{count:pendingTargets?.length??0})}
-                  </button> :
-                  <IssueQuestionHeaderChip timeline={timeline.filter(item=>pendingTargets?.includes("comment-"+item.id))} onJump={jumpToPinnedComment} />}
+                <IssueQuestionHeaderChip timeline={timeline} onJump={jumpToPinnedComment} />
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
@@ -4765,15 +4677,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               </div>
             </div>
 
-            {myQuestions.isSuccess && window.location.hash.startsWith("#demand-question-") && !pendingTargets?.includes(window.location.hash.slice(1)) && <p role="status">{t($=>$.comment.question.inactive)}</p>}
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
-            {!guest && undelivered && <div role="status" className="flex items-center gap-2">
-                {t($=>$.demand.deliveryPending)}
-                <Button size="sm" disabled={resend.isPending} onClick={()=>resend.mutate({id:undelivered.id,input:{step:"delivery",attempt:undelivered.attempt,request_id:crypto.randomUUID()}})}>{t($=>$.demand.retry)}</Button>
-              </div>}
             {issue.project_id && !guest && (
-              <DemandPanel inlineQuestions={cardItems?.filter(q=>(q.can_answer || q.retry_actions.length>0 || (q.delivery==="pending" && q.status==="open")) && !["agent","coordinator"].includes(q.kind)).map(q=>q.question_id)} wsId={wsId} issueId={issue.id} projectId={issue.project_id}
+              <DemandPanel wsId={wsId} issueId={issue.id} projectId={issue.project_id}
                 squadId={issue.assignee_type === "squad" ? issue.assignee_id : null} userId={user?.id} />
             )}
             <LocalDirectoryHint
@@ -4951,7 +4858,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         )}
       </div>
     </CurrentIssueRenderContextProvider>
-    </QuestionContext.Provider>
   );
 
   // Hosts the one viewer this issue's files page through — see
@@ -5059,20 +4965,22 @@ function IssueDetailActionsDropdown({
 
 /** The workflow the issue follows through its project (MUL-7420). */
 function IssueWorkflowPropRow({
+  pinned,
   projectId,
   status,
   label,
 }: {
+  pinned?: import("@multica/core/types").Issue["pinned_workflow"];
   projectId: string | null;
   status: string;
   label: string;
 }) {
   const wsId = useWorkspaceId();
   const workflow = useProjectWorkflow(wsId, projectId);
-  if (!workflow) return null;
+  if (!pinned && !workflow) return null;
   return (
     <PropRow label={label}>
-      <IssueFlowCard projectId={projectId} currentStatus={status} />
+      <IssueFlowCard pinned={pinned} projectId={projectId} currentStatus={status} />
     </PropRow>
   );
 }

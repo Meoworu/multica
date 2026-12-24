@@ -3,11 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
@@ -95,13 +94,13 @@ func (d *demandRecord) reportGeneral(ctx context.Context, tx pgx.Tx, r protocol.
 		if r.Outcome != "completed" || d.BaseSHA != r.BaseSHA {
 			return ErrDemandConflict
 		}
-		if ev.Question != "" && (!safeDemandText(ev.Question) || d.Phase == "review" || d.Phase == "confirm") {
+		if ev.Question != "" {
 			return ErrDemandInvalid
 		}
 		if d.Phase != "develop" && ev.Tree != d.State.CandidateTree {
 			return ErrDemandConflict
 		}
-		if d.Phase == "recheck" && (ev.Question != "" || !d.validRecheck(ev)) {
+		if d.Phase == "recheck" && !d.validRecheck(ev) {
 			return ErrDemandConflict
 		}
 		if d.Phase == "confirm" && (ev.DecisionID == "" || ev.DecisionID != g.DecisionID || ev.Inputs != g.Inputs) {
@@ -136,7 +135,7 @@ func (d *demandRecord) validGeneralReview(ev protocol.GeneralEvidence) bool {
 	return ev.Isolated && r != nil && ev.Inputs == d.State.General.Inputs && r.SpecDigest == ev.Inputs && r.TaskID == util.UUIDToString(d.TaskID) && r.Tree == d.State.CandidateTree && r.Head == d.BaseSHA && r.Digest == resourceBlobDigest([]byte(ev.Report)) && (r.Verdict == "PASS" || r.Verdict == "BLOCKED") && strings.HasSuffix(ev.Report, "\nGATE: "+r.Verdict)
 }
 
-func (d *demandRecord) advanceGeneral(ctx context.Context, tx pgx.Tx, task pgtype.UUID, ev *protocol.GeneralEvidence) (*events.Event, error) {
+func (d *demandRecord) advanceGeneral(ev *protocol.GeneralEvidence) error {
 	g := d.State.General
 	d.State.Answer = ""
 	d.State.QuestionID = ""
@@ -154,15 +153,6 @@ func (d *demandRecord) advanceGeneral(ctx context.Context, tx pgx.Tx, task pgtyp
 		g.Summary = ev.Summary
 		g.History = append(g.History, generalHistory{d.Phase, ev.Summary})
 	}
-	if ev.Question != "" {
-		if d.Phase != "product" {
-			g.Feedback = ev.Question
-			d.Round++
-			d.generalNext("product")
-			return nil, nil
-		}
-		return d.ask(ctx, tx, task, protocol.DirectEvidence{Question: ev.Question})
-	}
 	switch d.Phase {
 	case "product", "planning", "develop":
 		rows, ok := generalRows(d.Phase, g.Evidence, ev.Items)
@@ -174,7 +164,7 @@ func (d *demandRecord) advanceGeneral(ctx context.Context, tx pgx.Tx, task pgtyp
 			} else {
 				d.blockGeneral("incomplete_evidence")
 			}
-			return nil, nil
+			return nil
 		}
 		g.Evidence = rows
 		g.Feedback = ""
@@ -202,7 +192,7 @@ func (d *demandRecord) advanceGeneral(ctx context.Context, tx pgx.Tx, task pgtyp
 		}
 	case "recheck":
 		if !d.validRecheck(*ev) {
-			return nil, ErrDemandConflict
+			return ErrDemandConflict
 		}
 		d.awaitSelfTest()
 	case "confirm":
@@ -211,7 +201,7 @@ func (d *demandRecord) advanceGeneral(ctx context.Context, tx pgx.Tx, task pgtyp
 		g.Next = ""
 		g.DecisionID = ""
 	default:
-		return nil, ErrDemandInvalid
+		return ErrDemandInvalid
 	}
-	return nil, nil
+	return nil
 }

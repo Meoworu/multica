@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -48,13 +49,22 @@ type workflowHandoff struct {
 // move the issue from the step it works on. It returns the handoff that write
 // triggers, or nil.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
-	def, project, err := issueworkflow.ForProject(ctx, h.Queries, prev.WorkspaceID, params.ProjectID)
+	def, project, err := service.IssueWorkflowForRun(ctx, h.Queries, prev, params.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	// Keeping the current status is never a rejected write, even when the
 	// workflow no longer lists it.
 	statusChanging := params.Status.Valid && params.Status.String != prev.Status
+	if statusExplicit && statusChanging && run != nil && os.Getenv("MULTICA_LOCAL_MODE") == "1" {
+		stale, err := h.Queries.SupersededResourceExecution(ctx, db.SupersededResourceExecutionParams{WorkspaceID: prev.WorkspaceID, IssueID: prev.ID, TaskID: run.ID})
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			return nil, h.stepMovedError(ctx, prev, run.WorkflowStep.String)
+		}
+	}
 	if def == nil {
 		if !statusChanging {
 			return nil, nil
@@ -83,9 +93,19 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params 
 	// made for a step the issue has left, and applying it would undo that move.
 	// Default without handoffs keeps the pre-workflow behavior, so workspaces
 	// that never adopt workflows see no change.
-	if workflowStepMoved(def, prev.Status, run) &&
-		statusExplicit && params.Status.Valid && params.Status.String != prev.Status {
-		return nil, h.stepMovedError(ctx, prev, run.WorkflowStep.String)
+	if statusExplicit && statusChanging && run != nil && run.WorkflowStep.Valid {
+		if workflowStepMoved(def, prev.Status, run) {
+			return nil, h.stepMovedError(ctx, prev, run.WorkflowStep.String)
+		}
+		if !def.IsDefault || def.HandsOffAnywhere() {
+			stale, err := supersededWorkflowRun(ctx, h.Queries, prev, *run)
+			if err != nil {
+				return nil, err
+			}
+			if stale {
+				return nil, h.stepMovedError(ctx, prev, run.WorkflowStep.String)
+			}
+		}
 	}
 	if assigneeTouched || prev.TriageState.Valid {
 		return nil, nil
@@ -395,7 +415,7 @@ func (h *Handler) assigneeActiveRuns(ctx context.Context, issue db.Issue) []db.L
 // that does not advertise protocol.DaemonCapabilityWorkflowStatusMapV1; see
 // BriefInput.
 func (h *Handler) claimProjectWorkflow(ctx context.Context, issue db.Issue, task *db.AgentTaskQueue, legacyRuntimeRules, stepCommands bool) *TaskProjectWorkflowData {
-	def, project, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
+	def, project, err := service.IssueWorkflowForRun(ctx, h.Queries, issue, issue.ProjectID)
 	if err != nil {
 		slog.Warn("task claim: failed to load project workflow for brief injection",
 			"issue_id", uuidToString(issue.ID), "error", err)
@@ -460,4 +480,47 @@ func (h *Handler) stepHandlerName(ctx context.Context, issue db.Issue, project d
 		return name + " (issue creator)"
 	}
 	return name
+}
+
+// A return to the same column can have the same assignee. Only a later
+// handoff supersedes the run, never a title edit or an ordinary comment.
+func supersededWorkflowRun(ctx context.Context, q *db.Queries, issue db.Issue, run db.AgentTaskQueue) (bool, error) {
+	return q.SupersededWorkflowRun(ctx, db.SupersededWorkflowRunParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, TaskID: run.ID})
+}
+
+type checkedHandoffKey struct{}
+
+func (h *Handler) workflowWriteContext(ctx context.Context, prev db.Issue, params db.UpdateIssueParams, handoff *workflowHandoff) context.Context {
+	ctx = withWakeupHandedTo(ctx, h.handedToAgent(ctx, prev, params, handoff != nil))
+	if handoff == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, checkedHandoffKey{}, handoff)
+}
+
+// Re-resolve an automatic assignment against the snapshot actually pinned
+// under the issue lock. Never transfer the earlier permission check to a
+// different target. Explicit assignments do not carry a checked handoff.
+func finishWorkflowWrite(ctx context.Context, tx pgx.Tx, prev, next db.Issue) error {
+	if err := service.ReopenResourceCycle(ctx, tx, prev, next); err != nil {
+		return err
+	}
+	handoff, _ := ctx.Value(checkedHandoffKey{}).(*workflowHandoff)
+	if handoff == nil {
+		return nil
+	}
+	def, err := service.PinnedIssueWorkflow(ctx, db.New(tx), next)
+	if err != nil || def == nil {
+		return err
+	}
+	step, ok := def.Step(next.Status)
+	if !ok {
+		return service.ErrAssignmentWorkflowChanged
+	}
+	kind, id, ok := issueworkflow.ResolveHandler(step, handoff.project, next.CreatorType, next.CreatorID)
+	if !ok || kind != next.AssigneeType.String || id != next.AssigneeID {
+		return service.ErrAssignmentWorkflowChanged
+	}
+	handoff.def, handoff.step = *def, step
+	return nil
 }

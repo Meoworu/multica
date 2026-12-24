@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -170,11 +170,6 @@ func (d *demandRecord) confirmationAction(ctx context.Context, tx pgx.Tx, op str
 		return false, ErrDemandConflict
 	}
 	if op == "cancel" {
-		if d.ID.Valid {
-			if _, err := tx.Exec(ctx, `UPDATE issue_question SET status='cancelled' WHERE workspace_id=$1 AND issue_id=$2 AND demand_id=$3 AND run_id=$4 AND question_id=$5 AND status='open'`, d.WorkspaceID, d.IssueID, d.ID, d.RunID, s.QuestionID); err != nil {
-				return false, err
-			}
-		}
 		d.Status = "released"
 		s.AcceptanceResult = "cancelled"
 		s.Question = ""
@@ -190,36 +185,15 @@ func (d *demandRecord) confirmationAction(ctx context.Context, tx pgx.Tx, op str
 		}
 		s.Opinion = strings.TrimSpace(r.Note)
 		return false, nil
-	case "answer":
-		if s.Confirmation.Analysis != nil {
-			return false, ErrDemandConflict
-		}
-		if c := s.Confirmation; len(c.Questions) > 0 {
-			if !s.Interaction || r.QuestionDigest != c.QuestionsDigest(s.Question) || r.QuestionDigest != c.QuestionDigest || r.Note != "" {
-				return false, ErrDemandConflict
-			}
-			payload := agentquestion.Payload{Questions: c.Questions}
-			normalized, err := agentquestion.NormalizeAnswers(payload, r.Answers)
-			if err != nil {
-				return false, ErrDemandInvalid
-			}
-			raw, _ := json.Marshal(normalized)
-			r.Note = agentquestion.RenderAnswer(payload, normalized) + "\n" + string(raw)
-		} else if r.QuestionDigest != "" || r.Answers != nil {
-			return false, ErrDemandInvalid
-		}
-		return d.decide(d.ActorID, r)
 	}
 	return false, ErrDemandInvalid
 }
 
-func (d *demandRecord) finishWait(ctx context.Context, tx pgx.Tx) error {
+func (d *demandRecord) finishWait() {
 	if d.State.WaitSince > 0 {
 		d.State.WaitSeconds += max(0, time.Now().Unix()-d.State.WaitSince)
 		d.State.WaitSince = 0
 	}
-	_, e := tx.Exec(ctx, "UPDATE confirmation_notice SET due_at=NULL WHERE demand_id=$1 AND workspace_id=$2 AND due_at IS NOT NULL", d.ID, d.WorkspaceID)
-	return e
 }
 
 func terminalKey(r protocol.DemandReport) string {
@@ -284,9 +258,7 @@ func CancelIssueConfirmation(ctx context.Context, tx pgx.Tx, i db.Issue, actor p
 	if _, err = d.confirmationAction(ctx, tx, "cancel", DemandRequest{RunID: util.UUIDToString(d.RunID), QuestionID: d.State.QuestionID}); err != nil {
 		return err
 	}
-	if err = d.finishWait(ctx, tx); err != nil {
-		return err
-	}
+	d.finishWait()
 	if err = d.logConfirmation(ctx, tx, "issue-cancel:"+d.State.QuestionID, "", "member", before, "cancel"); err != nil {
 		return err
 	}

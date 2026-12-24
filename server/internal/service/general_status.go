@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -136,7 +135,6 @@ func (s *TaskService) finishGeneral(ctx context.Context, ws, id pgtype.UUID) err
 		return tx.Commit(ctx)
 	}
 	ev := g.Pending
-	var notice *events.Event
 	switch {
 	case i.WorkspaceID != ws || i.ProjectID != d.ProjectID || assignedSquad(i) != d.State.Squad:
 		d.blockGeneral("issue_changed")
@@ -162,7 +160,7 @@ func (s *TaskService) finishGeneral(ctx context.Context, ws, id pgtype.UUID) err
 		if _, e = tx.Exec(ctx, `UPDATE demand_step SET outcome='completed',completed_at=$4,started_at=$5 WHERE workspace_id=$1 AND demand_id=$2 AND task_id=$3`, ws, d.ID, t.ID, t.CompletedAt, t.StartedAt); e != nil {
 			return e
 		}
-		notice, e = d.advanceGeneral(ctx, tx, t.ID, ev)
+		e = d.advanceGeneral(ev)
 		if e != nil {
 			return e
 		}
@@ -170,8 +168,5 @@ func (s *TaskService) finishGeneral(ctx context.Context, ws, id pgtype.UUID) err
 	d.TaskID = pgtype.UUID{}
 	g.Pending = nil
 	_, e = s.saveGeneral(ctx, tx, i, d, nil)
-	if e == nil && notice != nil && s.Bus != nil {
-		s.Bus.Publish(*notice)
-	}
 	return e
 }

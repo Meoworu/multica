@@ -131,6 +131,24 @@ func localEditFingerprint(root, name string) (string, error) {
 }
 
 func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *protocol.DemandContext) error {
+	return w.openCheckout(ctx, state, checkoutBinding{
+		WorkspaceKey: c.WorkspaceKey, RunID: c.RunID, Owner: c.DemandID, DaemonID: c.DaemonID, ResourceID: c.ResourceID,
+		ExecutionMode: c.ExecutionMode, PreviousWorkspace: c.PreviousWorkspace, PreparedHead: c.PreparedHead,
+		BaseSHA: c.BaseSHA, Deliver: c.Command == protocol.DemandDeliver, Legacy: true, BaseBranch: "master",
+	})
+}
+
+type checkoutBinding struct {
+	WorkspaceKey, RunID, Owner, DaemonID, ResourceID, ExecutionMode string
+	PreviousWorkspace, PreparedHead, BaseSHA, BaseBranch            string
+	Deliver, Legacy                                                 bool
+}
+
+func (w *demandWorkspace) openCheckout(ctx context.Context, state string, c checkoutBinding) error {
+	namespace := "workflow"
+	if c.Legacy {
+		namespace = "managed-demand"
+	}
 	if !filepath.IsAbs(state) || !demandUUID.MatchString(c.WorkspaceKey) || c.WorkspaceKey != c.RunID || !demandClean(w.Source) {
 		return errOwnership
 	}
@@ -141,7 +159,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 	if e != nil {
 		return e
 	}
-	dir := filepath.Join(state, "managed-demand", c.WorkspaceKey)
+	dir := filepath.Join(state, namespace, c.WorkspaceKey)
 	if rel, e := filepath.Rel(w.Source, dir); e != nil || filepath.IsLocal(rel) {
 		return errOwnership
 	}
@@ -165,7 +183,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 		return errOwnership
 	}
 	w.bindingDir = dir
-	binding := managedBinding{w.demandIdentity, c.DemandID, c.DaemonID, c.ResourceID, c.RunID, c.ExecutionMode, ""}
+	binding := managedBinding{w.demandIdentity, c.Owner, c.DaemonID, c.ResourceID, c.RunID, c.ExecutionMode, ""}
 	file := filepath.Join(dir, "binding.json")
 	// Only reuse a worktree proven to belong to this issue on this device.
 	// The previous binding is immutable and the new run has its own receipts.
@@ -174,9 +192,9 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 			return errOwnership
 		}
 		var old managedBinding
-		previous := filepath.Join(state, "managed-demand", c.PreviousWorkspace)
+		previous := filepath.Join(state, namespace, c.PreviousWorkspace)
 		if err := demandRead(filepath.Join(previous, "binding.json"), &old); err == nil {
-			managed := filepath.Join(state, "managed-demand")
+			managed := filepath.Join(state, namespace)
 			rel, err := filepath.Rel(managed, old.Identity.Tree)
 			if err != nil || !filepath.IsLocal(rel) || filepath.Base(rel) != "tree" || !demandUUID.MatchString(filepath.Dir(rel)) ||
 				old.Run != c.PreviousWorkspace || old.Identity.Issue != w.Issue || old.Identity.Branch != w.Branch || old.Identity.Source != w.Source || old.Device != c.DaemonID || old.Resource != c.ResourceID || old.Mode != "worktree" {
@@ -184,7 +202,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 			}
 			w.Tree = old.Identity.Tree
 			binding.Identity = w.demandIdentity
-			if _, err := os.Lstat(file); os.IsNotExist(err) && c.PreparedHead == "" && c.BaseSHA == "" && c.Command != protocol.DemandDeliver {
+			if _, err := os.Lstat(file); os.IsNotExist(err) && c.PreparedHead == "" && c.BaseSHA == "" && !c.Deliver {
 				if !demandClean(w.Tree) {
 					return errOwnership
 				}
@@ -227,7 +245,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 	if c.PreparedHead != "" && (statErr != nil || saved.Head != c.PreparedHead) {
 		return errOwnership
 	}
-	if c.PreparedHead == "" && statErr == nil && c.BaseSHA == "" && c.Command != protocol.DemandDeliver {
+	if c.Legacy && c.PreparedHead == "" && statErr == nil && c.BaseSHA == "" && !c.Deliver {
 		// Only retry a pending checkout if no result was recorded.
 		if _, e := os.Lstat(filepath.Join(dir, "config.json")); os.IsNotExist(e) {
 			if w.Tree == w.Source {
@@ -240,7 +258,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 		}
 	}
 	if os.IsNotExist(statErr) || retry {
-		if c.BaseSHA != "" || c.Command == protocol.DemandDeliver {
+		if c.BaseSHA != "" || c.Deliver {
 			return errOwnership
 		}
 		if w.Tree != w.Source {
@@ -248,7 +266,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 				return errOwnership
 			}
 		}
-		_, e = prepareTarget(ctx, w.Source, w.Tree, w.Branch, "", func(sha string) error {
+		_, e = prepareCheckout(ctx, w.Source, w.Tree, w.Branch, "", c.BaseBranch, c.Legacy, func(sha string) error {
 			if retry && sha != saved.Head {
 				return errBranch
 			}
@@ -260,9 +278,11 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 						return err
 					}
 					for _, name := range splitGitPaths(paths) {
-						switch strings.SplitN(name, "/", 2)[0] {
-						case "specs", ".multica", ".specify", ".gitignore":
-							continue // handled by the managed configuration policy
+						if c.Legacy {
+							switch strings.SplitN(name, "/", 2)[0] {
+							case "specs", ".multica", ".specify", ".gitignore":
+								continue // handled by the managed configuration policy
+							}
 						}
 						fingerprint, err := localEditFingerprint(w.Source, name)
 						if err != nil {
@@ -298,7 +318,7 @@ func (w *demandWorkspace) openManaged(ctx context.Context, state string, c *prot
 		return errOwnership
 	}
 	w.BaseSHA = saved.Head
-	if c.Command != protocol.DemandDeliver {
+	if !c.Deliver {
 		if _, e = prepareDirect(ctx, w.Tree, w.Branch, w.BaseSHA); e != nil {
 			return e
 		}

@@ -42,14 +42,21 @@ import (
 )
 
 // IssueResponse is the JSON response for an issue.
+type PinnedWorkflowResponse struct {
+	ID    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Steps []IssueWorkflowStepPayload `json:"steps"`
+}
+
 type IssueResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	Number      int32   `json:"number"`
-	Identifier  string  `json:"identifier"`
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
-	Status      string  `json:"status"`
+	PinnedWorkflow *PinnedWorkflowResponse `json:"pinned_workflow,omitempty"`
+	ID             string                  `json:"id"`
+	WorkspaceID    string                  `json:"workspace_id"`
+	Number         int32                   `json:"number"`
+	Identifier     string                  `json:"identifier"`
+	Title          string                  `json:"title"`
+	Description    *string                 `json:"description"`
+	Status         string                  `json:"status"`
 	// StatusCategory encodes lifecycle using the legacy seven-value wire enum. It is
 	// omitted when an endpoint cannot resolve a custom status, so consumers must
 	// fall back to their catalog rather than treat a blank as "no category".
@@ -311,7 +318,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		return service.ReopenResourceCycle(ctx, tx, current, issue)
+		return finishWorkflowWrite(ctx, tx, current, issue)
 	})
 	if err != nil {
 		return issue, current, err
@@ -379,6 +386,10 @@ func (h *Handler) broadcastCancelledWakeups(ctx context.Context, workspaceID pgt
 // writeIssueStatusRaceError renders errIssueStatusArchivedRace as a 409 and
 // reports whether it handled the error.
 func writeIssueStatusRaceError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+		writeError(w, http.StatusConflict, "workflow assignee changed, reload the issue and retry")
+		return true
+	}
 	if errors.Is(err, service.ErrDemandForbidden) {
 		writeError(w, http.StatusForbidden, "only the initiator can cancel this confirmation")
 		return true
@@ -2774,6 +2785,16 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
+	if def, err := service.PinnedIssueWorkflow(r.Context(), h.Queries, issue); err != nil {
+		slog.Warn("issue detail: failed to load pinned workflow", "issue_id", id, "error", err)
+	} else if def != nil {
+		flow := &PinnedWorkflowResponse{ID: uuidToString(def.ID), Name: def.Name}
+		for _, step := range def.Steps {
+			// The detail card needs the column and handler, never the private brief.
+			flow.Steps = append(flow.Steps, IssueWorkflowStepPayload{StatusKey: step.StatusKey, Handler: IssueWorkflowHandlerPayload{Type: step.Handler.Type, ID: step.Handler.ID}})
+		}
+		resp.PinnedWorkflow = flow
+	}
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
 	detailLabels := h.labelsByIssue(r.Context(), issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
 	if detailLabels == nil {
@@ -3703,24 +3724,32 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if createWorkflow != nil {
-		if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
-			writeIssueWorkflowError(w, err)
-			return
-		}
-		if req.AssigneeType == nil && req.AssigneeID == nil {
-			if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
-				handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
-				if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok && !h.handoffTargetRetired(r.Context(), wsUUID, t, id) {
-					assigneeType = pgtype.Text{String: t, Valid: true}
-					assigneeID = id
-					if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
-						writeError(w, status, msg)
-						return
+	initialType, initialID := assigneeType, assigneeID
+	resolveAssignment := func() bool {
+		assigneeType, assigneeID = initialType, initialID
+		if createWorkflow != nil {
+			if err := issueworkflow.CheckStatus(createWorkflow, status); err != nil {
+				writeIssueWorkflowError(w, err)
+				return false
+			}
+			if req.AssigneeType == nil && req.AssigneeID == nil {
+				if step, ok := createWorkflow.Step(status); ok && step.HandsOff() {
+					handoffCreatorType, handoffCreatorID := h.resolveActor(r, creatorID, workspaceID)
+					if t, id, ok := issueworkflow.ResolveHandler(step, createWorkflowProject, handoffCreatorType, parseUUID(handoffCreatorID)); ok && !h.handoffTargetRetired(r.Context(), wsUUID, t, id) {
+						assigneeType = pgtype.Text{String: t, Valid: true}
+						assigneeID = id
+						if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, assigneeType, assigneeID); status != 0 {
+							writeError(w, status, msg)
+							return false
+						}
 					}
 				}
 			}
 		}
+		return true
+	}
+	if !resolveAssignment() {
+		return
 	}
 	// Project existence and the final parent boundary check are enforced inside
 	// IssueService.Create atomically with the create. The handler preloads a
@@ -3872,7 +3901,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+	createParams := service.IssueCreateParams{
 		Development:            req.Development,
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -3896,7 +3925,8 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		Properties:             properties,
 		AllowDuplicate:         req.AllowDuplicate,
 		PRAutoCompleteDisabled: req.PRAutoCompleteDisabled,
-	}, service.IssueCreateOpts{
+	}
+	createOpts := service.IssueCreateOpts{
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
@@ -3917,7 +3947,34 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			payload.Labels = &labelResponses
 			return map[string]any{"issue": publicBlockerResponse(payload)}
 		},
-	})
+	}
+	if req.AssigneeType == nil && req.AssigneeID == nil && workflowProjectID.Valid && req.Development == nil {
+		createOpts.AssignmentWorkflow = createWorkflow
+	}
+	res, err := h.IssueService.Create(r.Context(), createParams, createOpts)
+	if errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+		createWorkflow, createWorkflowProject, err = issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reload project workflow")
+			return
+		}
+		if !resolveAssignment() {
+			return
+		}
+		createParams.AssigneeType, createParams.AssigneeID = assigneeType, assigneeID
+		createOpts.AssignmentWorkflow = createWorkflow
+		createOpts.AnalyticsAgentID = ""
+		if assigneeType.String == "agent" {
+			createOpts.AnalyticsAgentID = uuidToString(assigneeID)
+		} else if creatorType == "agent" {
+			createOpts.AnalyticsAgentID = actualCreatorID
+		}
+		res, err = h.IssueService.Create(r.Context(), createParams, createOpts)
+		if errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+			writeError(w, http.StatusConflict, "workflow changed again, retry creation")
+			return
+		}
+	}
 
 	if writeIfFieldTooLong(w, err) {
 		return
@@ -4306,7 +4363,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			}
 		}
 	}
-	if err := service.ReopenResourceCycle(ctx, tx, current, issue); err != nil {
+	if err := finishWorkflowWrite(ctx, tx, current, issue); err != nil {
 		return db.Issue{}, current, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -4415,13 +4472,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// guard treats as nothing to protect.
 	statusKeyForGuard := ""
 	if req.Status != nil {
-		if os.Getenv("MULTICA_LOCAL_MODE") == "1" && (isTaskTokenRequest(r) || r.Header.Get("X-Agent-ID") != "" || isMachineCredentialActor(r)) {
-			managed, e := h.TaskService.ConfirmationManaged(r.Context(), prevIssue.WorkspaceID, prevIssue.ID, "status_denied")
-			if e != nil || managed {
-				writeError(w, 409, "status managed by demand")
-				return
-			}
-		}
 		statusKey, _, ok := h.resolveIssueStatusKeyKind(w, r, prevIssue.WorkspaceID, *req.Status)
 		if !ok {
 			return
@@ -4648,7 +4698,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
-	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+	writeCtx := h.workflowWriteContext(r.Context(), prevIssue, params, handoff)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
@@ -5604,7 +5654,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 
 		writeCtx := r.Context()
 		if hasFieldUpdate {
-			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+			writeCtx = h.workflowWriteContext(writeCtx, prevIssue, params, handoff)
 		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
@@ -5645,6 +5695,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			if errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+				skip(issueID, identifier, "workflow_rejected", "workflow assignee changed, reload the issue and retry")
+				continue
+			}
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue

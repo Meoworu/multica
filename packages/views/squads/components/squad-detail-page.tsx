@@ -7,6 +7,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
+import { useIssueWorkflows } from "@multica/core/issue-workflows";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { isImeComposing } from "@multica/core/utils";
@@ -114,6 +115,8 @@ export function SquadDetailPage() {
   const { pathname, push } = router;
   const queryClient = useQueryClient();
   const squadId = pathname.split("/").pop() ?? "";
+  const { workflows } = useIssueWorkflows(wsId);
+  const squadWorkflow = workflows.find((flow) => flow.resource?.squad_ids.includes(squadId));
 
   const { data: squad, isError: squadError, refetch: refetchSquad } = useQuery<Squad>({
     queryKey: [...workspaceKeys.squads(wsId), squadId],
@@ -441,7 +444,11 @@ export function SquadDetailPage() {
             )
           }
           trailing={
-            archived ? (
+            squadWorkflow?.resource && !archived ? (
+              <span className="truncate text-caption text-muted-foreground">
+                {squadWorkflow.name} · {squadWorkflow.resource.version}
+              </span>
+            ) : archived ? (
               <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
                 {t(($) => $.profile_card.archived)}
               </span>

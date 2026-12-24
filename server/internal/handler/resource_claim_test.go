@@ -2,8 +2,12 @@ package handler
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -178,9 +182,20 @@ func TestResourceClaimCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reopened, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateUpdate := db.UpdateIssueParams{ProjectID: reopened.ProjectID, Status: pgtype.Text{String: "done", Valid: true}}
+	if _, err = testHandler.applyIssueWorkflow(ctx, reopened, &lateUpdate, true, false, false, second); err == nil {
+		t.Fatal("old execution closed the reopened issue")
+	}
 	exec("UPDATE skill_file SET content='// C' WHERE path='scripts/run.js' AND skill_id IN (SELECT id FROM skill WHERE workspace_id=$1)", ws)
 	exec("UPDATE agent_task_queue SET status='completed' WHERE id=$1", second.ID)
 	third := claim(agent)
+	if _, err = testHandler.applyIssueWorkflow(ctx, reopened, &lateUpdate, true, false, false, third); err != nil {
+		t.Fatalf("current execution cannot advance reopened issue: %v", err)
+	}
 	b := load(third)
 	if !b.Changed || b.Skills[0].SnapshotID == a.SnapshotID {
 		t.Fatal("reopen did not pin new snapshot")
@@ -390,5 +405,240 @@ func TestResourceDeliveryFailure(t *testing.T) {
 		if got := string(resourceDeliveryFailure(err)); got != want {
 			t.Errorf("%v: got %q, want %q", err, got, want)
 		}
+	}
+}
+
+func TestResourceWorkflowBeforeClaim(t *testing.T) {
+	ctx := t.Context()
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	start := resourceInstallPost(t, ws, "prepare", source, 200)
+	result := resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(start["operation_id"], resourcetest.Build(resourcetest.Analysis)), 200)
+	sub := result["subscription_id"].(string)
+	var flow, agent string
+	dbfx.QueryRow(t, `SELECT w.id::text,a.id::text FROM issue_workflow w JOIN agent a ON a.workspace_id=w.workspace_id WHERE w.workspace_id=$1 AND NOT w.is_default AND a.name='分析员'`, ws).Scan(&flow, &agent)
+	items := []IssueWorkflowResponse{{ID: flow}}
+	testHandler.attachWorkflowResources(ctx, parseUUID(ws), items)
+	if source := items[0].Resource; source == nil || source.SubscriptionID != sub || len(source.SquadIDs) != 1 {
+		t.Fatalf("source: %+v", source)
+	}
+	fx := testutil.New(testPool, ws, testUserID)
+	project := fx.Project(t, "Test workflow", testutil.Cols{"workflow_id": flow})
+	req := newRequest("POST", "/api/issues?workspace_id="+ws, map[string]any{"title": "Analysis", "project_id": project})
+	req.Header.Set("X-Workspace-ID", ws)
+	w := httptest.NewRecorder()
+	testHandler.CreateIssue(w, req)
+	var issue struct {
+		ID string `json:"id"`
+	}
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &issue) != nil {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2", issue.ID, agent) != 1 {
+		t.Fatal("first assignment")
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM resource_cycle WHERE workspace_id=$1 AND issue_id=$2 AND workflow_id=$3", ws, issue.ID, flow) != 1 {
+		t.Fatal("not pinned before claim")
+	}
+	if r := checkResourceFixture(t, ws, sub, 1, true, resourcetest.AddedStep, 200); r["state"] != "applied" {
+		t.Fatal(r)
+	}
+	row, err := testHandler.Queries.GetIssue(ctx, parseUUID(issue.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := testHandler.TaskService.ClaimTask(ctx, parseUUID(agent))
+	if err != nil || task == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	brief := testHandler.claimProjectWorkflow(ctx, row, task, false, false)
+	if brief == nil || strings.Contains(brief.Brief, "确认交付") || !strings.Contains(brief.Brief, "给出数据来源") {
+		t.Fatalf("wrong brief: %+v", brief)
+	}
+
+	pinned, _, err := service.IssueWorkflowForRun(ctx, testHandler.Queries, row, row.ProjectID)
+	if err != nil || pinned == nil || len(pinned.Steps) != 5 {
+		t.Fatalf("changed workflow: %+v %v", pinned, err)
+	}
+	detailReq := withURLParam(newRequest("GET", "/api/issues/"+issue.ID, nil), "id", issue.ID)
+	detailReq.Header.Set("X-Workspace-ID", ws)
+	detailResp := httptest.NewRecorder()
+	testHandler.GetIssue(detailResp, detailReq)
+	var detail struct {
+		Pinned *PinnedWorkflowResponse `json:"pinned_workflow"`
+	}
+	if detailResp.Code != 200 || json.Unmarshal(detailResp.Body.Bytes(), &detail) != nil || detail.Pinned == nil ||
+		detail.Pinned.ID != flow || len(detail.Pinned.Steps) != len(pinned.Steps) || detail.Pinned.Steps[0].Instructions != "" {
+		t.Fatalf("detail did not use pinned columns: %d %+v", detailResp.Code, detail.Pinned)
+	}
+	projects := []pgtype.UUID{row.ProjectID}
+	counts, err := testHandler.Queries.CountProjectIssuesByStatus(ctx, db.CountProjectIssuesByStatusParams{WorkspaceID: row.WorkspaceID, ProjectIds: projects})
+	if err != nil || len(counts) != 0 {
+		t.Fatalf("mapping plan includes pinned issue: %+v %v", counts, err)
+	}
+	remapped, err := testHandler.Queries.RemapProjectIssueStatus(ctx, db.RemapProjectIssueStatusParams{WorkspaceID: row.WorkspaceID, ProjectIds: projects, FromStatus: row.Status, ToStatus: "in_review"})
+	if err != nil || len(remapped) != 0 {
+		t.Fatalf("remapped pinned issue: %+v %v", remapped, err)
+	}
+	// Simulate an install between the handler's assignee check and insert.
+	// The old target must not be committed with the new snapshot.
+	_, err = testHandler.IssueService.Create(ctx, service.IssueCreateParams{
+		WorkspaceID: row.WorkspaceID, ProjectID: row.ProjectID, Status: row.Status, Title: "Concurrent assignment",
+		CreatorID: row.CreatorID, CreatorType: row.CreatorType, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+	}, service.IssueCreateOpts{AssignmentWorkflow: pinned})
+	if !errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+		t.Fatalf("stale assignment was not retried: %v", err)
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM issue WHERE project_id=$1 AND title='Concurrent assignment'", project) != 0 {
+		t.Fatal("stale assignment persisted")
+	}
+	t.Run("permission check does not transfer to a replacement handler", func(t *testing.T) {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		next := row
+		next.AssigneeID = row.ID
+		step, _ := pinned.Step(row.Status)
+		checked := &workflowHandoff{def: *pinned, step: step}
+		writeCtx := context.WithValue(ctx, checkedHandoffKey{}, checked)
+		if err := finishWorkflowWrite(writeCtx, tx, row, next); !errors.Is(err, service.ErrAssignmentWorkflowChanged) {
+			t.Fatalf("unverified assignment persisted: %v", err)
+		}
+		if err := finishWorkflowWrite(ctx, tx, row, next); err != nil {
+			t.Fatalf("explicit assignment rejected: %v", err)
+		}
+	})
+	t.Run("retry after package update", func(t *testing.T) {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, "UPDATE agent_task_queue SET status='failed' WHERE id=$1", task.ID); err != nil {
+			t.Fatal(err)
+		}
+		q := db.New(tx)
+		retry, err := q.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: task.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = service.PinTaskResources(ctx, tx, row.WorkspaceID, retry); err != nil {
+			t.Fatal(err)
+		}
+		before, err := q.ReadTaskResourceCycle(ctx, db.ReadTaskResourceCycleParams{WorkspaceID: row.WorkspaceID, TaskID: task.ID, IssueID: row.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := q.ReadTaskResourceCycle(ctx, db.ReadTaskResourceCycleParams{WorkspaceID: row.WorkspaceID, TaskID: retry.ID, IssueID: row.ID})
+		if err != nil || before.ID != after.ID || retry.WorkflowStep != task.WorkflowStep {
+			t.Fatalf("retry lost workflow: %v", err)
+		}
+		if resumed := testHandler.claimProjectWorkflow(ctx, row, &retry, false, false); resumed == nil || resumed.Brief != brief.Brief {
+			t.Fatal("retry changed the workflow brief")
+		}
+	})
+	t.Run("later project uses current release", func(t *testing.T) {
+		other := fx.Project(t, "Another project", testutil.Cols{"workflow_id": flow})
+		otherID := fx.Issue(t, "New release", testutil.Cols{"project_id": other})
+		fresh, err := testHandler.Queries.GetIssue(ctx, parseUUID(otherID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		def, _, err := service.IssueWorkflowForRun(ctx, testHandler.Queries, fresh, fresh.ProjectID)
+		if err != nil || def == nil || len(def.Steps) != len(pinned.Steps)+1 {
+			t.Fatalf("new project saw old workflow: %v", err)
+		}
+	})
+	// A missing pin must never switch an active task to the updated workflow.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "DELETE FROM resource_pin WHERE cycle_id IN (SELECT id FROM resource_cycle WHERE issue_id=$1)", row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if def, _, err := service.IssueWorkflowForRun(ctx, db.New(tx), row, row.ProjectID); err == nil || def != nil {
+		t.Fatal("missing pin fell back to live workflow")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	delivery := pinned.Steps[2].StatusKey
+	if pinned.Steps[1].NextStatusKey != delivery || pinned.Steps[1].BackStatusKey != "todo" {
+		t.Fatal("routes not mapped")
+	}
+	move := func(status string) {
+		t.Helper()
+		req := withURLParam(newRequest("PUT", "/api/issues/"+issue.ID, map[string]any{"status": status}), "id", issue.ID)
+		req.Header.Set("X-Workspace-ID", ws)
+		testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK)
+	}
+	count := func() int {
+		return int(dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue.ID))
+	}
+	for _, status := range []string{"in_review", "todo", "in_review", delivery} {
+		move(status)
+		step, _ := pinned.Step(status)
+		got, kind, id := issueStatusAndAssignee(t, issue.ID)
+		if got != status || kind != "agent" || id != step.Handler.ID {
+			t.Fatalf("handoff %s: %s %s %s", status, got, kind, id)
+		}
+		if status == "todo" {
+			row, err := testHandler.Queries.GetIssue(ctx, parseUUID(issue.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := db.UpdateIssueParams{ProjectID: row.ProjectID, Status: pgtype.Text{String: "in_review", Valid: true}}
+			if _, err := testHandler.applyIssueWorkflow(ctx, row, &params, true, false, false, task); err == nil {
+				t.Fatal("previous visit advanced a re-entered step")
+			}
+		}
+		before := count()
+		move(status)
+		if count() != before {
+			t.Fatalf("duplicate dispatch for %s", status)
+		}
+	}
+	// A replacement board still shows the occupied column for this project
+	// without offering it as a new workflow step or leaking hidden projects.
+	replacement := []IssueWorkflowResponse{{ID: "other", ProjectIDs: []string{project}}, {ID: "hidden"}}
+	testHandler.attachWorkflowResources(ctx, parseUUID(ws), replacement)
+	retained := replacement[0].RetainedStatuses[project]
+	if len(retained) != 1 || retained[0] != delivery || len(replacement[1].RetainedStatuses) != 0 {
+		t.Fatalf("retained columns: %+v", replacement)
+	}
+	before := count()
+	move("done")
+	if count() != before {
+		t.Fatal("terminal dispatch")
+	}
+}
+
+func TestResourceWorkflowSelectedAfterOrdinaryClaim(t *testing.T) {
+	ctx := t.Context()
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	start := resourceInstallPost(t, ws, "prepare", source, 200)
+	resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(start["operation_id"], resourcetest.Build(resourcetest.Analysis)), 200)
+	var flow string
+	dbfx.QueryRow(t, "SELECT id::text FROM issue_workflow WHERE workspace_id=$1 AND NOT is_default", ws).Scan(&flow)
+	fx := testutil.New(testPool, ws, testUserID)
+	project := fx.Project(t, "Late selection", testutil.Cols{"workflow_id": flow})
+	id := fx.Issue(t, "Move into project")
+	// An ordinary claim can already have allocated a cycle before any subscription was involved.
+	if _, err := testPool.Exec(ctx, "INSERT INTO resource_cycle(workspace_id,issue_id,generation) VALUES($1,$2,1)", ws, id); err != nil {
+		t.Fatal(err)
+	}
+	req := withURLParam(newRequest("PUT", "/api/issues/"+id, map[string]any{"project_id": project, "enter_workflow_step": true}), "id", id)
+	req.Header.Set("X-Workspace-ID", ws)
+	testutil.Call(t, testHandler.UpdateIssue, req).Want(http.StatusOK)
+	if dbfx.Count(t, `SELECT count(*) FROM resource_cycle c JOIN resource_pin p ON p.cycle_id=c.id
+ WHERE c.issue_id=$1 AND c.generation=1 AND c.workflow_id=$2`, id, flow) != 1 {
+		t.Fatal("late project assignment did not pin the workflow on the existing cycle")
 	}
 }

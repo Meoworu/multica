@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -133,6 +134,20 @@ func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user p
 		key := o.Kind + "/" + o.Key
 		prev := previous[key]
 		delete(previous, key)
+		if o.Kind == "workflow" {
+			o.ID = prev.ID
+			o.Description = prev.Description
+			if local := p.Workflows[o.Key].Preserved; local != nil {
+				o.Name = local.Name
+				o.Steps = local.Steps
+				o.StatusKeys = local.StatusKeys
+				continue
+			}
+			if err := h.installResourceWorkflow(ctx, q, ws, user, o, p.Workflows[o.Key], agents); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if prev.ID.Valid {
 			o.ID = prev.ID
 			if err := syncExistingResource(ctx, tx, ws, user, p, *o, prev, skills, agents, oldSkills, oldAgents); err != nil {
@@ -174,14 +189,6 @@ func (h *Handler) syncResourceObjects(ctx context.Context, tx pgx.Tx, ws, user p
 			}
 			o.ID = id
 			agents[o.Key] = id
-		case "workflow":
-			roles := map[string]string{}
-			for name, key := range p.Workflows[o.Key].Roles {
-				roles[name] = uuidToString(agents[key])
-			}
-			if err := tx.QueryRow(ctx, `INSERT INTO resource_workflow(workspace_id,version,definition,roles) VALUES($1,$2,$3,$4) RETURNING id`, ws, o.Version, o.Value, roles).Scan(&o.ID); err != nil {
-				return nil, err
-			}
 		case "squad":
 			var s service.ResourceSquad
 			if err := json.Unmarshal(o.Value, &s); err != nil {
@@ -242,13 +249,6 @@ func syncExistingResource(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, 
 				}
 			}
 		}
-	case "workflow":
-		roles := map[string]string{}
-		for name, k := range p.Workflows[o.Key].Roles {
-			roles[name] = uuidToString(agents[k])
-		}
-		_, err := tx.Exec(ctx, `UPDATE resource_workflow SET version=$3,definition=$4,roles=$5 WHERE workspace_id=$1 AND id=$2`, ws, o.ID, o.Version, o.Value, roles)
-		return err
 	case "squad":
 		var s, prior service.ResourceSquad
 		if err := json.Unmarshal(o.Value, &s); err != nil {
@@ -288,4 +288,68 @@ func syncExistingResource(ctx context.Context, tx pgx.Tx, ws, user pgtype.UUID, 
 		}
 	}
 	return nil
+}
+
+// Resource writes run in the subscription admin's transaction. Resolve all
+// aliases before rewriting routes, including references to later columns.
+func (h *Handler) installResourceWorkflow(ctx context.Context, q *db.Queries, ws, user pgtype.UUID, o *service.ResourceObject, w service.ResourceWorkflow, agents map[string]pgtype.UUID) error {
+	if err := q.LockIssueStatusCatalog(ctx, ws); err != nil {
+		return err
+	}
+	if _, err := issueworkflow.EnsureDefault(ctx, q, ws); err != nil {
+		return err
+	}
+	invalid := service.ResourcePathError("workflows/" + o.Key + ".json")
+	var replacements []string
+	for _, step := range w.Steps {
+		if custom := step.NewStatus; custom != nil {
+			status, _, msg, err := createWorkflowStatus(ctx, q, ws, NewWorkflowStatus{Name: custom.Name, Category: custom.Category}, true)
+			if err != nil {
+				return err
+			}
+			if msg != "" || status.Category != custom.Category {
+				return invalid
+			}
+			o.StatusKeys[step.StatusKey] = status.Key
+			replacements = append(replacements, "{{status:"+step.StatusKey+"}}", "{{status:"+status.Key+"}}")
+		}
+	}
+	replace := strings.NewReplacer(replacements...)
+	for i := range o.Steps {
+		step := &o.Steps[i]
+		step.StatusKey = o.StatusKeys[step.StatusKey]
+		step.NextStatusKey = o.StatusKeys[step.NextStatusKey]
+		step.BackStatusKey = o.StatusKeys[step.BackStatusKey]
+		step.Instructions = replace.Replace(step.Instructions)
+		if step.Handler.Type == issueworkflow.HandlerAgent {
+			id := agents[step.Handler.ID]
+			if !id.Valid {
+				return invalid
+			}
+			step.Handler.ID = uuidToString(id)
+		}
+	}
+	catalog, err := h.workflowStatusCatalog(ctx, q, ws)
+	if err != nil {
+		return err
+	}
+	if err := issueworkflow.Validate(o.Name, "", o.Steps, false, catalog); err != nil {
+		return invalid
+	}
+	o.Name, _, o.Steps = issueworkflow.Normalize(o.Name, "", o.Steps)
+	raw, err := issueworkflow.EncodeSteps(o.Steps)
+	if err != nil {
+		return err
+	}
+	if o.ID.Valid {
+		description := ""
+		if o.Description != nil {
+			description = *o.Description
+		}
+		_, err = q.UpdateIssueWorkflow(ctx, db.UpdateIssueWorkflowParams{WorkspaceID: ws, ID: o.ID, Name: o.Name, Description: description, InitialStatusKey: issueworkflow.StartStatus, Steps: raw})
+		return err
+	}
+	row, err := q.CreateIssueWorkflow(ctx, db.CreateIssueWorkflowParams{WorkspaceID: ws, Name: o.Name, InitialStatusKey: issueworkflow.StartStatus, Steps: raw, OwnerID: user})
+	o.ID = row.ID
+	return err
 }

@@ -1270,10 +1270,9 @@ export function useDismissCommentQuestion(issueId: string) {
   return useMutation({
     mutationFn: (id: string) => api.dismissCommentQuestion(id),
     onSuccess: (comment) => qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), old =>
-      old?.map(entry => entry.id === comment.id ? {...entry, question_answered_at:comment.question_answered_at,question_answer_comment_id:null} : entry)),
+      old?.map(entry => entry.id === comment.id ? {...entry, question_answered_at:comment.question_answered_at,question_answer_comment_id:null,question_dismissed:true} : entry)),
     onSettled: () => Promise.all([
       qc.invalidateQueries({queryKey:issueKeys.timeline(issueId)}),
-      qc.invalidateQueries({predicate:q=>q.queryKey[2]==="pending-questions" || q.queryKey[3]===issueId && q.queryKey[4]==="questions"}),
     ]),
   });
 }
@@ -1281,9 +1280,8 @@ export function useDismissCommentQuestion(issueId: string) {
 export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ commentId, answers,coord }: { commentId: string; answers: AgentQuestionAnswerItem[];coord?:Parameters<typeof api.answerCommentQuestion>[2] }) =>
-      api.answerCommentQuestion(commentId, answers,coord),
-    onSettled:()=>qc.invalidateQueries({predicate:query=>query.queryKey[2]==="pending-questions" || query.queryKey[3]===issueId && query.queryKey[4]==="questions"}),
+    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
+      api.answerCommentQuestion(commentId, answers),
     onSuccess: ({ question, answer }) => {
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });

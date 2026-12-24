@@ -168,7 +168,7 @@ func (w *demandWorkspace) prepareReview(ctx context.Context, tree, diff string) 
 	if err != nil {
 		return err
 	}
-	if err = copyFileAtomically(patch, strings.NewReader(diff)); err != nil {
+	if err = w.writeReviewDiff(ctx, tree, diff, patch); err != nil {
 		return err
 	}
 	return copyFileAtomically(file, bytes.NewReader(data))

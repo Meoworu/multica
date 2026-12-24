@@ -11,13 +11,10 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { useT } from "../../i18n";
 import { useLocalDaemonStatus } from "../../platform";
-import { demandQuestionTarget, DemandQuestion, DemandSource } from "./demand-question";
-import { DemandMaterials } from "./demand-materials";
 import { DemandHistory } from "./demand-history";
 import { DemandApproval } from "./demand-approval";
 
 interface Props {
-  inlineQuestions?:string[];
   wsId: string;
   issueId: string;
   projectId: string;
@@ -43,7 +40,7 @@ export function DemandPanel(props: Props) {
   }))} />;
 }
 
-function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, targets, resourcesLoading,resourcesError,retryResources }: Props & {
+function DemandForm({ wsId, issueId, userId, squadId, daemon, targets, resourcesLoading,resourcesError,retryResources }: Props & {
   targets: { id: string; label: string }[];
   daemon: string;resourcesLoading:boolean;resourcesError:boolean;retryResources:()=>void;
 }) {
@@ -98,12 +95,11 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
     if (reason) return t($ => $.demand.workspaceRecovery);
     return status === "ready" ? t($ => $.demand.stepDone) : t($ => $.demand.preparingBranch);
   }
-  const inline=!!inlineQuestions?.length && d?.workflow_version==="direct";
   const allowed = !!userId && d?.actor_id === userId && (d.status !== "awaiting_user" || d.can_answer !== false) && !query.isError && !d?.active_task_id;
   return (
     <details className="mt-3 rounded-md border px-3 py-2 text-caption" open={!!d || general}>
       <summary className="cursor-pointer font-medium">{general ? t($ => $.demand.general) : t($ => $.demand.title)} {d?.pmo} {d?.branch}</summary>
-      <fieldset id={!inline && allowed && d ? demandQuestionTarget(d.status,d.state.question_id,d.run_id,d.state.manual) : undefined} disabled={change.isPending} className="mt-2 min-w-0 space-y-2">
+      <fieldset disabled={change.isPending} className="mt-2 min-w-0 space-y-2">
         {!d ? (
           <>
             {targets.map(x => <label key={x.id} className="flex gap-2 break-all">
@@ -128,19 +124,19 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
           </>
         ) : general ? <GeneralProgress item={d} allowed={allowed} send={send} /> : (
           <>
-            <p className="break-all">{d.phase === "preparation" ? d.blocked_reason : d.status==="awaiting_user" && d.phase!=="materials" ? null : d.phase === "materials" && d.state.materials && d.status !== "blocked"
+            <p className="break-all">{d.phase === "preparation" ? d.blocked_reason : d.status==="awaiting_user" && d.phase!=="materials" ? null : d.phase === "materials" && d.status !== "blocked"
               ? d.status === "awaiting_user" ? t($ => $.demand.materialWaiting) : t($ => $.demand.materialCollecting)
               : <>{d.status} · {d.phase} · {d.run_id} {d.blocked_reason}</>}</p>
             {history}
             {d.preparation?.actual_directory && <p className="break-all">{d.preparation.actual_directory} · {d.preparation.actual_branch}</p>}
             {d.state.actual_directory && !d.preparation && <p className="break-all">{d.state.actual_directory} · {d.branch}</p>}
-            {!inline && d.phase==="binding" && allowed && <>
+            {d.phase==="binding" && allowed && <>
               <p>{t($=>$.demand.unavailable)}</p>
               {targets.map(x=><label key={x.id}><input type="radio" name={issueId} checked={resource===x.id} onChange={()=>setResource(x.id)}/>{x.label}</label>)}
               <Button size="sm" onClick={()=>void retryResources()}>{t($=>$.demand.materialRecheck)}</Button>
               <Button size="sm" disabled={!resource} onClick={()=>send("start",{entry:"direct",resource_id:resource,development:{pmo:d.pmo,branch:d.branch,tech_doc_url:d.state.tech_doc_url}})}>{t($=>$.demand.resume)}</Button>
             </>}
-            {!inline && d.workflow_version==="direct" && d.status!=="delivering" && (
+            {d.workflow_version==="direct" && d.status!=="delivering" && (
               <details key={d.id} onToggle={event => setEditing(event.currentTarget.open)}>
                 <summary className="cursor-pointer">{d.status==="released" ? t($=>$.demand.redevelop) : t($=>$.demand.editTarget)}</summary>
                 {editing && <form onSubmit={event => {
@@ -181,16 +177,8 @@ function DemandForm({ inlineQuestions, wsId, issueId, userId, squadId, daemon, t
               <Button size="sm" onClick={() => send("resume", {choice:"fresh"})}>{t($ => $.demand.fresh)}</Button>
               <Button size="sm" onClick={() => send("cancel")}>{t($ => $.demand.cancel)}</Button>
             </>}
-            {!inline && d.status === "blocked" && d.phase !== "deliver" && d.phase!=="binding" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
-            {!inline && allowed && d.status === "awaiting_user" && d.state.question && (
-              d.phase === "materials" && d.state.materials && !d.state.materials.handed_off ? <DemandMaterials key={d.state.question_id} state={d.state.materials} submit={input => send("decision", input)} /> :
-                <DemandQuestion state={d.state} cancel={d.state.confirm_version===1&&["product","planning"].includes(d.phase)?()=>send("cancel",{question_id:d.state.question_id}):undefined} questionId={d.state.question_id} question={d.state.question} submit={input => send("decision", input)} />
-            )}
-            {!inline && allowed && !d.state.materials && d.run_id && d.phase === "materials" && ["blocked", "awaiting_user", "ready"].includes(d.status) && (
-              <DemandSource key={d.revision} current={d.state.tech_doc_url} pmo={d.pmo} branch={d.branch}
-                questionId={d.state.question_id} submit={input => send("decision", input)} />
-            )}
-            {(!inline || d.state.manual?.recorded) && allowed && !d.state.ui_session && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
+            {d.status === "blocked" && d.phase !== "deliver" && d.phase!=="binding" && <Button size="sm" onClick={() => send("resume")}>{t($ => $.demand.resume)}</Button>}
+            {allowed && d.state.manual && ["awaiting_user", "verifying", "deferred", "blocked"].includes(d.status) && <DemandApproval item={d} submit={input => send("decision", input)} />}
             {d.state.acceptance_result === "passed" && <p>{d.state.commit || t($ => $.demand.empty)}</p>}
           </>
         )}

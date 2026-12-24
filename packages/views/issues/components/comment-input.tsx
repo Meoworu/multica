@@ -2,7 +2,6 @@
 
 import { useRef, useState, useEffect, useMemo } from "react";
 import { cn } from "@multica/ui/lib/utils";
-import { DiscussionHint } from "./question-execution";
 import { Info } from "@multica/ui/icons";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -314,7 +313,6 @@ function CommentInput({
   const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
 
   return (<>
-    <DiscussionHint/>
     {annotationComposer?.render({
       submit, submitting, uploading: gate.uploading, restart: routing.restartTaskIds.length > 0,
       draftContent: content, annotations,

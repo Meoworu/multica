@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,12 +77,22 @@ type IssueWorkflowStepPayload struct {
 	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
 }
 
+type WorkflowResource struct {
+	SubscriptionID string   `json:"subscription_id"`
+	Key            string   `json:"key"`
+	Version        string   `json:"version"`
+	Commit         string   `json:"git_commit"`
+	SquadIDs       []string `json:"squad_ids"`
+}
+
 type IssueWorkflowResponse struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	IsDefault   bool   `json:"is_default"`
+	RetainedStatuses map[string][]string `json:"retained_statuses,omitempty"`
+	Resource         *WorkflowResource   `json:"resource,omitempty"`
+	ID               string              `json:"id"`
+	WorkspaceID      string              `json:"workspace_id"`
+	Name             string              `json:"name"`
+	Description      string              `json:"description"`
+	IsDefault        bool                `json:"is_default"`
 	// OwnerID is the member who owns the workflow; null for Default.
 	OwnerID    *string                    `json:"owner_id"`
 	Steps      []IssueWorkflowStepPayload `json:"steps"`
@@ -286,6 +297,7 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 		}
 		resp = append(resp, issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)]))
 	}
+	h.attachWorkflowResources(r.Context(), wsUUID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{"workflows": resp, "total": len(resp)})
 }
 
@@ -333,7 +345,9 @@ func (h *Handler) issueWorkflowResponse(ctx context.Context, row db.IssueWorkflo
 	if err != nil {
 		byWorkflow = map[string][]string{}
 	}
-	return issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])
+	result := []IssueWorkflowResponse{issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])}
+	h.attachWorkflowResources(ctx, row.WorkspaceID, result)
+	return result[0]
 }
 
 // NewWorkflowStatus creates a catalog status as part of a workflow write, so
@@ -1543,4 +1557,86 @@ func (h *Handler) PreviewWorkflowHandoff(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// Associate squads by the package-local key, never by a display name.
+// Workspace members see version information without admin-only Git URLs.
+func (h *Handler) attachWorkflowResources(ctx context.Context, ws pgtype.UUID, items []IssueWorkflowResponse) {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" || len(items) == 0 {
+		return
+	}
+	rows, err := h.DB.Query(ctx, `SELECT b.object_id::text,b.subscription_id::text,b.package_key,b.upstream->>'version',i.git_commit,
+ ARRAY(SELECT sq.object_id::text FROM resource_binding sq WHERE sq.workspace_id=b.workspace_id AND sq.subscription_id=b.subscription_id
+ AND sq.kind='squad' AND NOT sq.withdrawn AND sq.upstream->'value'->>'Workflow'=b.package_key ORDER BY sq.object_id)
+ FROM resource_binding b JOIN resource_subscription s ON s.workspace_id=b.workspace_id AND s.id=b.subscription_id
+ JOIN resource_install i ON i.workspace_id=s.workspace_id AND i.subscription_id=s.id AND i.id=s.current_install_id
+ WHERE b.workspace_id=$1 AND b.kind='workflow' AND NOT b.withdrawn AND s.removed_at IS NULL AND b.upstream ? 'steps'`, ws)
+	if err != nil {
+		slog.Warn("load workflow sources", "error", err)
+		return
+	}
+	defer rows.Close()
+	byID := map[string]*WorkflowResource{}
+	for rows.Next() {
+		var id string
+		var source WorkflowResource
+		if err := rows.Scan(&id, &source.SubscriptionID, &source.Key, &source.Version, &source.Commit, &source.SquadIDs); err != nil {
+			slog.Warn("read workflow source", "error", err)
+			return
+		}
+		byID[id] = &source
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("list workflow sources", "error", err)
+		return
+	}
+	// ProjectIDs was filtered by project visibility. Only surface occupied
+	// columns for those projects, without adding any assignable workflow step.
+	visible := map[string]*IssueWorkflowResponse{}
+	for i := range items {
+		items[i].Resource = byID[items[i].ID]
+		for _, project := range items[i].ProjectIDs {
+			visible[project] = &items[i]
+		}
+	}
+	if len(visible) == 0 {
+		return
+	}
+	occupied, err := h.DB.Query(ctx, `SELECT DISTINCT i.project_id::text,i.status FROM resource_cycle c
+ JOIN issue i ON i.workspace_id=c.workspace_id AND i.id=c.issue_id
+ WHERE c.workspace_id=$1 AND c.closed_at IS NULL AND c.workflow_id IS NOT NULL AND i.project_id IS NOT NULL
+ ORDER BY 1,2`, ws)
+	if err != nil {
+		slog.Warn("load pinned workflow columns", "error", err)
+		return
+	}
+	defer occupied.Close()
+	for occupied.Next() {
+		var project, key string
+		if err := occupied.Scan(&project, &key); err != nil {
+			slog.Warn("read pinned workflow columns", "error", err)
+			return
+		}
+		flow := visible[project]
+		if flow == nil {
+			continue
+		}
+		exists := false
+		for _, step := range flow.Steps {
+			if step.StatusKey == key {
+				exists = true
+				break
+			}
+		}
+		if exists {
+			continue
+		}
+		if flow.RetainedStatuses == nil {
+			flow.RetainedStatuses = map[string][]string{}
+		}
+		flow.RetainedStatuses[project] = append(flow.RetainedStatuses[project], key)
+	}
+	if err := occupied.Err(); err != nil {
+		slog.Warn("list pinned workflow columns", "error", err)
+	}
 }

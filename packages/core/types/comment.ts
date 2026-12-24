@@ -32,7 +32,6 @@ export interface AgentQuestionItem {
   options: AgentQuestionOption[];
   /** Offers a written answer next to the options. */
   allow_other: boolean;
-  allow_supplement?: boolean;
 }
 
 /**
@@ -49,7 +48,6 @@ export interface AgentQuestionAnswerItem {
   question_id: string;
   option_ids: string[];
   other?: string;
-  supplement?: string;
 }
 
 /** Set on a member's answer to an agent question. */
@@ -63,6 +61,7 @@ export interface AgentQuestionFields {
   question?: AgentQuestion | null;
   question_answer?: AgentQuestionAnswer | null;
   /** When the question's first valid answer was accepted. */
+  question_dismissed?: boolean;
   question_answered_at?: string | null;
   question_answer_comment_id?: string | null;
 }

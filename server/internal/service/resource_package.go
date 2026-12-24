@@ -94,22 +94,5 @@ func ParseResourcePackage(raw []byte, files []ResourceFile) (*ResourcePackage, e
 	if err := p.resolveBindings(); err != nil {
 		return p, err
 	}
-	markers := 0
-	for _, agent := range p.Agents {
-		if (agent.Key == "planning" || agent.Key == "product") && strings.Contains(agent.Instructions, protocol.ConfirmationCapability) {
-			markers++
-		}
-	}
-	if markers > 0 {
-		if markers != 2 {
-			return nil, ResourcePathError("agents.json")
-		}
-		for _, name := range []string{"clarify", "fe-flash-clarify", "analyze"} {
-			path := "skills/gflight-speckit-" + name + "/SKILL.md"
-			if !bytes.Contains(p.Files[path], []byte(protocol.ConfirmationCapability)) {
-				return nil, ResourcePathError(path)
-			}
-		}
-	}
 	return p, nil
 }

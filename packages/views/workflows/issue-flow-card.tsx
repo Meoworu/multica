@@ -1,5 +1,6 @@
 "use client";
 
+import type { Issue } from "@multica/core/types";
 import { useState } from "react";
 import { Settings, Workflow } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -22,14 +23,19 @@ import { stepHandlerActor, useStepHandlerLabel } from "./step-handler";
  * read-only card of its columns and who each hands to. It changes on the
  * project, so nothing here edits it.
  */
-export function IssueFlowCard({ projectId, currentStatus }: { projectId: string | null; currentStatus: string }) {
+export function IssueFlowCard({ projectId, currentStatus, pinned }: {
+  projectId: string | null;
+  currentStatus: string;
+  pinned?: Issue["pinned_workflow"];
+}) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
-  const { project, workflow } = useProjectWithWorkflow(wsId, projectId);
+  const { project, workflow: current } = useProjectWithWorkflow(wsId, projectId);
+  const workflow = pinned ?? current;
   const { canCreateWorkflow } = useWorkflowPermissions(project);
   const handlerLabel = useStepHandlerLabel(project);
   const [open, setOpen] = useState(false);

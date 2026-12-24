@@ -52,7 +52,7 @@ export function ProjectWorkflowMenuItem({ project, onOpen }: { project: Project;
       <DropdownMenuItem onClick={onOpen}>
         <Workflow className="size-3.5" />
         <span className="flex-1">{t(($) => $.workflows.project.label)}</span>
-        <span className="ml-3 max-w-32 truncate text-caption font-medium text-muted-foreground">{workflow.name}</span>
+        <span className="ml-3 max-w-32 truncate text-caption font-medium text-muted-foreground">{workflow.name}{workflow.resource && ` · ${workflow.resource.version}`}</span>
       </DropdownMenuItem>
     </>
   );
@@ -96,6 +96,11 @@ export function ProjectWorkflowSheet({
         <SheetHeader className="p-0">
           <SheetTitle>{t(($) => $.workflows.flow.title, { workflow: workflow.name })}</SheetTitle>
           <SheetDescription>
+            {workflow.resource && (
+              <span className="block break-all">
+                {workflow.resource.key} · {workflow.resource.version} · {workflow.resource.git_commit.slice(0, 8)}
+              </span>
+            )}
             {usedBy > 1
               ? t(($) => $.workflows.flow.scope_shared, { count: usedBy })
               : t(($) => $.workflows.flow.scope_own)}

@@ -177,3 +177,11 @@ func materialRequirementText(text string) bool {
 	return text != "" && !demandPMO.MatchString(text) && !strings.HasPrefix(text, "https://") &&
 		!slices.Contains([]string{"通过", "同意", "确认", "已授权", "已保存"}, text)
 }
+
+// SupportsMaterialConfirmation only trusts an explicit versioned declaration.
+func (s ResourceSquad) SupportsInteraction() bool {
+	return s.SupportsMaterialConfirmation() && slices.Contains(s.RequiredCapabilities, protocol.InteractionCapability)
+}
+func (s ResourceSquad) SupportsMaterialConfirmation() bool {
+	return s.Key == "gflight-international-frontend" && s.MaterialInputVersion == protocol.MaterialsInputVersion && slices.Contains(s.RequiredCapabilities, protocol.MaterialsCapability)
+}

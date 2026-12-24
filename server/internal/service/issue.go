@@ -103,6 +103,9 @@ type IssueCreateParams struct {
 // IssueCreateOpts groups optional knobs for IssueService.Create. Most
 // callers leave it zero-valued.
 type IssueCreateOpts struct {
+	// The HTTP handler checked the automatic assignee against this definition.
+	// Never mix its target with a newer managed workflow at first dispatch.
+	AssignmentWorkflow *issueworkflow.Definition
 	// BroadcastPayload, if non-nil, is invoked after the issue row is
 	// created and attachments are linked. Its return value is sent as
 	// the EventIssueCreated payload via the event bus. The HTTP handler
@@ -403,6 +406,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
+	if opts.AssignmentWorkflow != nil && projectID.Valid {
+		if err := verifyAssignmentWorkflow(ctx, tx, p.WorkspaceID, projectID, opts.AssignmentWorkflow); err != nil {
+			return IssueCreateResult{}, err
+		}
+	}
+
 	// Validate labels before we increment the issue counter so a stale or
 	// wrong-scope selection fails the create cheaply. The de-duplicated rows
 	// are attached to the issue below, inside this same transaction, and
@@ -508,6 +517,9 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		return IssueCreateResult{}, classifyIssueNumberCollision(fmt.Errorf("create issue: %w", err), issueNumber)
 	}
 
+	if err := pinSelectedWorkflow(ctx, tx, issue); err != nil {
+		return IssueCreateResult{}, err
+	}
 	for _, blockerID := range p.BlockedBy {
 		if err = AddIssueBlocker(ctx, qtx, p.WorkspaceID, issue.ID, blockerID, p.CreatorType, p.CreatorID); err != nil {
 			return IssueCreateResult{}, err

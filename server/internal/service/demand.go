@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/jackc/pgx/v5"
 	"os"
 	"regexp"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -30,44 +29,34 @@ type FindingDecision struct {
 	Action string `json:"action"`
 }
 type DemandRequest struct {
-	UI                     *protocol.UIAction        `json:"-"`
-	AuthorizationID        string                    `json:"authorization_id,omitempty"`
-	DraftRevision          int                       `json:"draft_revision,omitempty"`
-	FinalAction            string                    `json:"final_action,omitempty"`
-	Paths                  []manualChoice            `json:"paths,omitempty"`
-	UIDisposition          string                    `json:"ui_disposition,omitempty"`
-	Interaction            bool                      `json:"-"`
-	Answers                []agentquestion.Answer    `json:"answers,omitempty"`
-	QuestionDigest         string                    `json:"question_digest,omitempty"`
-	Decisions              []FindingDecision         `json:"decisions,omitempty"`
-	Bulk                   string                    `json:"bulk,omitempty"`
-	ArtifactDigest         string                    `json:"artifact_digest,omitempty"`
-	FindingsDigest         string                    `json:"findings_digest,omitempty"`
-	ExpectedSourceRevision int64                     `json:"expected_source_revision,omitempty"`
-	BasisDigest            string                    `json:"basis_digest,omitempty"`
-	RequirementText        *string                   `json:"requirement_text,omitempty"`
-	TextOperation          string                    `json:"text_operation,omitempty"`
-	Sources                []protocol.MaterialSource `json:"sources,omitempty"`
-	SourceOperation        string                    `json:"source_operation,omitempty"`
-	SourceIDs              []string                  `json:"source_ids,omitempty"`
-	SquadID                string                    `json:"squad_id,omitempty"`
-	Branch                 string                    `json:"branch,omitempty"`
-	RevisionKind           string                    `json:"revision_kind,omitempty"`
-	QuestionID             string                    `json:"question_id,omitempty"`
-	Attachment             string                    `json:"attachment"`
-	ReplyID                string                    `json:"reply_id"`
-	PathID                 string                    `json:"path_id"`
-	Selected               []string                  `json:"selected"`
-	Note                   string                    `json:"note"`
-	Digest                 string                    `json:"digest"`
-	ReportDigest           string                    `json:"report_digest"`
-	Development            *protocol.Development     `json:"development,omitempty"`
-	RequestID              string                    `json:"request_id"`
-	Revision               int64                     `json:"revision"`
-	DemandID               string                    `json:"demand_id"`
-	ResourceID             string                    `json:"resource_id"`
-	RunID                  string                    `json:"run_id"`
-	PMO                    string                    `json:"pmo"`
+	AuthorizationID string                `json:"authorization_id,omitempty"`
+	DraftRevision   int                   `json:"draft_revision,omitempty"`
+	FinalAction     string                `json:"final_action,omitempty"`
+	Paths           []manualChoice        `json:"paths,omitempty"`
+	Interaction     bool                  `json:"-"`
+	Decisions       []FindingDecision     `json:"decisions,omitempty"`
+	Bulk            string                `json:"bulk,omitempty"`
+	ArtifactDigest  string                `json:"artifact_digest,omitempty"`
+	FindingsDigest  string                `json:"findings_digest,omitempty"`
+	RequirementText *string               `json:"requirement_text,omitempty"`
+	SquadID         string                `json:"squad_id,omitempty"`
+	Branch          string                `json:"branch,omitempty"`
+	RevisionKind    string                `json:"revision_kind,omitempty"`
+	QuestionID      string                `json:"question_id,omitempty"`
+	Attachment      string                `json:"attachment"`
+	ReplyID         string                `json:"reply_id"`
+	PathID          string                `json:"path_id"`
+	Selected        []string              `json:"selected"`
+	Note            string                `json:"note"`
+	Digest          string                `json:"digest"`
+	ReportDigest    string                `json:"report_digest"`
+	Development     *protocol.Development `json:"development,omitempty"`
+	RequestID       string                `json:"request_id"`
+	Revision        int64                 `json:"revision"`
+	DemandID        string                `json:"demand_id"`
+	ResourceID      string                `json:"resource_id"`
+	RunID           string                `json:"run_id"`
+	PMO             string                `json:"pmo"`
 
 	Entry         string `json:"entry"`
 	Remote        string `json:"remote"`
@@ -121,7 +110,6 @@ type demandState struct {
 	DocumentWriter     pgtype.UUID              `json:"document_writer"`
 	PreviousWorkspace  string                   `json:"previous_workspace,omitempty"`
 	PreparedHead       string                   `json:"prepared_head,omitempty"`
-	UI                 *protocol.UISession      `json:"ui_session,omitempty"`
 	AuthorizationID    string                   `json:"authorization_id,omitempty"`
 	ActualDirectory    string                   `json:"actual_directory,omitempty"`
 	ConfigDigest       string                   `json:"config_digest,omitempty"`
@@ -234,9 +222,6 @@ func (d *demandRecord) save(ctx context.Context, tx pgx.Tx) error {
 				return err
 			}
 		}
-		if err = d.syncStep(ctx, tx); err != nil {
-			return err
-		}
 		return d.projectStatus(ctx, tx)
 	}
 	return err
@@ -269,17 +254,6 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 			return nil, e
 		}
 	}
-	// Older confirmation cards collapsed known daemon errors into a generic
-	// code. Recover only allowlisted reasons, without rewriting the receipt.
-	if d.WorkflowVersion == "direct" && d.Status == "blocked" && d.BlockedReason == "execution_failed" && d.State.LastDirectTask.Valid && len(viewer) > 0 && viewer[0] == d.ActorID {
-		task, err := db.New(tx).GetAgentTask(ctx, d.State.LastDirectTask)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-		if task.IssueID == issue && task.Status == "failed" {
-			d.BlockedReason = confirmationReason(task.Error.String)
-		}
-	}
 	// A lost daemon reply may leave a finished task attached. A retry
 	// rechecks the approved commit against the actual local history.
 	if d.WorkflowVersion == "direct" && d.TaskID.Valid {
@@ -290,9 +264,7 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 		if d.confirmationStage() {
 			d.ReceiptPending = task.CompletedAt.Valid
 		} else if task.CompletedAt.Valid {
-			if e = d.blockMissingReceipt(ctx, tx); e != nil {
-				return nil, e
-			}
+			d.blockDirect("missing_receipt")
 			d.TaskID = pgtype.UUID{}
 			if e = d.save(ctx, tx); e != nil {
 				return nil, e
@@ -307,12 +279,6 @@ func (s *TaskService) GetDemand(ctx context.Context, ws, issue pgtype.UUID, view
 		d.CanAnswer = &permitted
 		if viewer[0] != d.ActorID {
 			d.AccessReason = "initiator_only"
-		}
-		if permitted && d.State.QuestionID != "" {
-			err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT CASE WHEN comment_id IS NOT NULL AND due_at IS NULL THEN 'sent' WHEN due_at IS NULL THEN 'cancelled' WHEN attempts>0 THEN 'retrying' ELSE 'pending' END FROM confirmation_notice WHERE workspace_id=$1 AND demand_id=$2 AND run_id=$3 AND question_id=$4::text::uuid),'unknown')`, ws, d.ID, d.RunID, d.State.QuestionID).Scan(&d.NotificationStatus)
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 	if len(viewer) > 0 && viewer[0] != d.ActorID && d.WorkflowVersion == "direct" {

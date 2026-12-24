@@ -46,6 +46,11 @@ type resourceResponse map[string]any
 
 func resourceID() pgtype.UUID { return pgtype.UUID{Bytes: uuid.New(), Valid: true} }
 func resourceFailure(w http.ResponseWriter, err error) {
+	var path service.ResourcePathError
+	if errors.As(err, &path) {
+		writeResourcePathError(w, 409, "conflict", string(path))
+		return
+	}
 	var pgErr *pgconn.PgError
 	if errors.Is(err, pgx.ErrNoRows) || errors.As(err, &pgErr) && (pgErr.Code == "23505" || pgErr.Code == "55P03" || pgErr.Code == "40001") {
 		writeResourceError(w, 409, "conflict")
@@ -76,11 +81,12 @@ func (h *Handler) ListResourceSubscriptions(w http.ResponseWriter, r *http.Reque
 	rows, err := h.DB.Query(r.Context(), `SELECT s.id,s.repository,s.branch,s.directory,s.auto_update,s.runtime_id,s.revision,s.checked_at,s.check_result,i.git_commit,i.manifest_sha256,i.manifest->>'qspecVersion',sn.resources->'bindings',s.authorized_by,
  CASE WHEN $2::uuid IS NOT NULL THEN (
   SELECT jsonb_object_agg(w.id::text, w.entries) FROM (
-   SELECT wf.id, jsonb_agg(jsonb_build_object('role', role.key, 'agent_id', role.value, 'name', COALESCE(a.name,'')) ORDER BY role.key) entries
+   SELECT wf.id, jsonb_agg(jsonb_build_object('role', mapping.key, 'agent_id', ab.object_id, 'name', COALESCE(a.name,'')) ORDER BY mapping.key) entries
    FROM resource_binding b
-   JOIN resource_workflow wf ON wf.workspace_id=b.workspace_id AND wf.id=b.object_id
-   CROSS JOIN LATERAL jsonb_each_text(wf.roles) role
-   LEFT JOIN agent a ON a.workspace_id=b.workspace_id AND a.id=role.value::uuid
+   JOIN issue_workflow wf ON wf.workspace_id=b.workspace_id AND wf.id=b.object_id
+   CROSS JOIN LATERAL jsonb_each_text(b.upstream->'roles') mapping
+   JOIN resource_binding ab ON ab.workspace_id=b.workspace_id AND ab.subscription_id=b.subscription_id AND ab.kind='agent' AND ab.package_key=mapping.value AND NOT ab.withdrawn
+   LEFT JOIN agent a ON a.workspace_id=b.workspace_id AND a.id=ab.object_id
    WHERE b.workspace_id=s.workspace_id AND b.subscription_id=s.id AND b.kind='workflow' AND NOT b.withdrawn
    GROUP BY wf.id
   ) w
@@ -359,7 +365,12 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 		}
 		if !runtime.ID.Valid {
 			req.Candidate = uuid.NewString()
-			response := resourceResponse{"state": "runtime", "operation_id": id, "candidate_id": req.Candidate, "manifest_sha256": req.Digest, "git_commit": req.Commit, "runtimes": choices}
+			details, err := resourceWorkflowChanges(ctx, db.New(tx), ws, pkg, nil)
+			if err != nil {
+				resourceFailure(w, err)
+				return
+			}
+			response := resourceResponse{"changes": details, "state": "runtime", "operation_id": id, "candidate_id": req.Candidate, "manifest_sha256": req.Digest, "git_commit": req.Commit, "runtimes": choices}
 			if s.ID.Valid {
 				response["subscription_id"] = s.ID
 				response["revision"] = s.Revision
@@ -404,6 +415,10 @@ func (h *Handler) EvaluateResourceSubscription(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		resourceFailure(w, err)
 		return
+	}
+	if len(pkg.Workflows) > 0 && response["state"] == "applied" {
+		h.publishIssueWorkflowChanged(uuidToString(ws), db.Member{UserID: user}, "created")
+		h.publishIssueStatusChanged(uuidToString(ws), db.Member{UserID: user}, "updated")
 	}
 	h.publish("resource_subscription:updated", uuidToString(ws), "user", uuidToString(user), response)
 	writeJSON(w, 200, response)

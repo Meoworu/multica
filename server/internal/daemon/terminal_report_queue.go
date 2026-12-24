@@ -44,7 +44,6 @@ const (
 // untouched and reported on every replay pass; downgrading must never delete a
 // payload merely because the older binary cannot decode it.
 type persistedTerminalTaskReport struct {
-	PendingQuestions      string    `json:"pending_questions,omitempty"`
 	Version               int       `json:"version"`
 	CreatedAt             time.Time `json:"created_at"`
 	Kind                  string    `json:"kind"`
@@ -152,7 +151,6 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		DurableWorkDir:        report.durableWorkDir,
 		FailureReason:         report.failureReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
-		PendingQuestions:      report.pendingQuestions,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 	}, nil
@@ -185,7 +183,6 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		durableWorkDir:        record.DurableWorkDir,
 		failureReason:         record.FailureReason,
 		noToolCallsStarted:    record.NoToolCallsStarted,
-		pendingQuestions:      record.PendingQuestions,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 	}, nil
@@ -484,18 +481,6 @@ func (s *terminalReportStore) matchingRecord(item pendingTerminalTaskReport) (pe
 	}
 
 	return record, nil
-}
-
-func (s *terminalReportStore) checkpointQuestions(report terminalTaskReport, remaining string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	name := terminalReportFileName(report.taskID)
-	record, err := s.matchingRecord(pendingTerminalTaskReport{fileName: name, report: report})
-	if err != nil {
-		return err
-	}
-	record.PendingQuestions = remaining
-	return writeTerminalReportRecord(s.dir, name, record)
 }
 
 // recordPermanentRejection durably counts explicit server rejections and moves

@@ -1,4 +1,3 @@
-import {parseQuestions,type QuestionFilter,type QuestionRetry} from "./issue-questions";
 import { parseConfirmationHistory, parseDemandEntry, parseDemand, type DemandInput, type DemandOperation } from "./demand";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
@@ -31,7 +30,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import { z, type ZodType } from "zod";
+import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
@@ -2085,28 +2084,6 @@ export class ApiClient {
   async confirmationAccess(workspaceId:string,issueId:string,reason:string,id:string) {
     await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/demand/access-event`,{method:"POST",headers:workspaceHeader({workspaceId}),body:JSON.stringify({reason,id})})
   }
-  async issueQuestions(workspaceId:string, issueId:string, filter:QuestionFilter={}, signal?:AbortSignal) {
-    const url = `/api/issues/${encodeURIComponent(issueId)}/questions?${new URLSearchParams(filter)}`;
-    return parseQuestions(await this.fetch<unknown>(url,{signal,headers:workspaceHeader({workspaceId})}));
-  }
-
-  async uiAction(ws:string,issue:string,id:string,input:Record<string,unknown>) {
-    const endpoint = `/api/issues/${encodeURIComponent(issue)}/questions/${encodeURIComponent(id)}/ui-action`;
-    const raw = await this.fetch<unknown>(endpoint,{method:"POST",headers:workspaceHeader({workspaceId:ws}),body:JSON.stringify(input)});
-    if (!parseWithFallback(raw,z.object({saved:z.boolean()}),{saved:false},{endpoint}).saved) throw new Error("invalid_ui_response");
-  }
-
-  async retryQuestion(workspaceId:string, issueId:string,id:string,input:QuestionRetry) {
-    const url = `/api/issues/${encodeURIComponent(issueId)}/questions/${encodeURIComponent(id)}/retry`;
-    return parseQuestions(await this.fetch<unknown>(url,{method:"POST",headers:workspaceHeader({workspaceId}),body:JSON.stringify(input)}));
-  }
-
-  async pendingQuestions(workspaceId: string) {
-    const endpoint="/api/issues/pending-questions";
-    const raw=await this.fetch<unknown>(endpoint,{headers:workspaceHeader({workspaceId})});
-    return parseWithFallback<Record<string,string[]>>(raw,z.record(z.string(),z.array(z.string())),{},{endpoint});
-  }
-
   async issueDemand(workspaceId: string, issueId: string, change?: { op: DemandOperation; input: DemandInput }) {
     const raw = await this.fetch<unknown>(
       `/api/issues/${encodeURIComponent(issueId)}/demand${change ? "/" + change.op : ""}`,
@@ -2450,12 +2427,10 @@ export class ApiClient {
   async answerCommentQuestion(
     commentId: string,
     answers: AgentQuestionAnswerItem[],
-    coord?:{ws:string;issue:string;id:string;authorization_id:string;revision:number;reply_id:string},
   ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
-    const raw = await this.fetch<unknown>(coord?.authorization_id ? `/api/issues/${encodeURIComponent(coord.issue)}/questions/${encodeURIComponent(coord.id)}/answer` : `/api/comments/${commentId}/question-answer`, {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
       method: "POST",
-      headers:coord ? workspaceHeader({workspaceId:coord.ws}):undefined,
-      body: JSON.stringify({ answers, reply_id:coord?.reply_id, ...(coord?.authorization_id && {authorization_id:coord.authorization_id,revision:coord.revision}) }),
+      body: JSON.stringify({ answers }),
     });
     return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
       endpoint: "POST /api/comments/:id/question-answer",

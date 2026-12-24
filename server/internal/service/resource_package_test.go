@@ -60,3 +60,28 @@ func TestResourceBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceSteps(t *testing.T) {
+	for _, v := range []resourcetest.Variant{resourcetest.Analysis, resourcetest.AddedStep, resourcetest.Alternate, resourcetest.Plain, resourcetest.MissingMember, resourcetest.DuplicateName, resourcetest.UnknownStatus, resourcetest.UnsafePath, resourcetest.AnalysisBadDigest} {
+		f := resourcetest.Build(v)
+		var files []ResourceFile
+		for path, b := range f.Files {
+			files = append(files, ResourceFile{path, "100644", b})
+		}
+		p, err := ParseResourcePackage(f.Manifest, files)
+		switch v {
+		case resourcetest.Analysis, resourcetest.AddedStep, resourcetest.Alternate:
+			if err != nil || p.Workflows["analysis-demo"].Roles["复核员"] != "review" {
+				t.Errorf("variant %d: unresolved role, %v", v, err)
+			}
+		case resourcetest.Plain:
+			if err != nil || len(p.Workflows) != 0 {
+				t.Errorf("plain: %v", err)
+			}
+		default:
+			if err == nil {
+				t.Errorf("accepted invalid variant %d", v)
+			}
+		}
+	}
+}

@@ -6,8 +6,6 @@ import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Issue, IssueProperty, Project, UpdateIssueRequest } from "@multica/core/types";
-import { useAuthStore } from "@multica/core/auth";
-import { pendingQuestionsOptions } from "@multica/core/issues";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -79,8 +77,6 @@ export const BoardCardContent = memo(function BoardCardContent({
     ? propertyIdFromViewKey(cardGrouping)
     : null;
   const cardWsId = useWorkspaceId();
-  const viewer = useAuthStore(s=>s.user?.id);
-  const pending = useQuery({...pendingQuestionsOptions(cardWsId,viewer),select:items=>items[issue.id]?.length??0});
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(cardWsId));
   // Custom properties toggled on in Display options, in toggle order, only
   // when this issue actually carries a value.
@@ -218,7 +214,6 @@ export const BoardCardContent = memo(function BoardCardContent({
         <div className="flex items-center gap-1.5 min-w-0">
           {priorityIconNode}
           <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
-          {!pending.isError && (pending.data??0)>0 && <span data-pending-question className="rounded-sm bg-brand/10 px-1 text-caption font-medium text-brand">{t($=>$.comment.question.waiting_for_me)}</span>}
           <IssueBlockedMarker issue={issue} />
             <IssueDuplicateOfMarker issue={issue} insideLink />
         </div>

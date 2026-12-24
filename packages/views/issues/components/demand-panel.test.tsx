@@ -58,15 +58,6 @@ it("starts general work with manually supplied requirements and no material sour
   expect(screen.queryByText("Technical document URL (optional)")).toBeNull();
 });
 
-it("keeps product clarification available after materials handoff", () => {
-  state.demand={id:"id",workflow_version:"direct",daemon_id:"local",actor_id:"u",
-    status:"awaiting_user",phase:"product",revision:3,run_id:"run",
-    state:{question_id:"product-question",question:"Which filter should be selected by default?",materials:{version:2,handed_off:true}}};
-  renderWithI18n(panel);
-  expect(screen.getByText("Which filter should be selected by default?")).toBeVisible();
-  expect(screen.getByRole("textbox")).toBeVisible();
-});
-
 it("keeps direct PMO required",()=>{
   state.demand=null;
   state.entry="direct";
@@ -141,7 +132,7 @@ it("leaves a linked question in its comment only", () => {
   state.demand={id:"id",workflow_version:"direct",daemon_id:"local",actor_id:"u",
     status:"awaiting_user",phase:"product",revision:3,run_id:"run",
     state:{question_id:"linked",question:"Choose scope"}};
-  renderWithI18n(<DemandPanel {...panel.props} inlineQuestions={["linked"]}/>);
+  renderWithI18n(panel);
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByText("Choose scope")).toBeNull();
 });
@@ -154,14 +145,13 @@ it("keeps an unsupported interaction read-only",()=>{
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-it("binds explicit UI testing to the reviewed candidate without approving delivery",()=>{
+it("does not render a second test selection card or authorize a commit",()=>{
+  state.mutate.mockClear();
   state.demand={id:"d",workflow_version:"direct",actor_id:"u",daemon_id:"local",phase:"review",
-    status:"awaiting_user",revision:4,run_id:"run",state:{interaction:true,manual:{stage:"choice",round:1},candidate_tree:"tree",head:"head"}};
+    status:"awaiting_user",revision:4,run_id:"run",state:{manual:{stage:"choice",round:1},candidate_tree:"tree",head:"head"}};
   renderWithI18n(panel);
-  fireEvent.click(screen.getByText("Start UI test"));
-  fireEvent.click(screen.getByTestId("agent-question-submit"));
-  expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({op:"decision",
-    input:expect.objectContaining({choice:"start_ui_test",head:"head",candidate_tree:"tree",revision:4,reply_id:expect.any(String)})}));
+  expect(screen.queryByText("Start UI test")).toBeNull();
+  expect(state.mutate).not.toHaveBeenCalled();
 });
 
 it("allows the current member to correct a prepared target", async () => {

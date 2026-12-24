@@ -229,7 +229,7 @@ function WorkflowRow({ workflow, projects, href }: { workflow: IssueWorkflow; pr
           {workflow.name}
         </AppLink>
       }
-      description={workflow.description}
+      description={[workflow.description, workflow.resource && [workflow.resource.key, workflow.resource.version, workflow.resource.git_commit.slice(0, 8)].join(" · ")].filter(Boolean).join(" · ")}
       usage={<WorkflowUsage name={workflow.name} projects={projects} isDefault={workflow.is_default} />}
       steps={workflow.steps}
     />

@@ -89,22 +89,6 @@ func (s *TaskService) StartDelegatedDemand(ctx context.Context, i db.Issue, c db
 }
 
 // Ordinary comments remain visible in the thread but cannot consume a question.
-func (s *TaskService) WaitingForDemandAnswer(ctx context.Context, i db.Issue) bool {
-	if s == nil || s.TxStarter == nil || os.Getenv("MULTICA_LOCAL_MODE") != "1" || i.Status != "awaiting_confirmation" {
-		return false
-	}
-	tx, err := s.TxStarter.Begin(ctx)
-	if err != nil {
-		return true
-	}
-	defer tx.Rollback(ctx)
-	var waiting bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM demand_workspace WHERE workspace_id=$1 AND issue_id=$2 AND workflow_version IN ('direct','general-v1') AND status='awaiting_user' AND state->>'question_id'<>'')`, i.WorkspaceID, i.ID).Scan(&waiting)
-	return err != nil || waiting
-}
-
-// Serialize explicit starts before binding a project resource. Delegations can
-// only consume a user-selected target, never infer one from comment text.
 func (s *TaskService) resolveDevelopment(ctx context.Context, i db.Issue, actor pgtype.UUID, v protocol.Development, r DemandRequest) (pgtype.UUID, error) {
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
@@ -199,10 +183,6 @@ func (s *TaskService) blockBinding(ctx context.Context, i db.Issue, actor, agent
 		return nil, ErrDemandConflict
 	}
 	if err != nil {
-		return nil, err
-	}
-	d := demandRecord{ID: id, WorkspaceID: i.WorkspaceID, IssueID: i.ID, ActorID: actor, Revision: next, Phase: "binding", State: demandState{Agent: agent, AuthorizationID: id.String()}}
-	if err = d.postStep(ctx, tx, "binding", "binding", "resource_missing", []string{"start"}); err != nil {
 		return nil, err
 	}
 	view, err := pendingDevelopment(ctx, tx, i.WorkspaceID, i.ID, actor)

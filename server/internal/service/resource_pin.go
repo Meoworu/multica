@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -18,10 +20,18 @@ import (
 // edges for all participating roles, including locally created roles, before
 // any later edits to the live junctions.
 const resourceScope = `
-WITH squads AS (
- SELECT id,leader_id FROM squad WHERE workspace_id=$1 AND id IN ($2,$3)
+WITH workflow_squads AS (
+ SELECT sq.object_id FROM resource_binding wf
+ JOIN resource_binding sq ON sq.workspace_id=wf.workspace_id AND sq.subscription_id=wf.subscription_id
+ WHERE wf.workspace_id=$1 AND wf.kind='workflow' AND wf.object_id=$6 AND NOT wf.withdrawn
+ AND sq.kind='squad' AND NOT sq.withdrawn AND sq.upstream->'value'->>'Workflow'=wf.package_key
+), squads AS (
+ SELECT id,leader_id FROM squad WHERE workspace_id=$1 AND (id IN ($2,$3) OR id IN (SELECT object_id FROM workflow_squads))
 ), agents AS (
  SELECT $4::uuid AS id UNION SELECT $5::uuid UNION SELECT leader_id FROM squads
+ UNION SELECT (step->'handler'->>'id')::uuid
+ FROM issue_workflow w CROSS JOIN LATERAL jsonb_array_elements(w.steps) step
+ WHERE w.workspace_id=$1 AND w.id=$6 AND step->'handler'->>'type'='agent'
  UNION SELECT m.member_id FROM squad_member m JOIN squads s ON s.id=m.squad_id WHERE m.member_type='agent'
 ), edges AS (
  SELECT l.agent_id,l.skill_id FROM agent_skill l JOIN agents a ON a.id=l.agent_id
@@ -29,7 +39,7 @@ WITH squads AS (
  WHERE l.enabled
 ), selected AS (
  SELECT b.subscription_id FROM resource_binding b WHERE b.workspace_id=$1 AND NOT b.withdrawn AND (
-   (kind='agent' AND object_id IN (SELECT id FROM agents))
+   (kind='workflow' AND object_id=$6) OR (kind='agent' AND object_id IN (SELECT id FROM agents))
    OR (kind='skill' AND object_id IN (SELECT skill_id FROM edges))
    OR (kind='squad' AND object_id IN (SELECT id FROM squads)))
 )
@@ -42,7 +52,17 @@ SELECT ARRAY(SELECT id FROM resource_subscription WHERE workspace_id=$1 AND id I
 var errResourcePinUnavailable = errors.New("subscription resources unavailable")
 
 func startResourceCycle(ctx context.Context, tx pgx.Tx, issue db.Issue, task db.AgentTaskQueue, generation int64) (pgtype.UUID, error) {
-	var cycle, squad, agent pgtype.UUID
+	workflow, err := managedProjectWorkflow(ctx, tx, issue)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	return bindCycleResources(ctx, tx, issue, task, generation, pgtype.UUID{}, workflow)
+}
+
+// A prior ordinary claim can leave an empty cycle. Reuse that cycle rather
+// than orphaning its execution records or starting another generation.
+func bindCycleResources(ctx context.Context, tx pgx.Tx, issue db.Issue, task db.AgentTaskQueue, generation int64, cycle, workflow pgtype.UUID) (pgtype.UUID, error) {
+	var squad, agent pgtype.UUID
 	switch issue.AssigneeType.String {
 	case "squad":
 		squad = issue.AssigneeID
@@ -52,11 +72,18 @@ func startResourceCycle(ctx context.Context, tx pgx.Tx, issue db.Issue, task db.
 	var subs []pgtype.UUID
 	var links []byte
 	ws := issue.WorkspaceID
-	if err := tx.QueryRow(ctx, resourceScope, ws, squad, task.SquadID, agent, task.AgentID).Scan(&subs, &links); err != nil {
+	if err := tx.QueryRow(ctx, resourceScope, ws, squad, task.SquadID, agent, task.AgentID, workflow).Scan(&subs, &links); err != nil {
 		return cycle, err
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO resource_cycle(workspace_id,issue_id,generation,skill_links)
- VALUES($1,$2,$3,$4) RETURNING id`, ws, issue.ID, generation, links).Scan(&cycle); err != nil {
+	if cycle.Valid {
+		if err := tx.QueryRow(ctx, `UPDATE resource_cycle c SET workflow_id=$3,skill_links=$4
+ WHERE c.workspace_id=$1 AND c.id=$2 AND c.workflow_id IS NULL AND c.closed_at IS NULL
+ AND NOT EXISTS (SELECT FROM resource_pin p WHERE p.workspace_id=c.workspace_id AND p.cycle_id=c.id)
+ RETURNING c.id`, ws, cycle, workflow, links).Scan(&cycle); err != nil {
+			return cycle, err
+		}
+	} else if err := tx.QueryRow(ctx, `INSERT INTO resource_cycle(workspace_id,issue_id,generation,skill_links,workflow_id)
+ VALUES($1,$2,$3,$4,$5) RETURNING id`, ws, issue.ID, generation, links, workflow).Scan(&cycle); err != nil {
 		return cycle, err
 	}
 	for _, sub := range subs {
@@ -99,9 +126,9 @@ func PinTaskResources(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, task db.Ag
 	var issue db.Issue
 	issue.WorkspaceID, issue.ID = ws, task.IssueID
 	var terminal bool
-	if err := tx.QueryRow(ctx, `SELECT assignee_type,assignee_id,
+	if err := tx.QueryRow(ctx, `SELECT assignee_type,assignee_id,project_id,
  status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))
- FROM issue i WHERE i.workspace_id=$1 AND i.id=$2 FOR NO KEY UPDATE OF i NOWAIT`, ws, issue.ID).Scan(&issue.AssigneeType, &issue.AssigneeID, &terminal); err != nil {
+ FROM issue i WHERE i.workspace_id=$1 AND i.id=$2 FOR NO KEY UPDATE OF i NOWAIT`, ws, issue.ID).Scan(&issue.AssigneeType, &issue.AssigneeID, &issue.ProjectID, &terminal); err != nil {
 		return err
 	}
 	if terminal {
@@ -136,7 +163,10 @@ func PinTaskResources(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, task db.Ag
 }
 
 func ReopenResourceCycle(ctx context.Context, tx pgx.Tx, prev, next db.Issue) error {
-	if prev.Status == next.Status || os.Getenv("MULTICA_LOCAL_MODE") != "1" {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" {
+		return nil
+	}
+	if prev.Status == next.Status && prev.AssigneeID == next.AssigneeID && prev.ProjectID == next.ProjectID {
 		return nil
 	}
 	var reopened bool
@@ -146,8 +176,11 @@ func ReopenResourceCycle(ctx context.Context, tx pgx.Tx, prev, next db.Issue) er
  AND $3 NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM issue_status WHERE workspace_id=$1 AND key=$3 AND category IN ('done','closed')),
  COALESCE((SELECT max(generation) FROM resource_cycle WHERE workspace_id=$1 AND issue_id=$4),0)+1`,
 		next.WorkspaceID, prev.Status, next.Status, next.ID).Scan(&reopened, &generation)
-	if err != nil || !reopened {
+	if err != nil {
 		return err
+	}
+	if !reopened {
+		return pinSelectedWorkflow(ctx, tx, next)
 	}
 	_, err = startResourceCycle(ctx, tx, next, db.AgentTaskQueue{}, generation)
 	return err
@@ -332,4 +365,129 @@ func (s *TaskService) TaskResources(ctx context.Context, ws pgtype.UUID, task db
 		}
 	}
 	return result, nil
+}
+
+// The project selection determines the workflow. A role may be shared by
+// multiple workflows, so never infer a selection from the assigned agent.
+func managedProjectWorkflow(ctx context.Context, tx pgx.Tx, issue db.Issue) (pgtype.UUID, error) {
+	var id pgtype.UUID
+	if !issue.ProjectID.Valid {
+		return id, nil
+	}
+	err := tx.QueryRow(ctx, `SELECT b.object_id FROM resource_binding b
+ JOIN project p ON p.workspace_id=b.workspace_id AND p.workflow_id=b.object_id
+ JOIN resource_subscription s ON s.workspace_id=b.workspace_id AND s.id=b.subscription_id
+ WHERE p.workspace_id=$1 AND p.id=$2 AND b.kind='workflow' AND NOT b.withdrawn
+ AND s.removed_at IS NULL AND b.upstream ? 'steps' FOR SHARE OF p FOR NO KEY UPDATE OF s NOWAIT`, issue.WorkspaceID, issue.ProjectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return id, nil
+	}
+	return id, err
+}
+
+func pinSelectedWorkflow(ctx context.Context, tx pgx.Tx, issue db.Issue) error {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" || !issue.ProjectID.Valid || !issue.AssigneeID.Valid ||
+		(issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") {
+		return nil
+	}
+	var cycle pgtype.UUID
+	var available bool
+	err := tx.QueryRow(ctx, `SELECT c.id, c.workflow_id IS NULL AND c.closed_at IS NULL
+ AND NOT EXISTS (SELECT FROM resource_pin p WHERE p.workspace_id=$1 AND p.cycle_id=c.id)
+ AND $3 NOT IN ('done','cancelled') AND NOT EXISTS(SELECT FROM issue_status WHERE workspace_id=$1 AND key=$3 AND category IN ('done','closed'))
+ FROM (SELECT 1) AS seed LEFT JOIN resource_cycle c ON c.workspace_id=$1 AND c.issue_id=$2
+ ORDER BY c.generation DESC LIMIT 1`, issue.WorkspaceID, issue.ID, issue.Status).Scan(&cycle, &available)
+	if err != nil || !available {
+		return err
+	}
+	id, err := managedProjectWorkflow(ctx, tx, issue)
+	if err != nil || !id.Valid {
+		return err
+	}
+	_, err = bindCycleResources(ctx, tx, issue, db.AgentTaskQueue{}, 1, cycle, id)
+	return err
+}
+
+// IssueWorkflowForRun keeps handoffs and claim briefs on the same snapshot.
+// Current project permissions are still evaluated by the normal write path.
+func IssueWorkflowForRun(ctx context.Context, q *db.Queries, issue db.Issue, projectID pgtype.UUID) (*issueworkflow.Definition, db.Project, error) {
+	pinned, err := PinnedIssueWorkflow(ctx, q, issue)
+	if err != nil {
+		return nil, db.Project{}, err
+	}
+	if pinned == nil {
+		return issueworkflow.ForProject(ctx, q, issue.WorkspaceID, projectID)
+	}
+	if !projectID.Valid {
+		return pinned, db.Project{}, nil
+	}
+	project, err := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{WorkspaceID: issue.WorkspaceID, ID: projectID})
+	return pinned, project, err
+}
+
+// PinnedIssueWorkflow is also used by issue details. Do not load a replacement
+// definition when the project is rebound or a subscription is withdrawn.
+func PinnedIssueWorkflow(ctx context.Context, q *db.Queries, issue db.Issue) (*issueworkflow.Definition, error) {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" || !issue.ID.Valid {
+		return nil, nil
+	}
+	pin, err := q.ReadPinnedIssueWorkflow(ctx, db.ReadPinnedIssueWorkflowParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !pin.SnapshotID.Valid {
+		return nil, errInvalidResourceSnapshot
+	}
+	row, err := q.ReadResourceSnapshot(ctx, db.ReadResourceSnapshotParams{WorkspaceID: issue.WorkspaceID, ID: pin.SnapshotID})
+	if err != nil {
+		return nil, err
+	}
+	var index struct {
+		Bindings []ResourceObject `json:"bindings"`
+	}
+	if resourceBlobDigest(row.Resources) != pin.EffectiveSha256 || json.Unmarshal(row.Resources, &index) != nil {
+		return nil, errInvalidResourceSnapshot
+	}
+	for _, obj := range index.Bindings {
+		if obj.Kind == "workflow" && obj.ID == pin.WorkflowID && len(obj.Steps) > 0 {
+			return &issueworkflow.Definition{ID: obj.ID, Name: obj.Name, Steps: obj.Steps}, nil
+		}
+	}
+	return nil, errInvalidResourceSnapshot
+}
+
+// ErrAssignmentWorkflowChanged asks the handler to repeat its normal
+// permission and assignment resolution after a concurrent package update.
+var ErrAssignmentWorkflowChanged = errors.New("workflow changed during assignment")
+
+func verifyAssignmentWorkflow(ctx context.Context, tx pgx.Tx, ws, project pgtype.UUID, expected *issueworkflow.Definition) error {
+	if os.Getenv("MULTICA_LOCAL_MODE") != "1" {
+		return nil
+	}
+	id, err := managedProjectWorkflow(ctx, tx, db.Issue{WorkspaceID: ws, ProjectID: project})
+	if err != nil {
+		return err
+	}
+	if !id.Valid {
+		// The project may have been rebound away from the managed workflow.
+		var wasManaged bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM resource_binding WHERE workspace_id=$1 AND object_id=$2 AND kind='workflow')", ws, expected.ID).Scan(&wasManaged); err != nil {
+			return err
+		}
+		if wasManaged {
+			return ErrAssignmentWorkflowChanged
+		}
+		return nil
+	}
+	def, _, err := issueworkflow.ForProject(ctx, db.New(tx), ws, project)
+	if err != nil {
+		return err
+	}
+	if id != expected.ID || def == nil || !reflect.DeepEqual(def.Steps, expected.Steps) {
+		return ErrAssignmentWorkflowChanged
+	}
+	return nil
 }

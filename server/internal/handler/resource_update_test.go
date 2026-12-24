@@ -53,6 +53,10 @@ func TestResourceManualUpdate(t *testing.T) {
 	if response["state"] != "pending" {
 		t.Fatal(response)
 	}
+	preview, _ := json.Marshal(response["changes"])
+	if !strings.Contains(string(preview), "sample/todo · todo → Reader") {
+		t.Fatalf("workflow preview: %s", preview)
+	}
 	response["decision"] = "apply"
 	for range 2 {
 		r := newRequest("POST", resourceTestRoute+"/"+id+"/decision", response)
@@ -152,5 +156,35 @@ func TestResourceSwitchKeepsOriginalSubscription(t *testing.T) {
 				t.Fatal("abandoned switch still blocks checks")
 			}
 		})
+	}
+}
+
+func TestResourceAnalysisInstall(t *testing.T) {
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	start := resourceInstallPost(t, ws, "prepare", source, 200)
+	result := resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(start["operation_id"], resourcetest.Build(resourcetest.Analysis)), 200)
+	if result["state"] != "applied" {
+		t.Fatal(result)
+	}
+	id := result["subscription_id"].(string)
+	const query = `SELECT count(*) FROM issue_workflow w JOIN resource_binding b ON b.workspace_id=w.workspace_id AND b.object_id=w.id AND b.kind='workflow'
+ WHERE w.workspace_id=$1 AND b.subscription_id=$2 AND NOT w.is_default AND w.name='数据分析演示'
+ AND EXISTS (SELECT 1 FROM issue_status s WHERE s.workspace_id=w.workspace_id AND s.name='分析交付' AND s.category='started' AND w.steps @> jsonb_build_array(jsonb_build_object('status_key',s.key)))`
+	if dbfx.Count(t, query, ws, id) != 1 {
+		t.Fatal("missing official workflow or custom status")
+	}
+	if r := checkResourceFixture(t, ws, id, 1, true, resourcetest.Analysis, 200); r["state"] != "unchanged" {
+		t.Fatal(r)
+	}
+	if r := checkResourceFixture(t, ws, id, 1, true, resourcetest.AddedStep, 200); r["state"] != "applied" {
+		t.Fatal(r)
+	}
+	if dbfx.Count(t, query, ws, id) != 1 || dbfx.Count(t, "SELECT count(*) FROM issue_workflow WHERE workspace_id=$1 AND NOT is_default", ws) != 1 {
+		t.Fatal("duplicate workflow")
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue q JOIN agent a ON a.id=q.agent_id WHERE a.workspace_id=$1", ws) != 0 {
+		t.Fatal("installation started a task")
 	}
 }

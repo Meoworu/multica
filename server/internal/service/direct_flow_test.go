@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -23,7 +23,7 @@ func developmentFixture(t *testing.T, tx pgx.Tx, workspace, project pgtype.UUID,
 }
 
 func TestDirectFlow(t *testing.T) {
-	for _, name := range []string{"single-ui", "single-ui-assigned", "single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
+	for _, name := range []string{"single-batch", "single-batch-change", "single", "squad", "delegated", "material-v2", "confirmation", "single-worktree", "delegated-worktree", "single-in_place", "delegated-in_place"} {
 		squadMode := !strings.HasPrefix(name, "single")
 		managed := strings.HasSuffix(name, "-worktree") || strings.HasSuffix(name, "-in_place")
 		t.Run(name, func(t *testing.T) {
@@ -31,9 +31,6 @@ func TestDirectFlow(t *testing.T) {
 			names := []string{"materials", "developer", "review", "manual-test", "senior", "product"}
 			if name == "confirmation" || managed {
 				names = []string{"materials", "developer", "review", "manual-test", "senior", "planning", "product"}
-			}
-			if strings.HasPrefix(name, "single-ui") {
-				names = append(names, "ui-test")
 			}
 			ctx := t.Context()
 			tx, err := sharedTestPool(t).Begin(ctx)
@@ -626,266 +623,12 @@ func TestDirectFlow(t *testing.T) {
 				}
 				b := &protocol.RequirementBasis{Version: 2, TaskID: m.Input.TaskID, RunID: m.Input.RunID, PMO: m.Input.PMO, SourceRevision: 1, Revision: strings.Repeat("a", 64), BasisDigest: strings.Repeat("a", 64), RequirementText: m.Input.RequirementText, HasBasis: true}
 				question := &protocol.MaterialQuestion{Kind: "materials-review", QuestionID: c.TaskID, TaskID: b.TaskID, RunID: b.RunID, SourceRevision: 1, BasisDigest: b.BasisDigest, AvailableActions: []string{"confirm_materials", "supplement_materials"}, Display: "Confirm current materials"}
-				reportNew := func(c *protocol.DemandContext, ev protocol.DirectEvidence) {
-					raw, _ := json.Marshal(ev)
-					if e := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("b", 40), Outcome: "completed", Evidence: raw, ResultDigest: resourceBlobDigest(raw)}); e != nil {
-						t.Fatal(e)
-					}
+				raw, _ := json.Marshal(protocol.DirectEvidence{Tree: strings.Repeat("c", 40), MaterialBasis: b, MaterialQuestion: question, Question: question.Display})
+				if e := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("b", 40), Outcome: "completed", Evidence: raw, ResultDigest: resourceBlobDigest(raw)}); e != ErrDemandInvalid {
+					t.Fatal("legacy material question accepted", e)
 				}
-				reportNew(c, protocol.DirectEvidence{Tree: strings.Repeat("c", 40), MaterialBasis: b, MaterialQuestion: question, Question: question.Display})
-				d := readNew()
-				if d.Status != "awaiting_user" || d.State.Materials.HandedOff {
-					t.Fatal("did not wait")
-				}
-				wait, e := svc.MaterialCompletionWait(ctx, ws, util.MustParseUUID(c.TaskID))
-				if e != nil || wait == nil || wait.Reason != "materials-review" {
-					t.Fatal(wait, e)
-				}
-				filter := db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID}
-				page, err := svc.QuestionPage(ctx, filter, actor)
-				if err != nil || page.ActionableCount != 1 || len(page.Items) != 1 || !page.Items[0].CanAnswer {
-					t.Fatal("missing card", page, err)
-				}
-				other, err := svc.QuestionPage(ctx, filter, dbid.NewV7())
-				if err != nil || other.ActionableCount != 0 || other.Items[0].Snapshot != nil {
-					t.Fatal("private card exposed", err)
-				}
-				r := DemandRequest{Choice: "confirm_materials", QuestionID: question.QuestionID, ReplyID: "material-confirm", ExpectedSourceRevision: 1, BasisDigest: b.BasisDigest, DemandID: c.DemandID, RunID: c.RunID, Revision: d.Revision, RequestID: "confirm"}
-				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
-					t.Fatal(e)
-				}
-				page, err = svc.QuestionPage(ctx, filter, actor)
-				if err != nil || page.ActionableCount != 0 || page.Items[0].Reply == nil || page.Items[0].Execution == nil || page.Items[0].Execution.Status != "waiting" || readNew().TaskID.Valid {
-					t.Fatal("must wait for previous task", err)
-				}
-				exec(`UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, c.TaskID)
-				if err = svc.advanceQuestion(ctx, ws, issueID, r.ReplyID); err != nil {
-					t.Fatal(err)
-				}
-				once := readNew().TaskID
-				if !once.Valid {
-					t.Fatal("missing queued execution")
-				}
-				if _, e := svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
-					t.Fatal(e)
-				}
-				if readNew().TaskID != once {
-					t.Fatal("confirmation replay queued twice")
-				}
-				c = claimNew()
-				if name == "material-v2" {
-					old := c
-					failure := protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, BaseSHA: strings.Repeat("b", 40), Outcome: "failed", Reason: "member_failed", Evidence: json.RawMessage("{}"), ResultDigest: resourceBlobDigest([]byte("{}"))}
-					if err = svc.ReportDemand(ctx, ws, "local-fixture", failure); err != nil {
-						t.Fatal(err)
-					}
-					exec("UPDATE agent_task_queue SET status='failed',completed_at=now() WHERE id=$1", c.TaskID)
-					input := protocol.QuestionRetry{Step: "execution", RequestID: "retry", Attempt: 1}
-					qid := util.MustParseUUID(page.Items[0].ID)
-					if err = svc.RetryExecution(ctx, issue, qid, actor, input); err != nil {
-						t.Fatal(err)
-					}
-					if err = svc.RetryExecution(ctx, issue, qid, actor, input); err != ErrDemandConflict {
-						t.Fatal("duplicate retry", err)
-					}
-					c = claimNew()
-					if c.TaskID == old.TaskID {
-						t.Fatal("reused failed task")
-					}
-					if err = svc.ReportDemand(ctx, ws, "local-fixture", failure); err != ErrDemandConflict || readNew().TaskID.String() != c.TaskID {
-						t.Fatal("old receipt changed the new attempt", err)
-					}
-				}
-				if c.Materials.Approval == nil || c.Materials.HandedOff {
-					t.Fatal("approval not reverified")
-				}
-				reportNew(c, protocol.DirectEvidence{Tree: strings.Repeat("c", 40), MaterialBasis: b})
-				d = readNew()
-				if !d.State.Materials.HandedOff || !d.TaskID.Valid || d.State.Agent != objects[len(objects)-1].ID {
-					t.Fatal("product not queued")
-				}
-				if name == "confirmation" {
-					finish := func() {
-						exec("UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", c.TaskID)
-					}
-					finish()
-					c = claimNew()
-					if c.ConfirmVersion != 1 || c.RoleKey != "product" {
-						t.Fatal("confirmation capability missing")
-					}
-					ev := protocol.DirectEvidence{Tree: strings.Repeat("c", 40), Question: "Which scope?", Confirmation: &protocol.Confirmation{Version: 1, Kind: "ask"}}
-					for range 2 {
-						if managed, e := svc.ConfirmationManaged(ctx, ws, issueID, "status_denied"); e != nil || !managed {
-							t.Fatalf("status guard: %v", e)
-						}
-						if e := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, Outcome: "completed", Evidence: json.RawMessage("[]"), ResultDigest: resourceBlobDigest([]byte("[]"))}); e != ErrDemandInvalid {
-							t.Fatalf("invalid receipt: %v", e)
-						}
-					}
-					var entries int
-					if e := tx.QueryRow(ctx, `SELECT count(*) FROM confirmation_event WHERE workspace_id=$1 AND detail->>'result' IN ('status_denied','receipt_rejected')`, ws).Scan(&entries); e != nil || entries != 2 {
-						t.Fatalf("missing or duplicate diagnostics: %d %v", entries, e)
-					}
-					// A task completion may precede its terminal receipt.
-					finish()
-					view, e := svc.GetDemand(ctx, ws, issueID, actor)
-					if e != nil || !strings.Contains(string(view), `"receipt_pending":true`) || readNew().Revision != c.Revision {
-						t.Fatalf("GET mutated the pending receipt: %v", e)
-					}
-					reportNew(c, ev)
-					reportNew(c, ev)
-					if err := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: c.DemandID, TaskID: c.TaskID, Revision: c.Revision, Epoch: c.Epoch, Phase: c.Phase, RunID: c.RunID, Outcome: "failed", Evidence: json.RawMessage("{}"), ResultDigest: resourceBlobDigest([]byte("{}"))}); err != ErrDemandConflict {
-						t.Fatalf("conflicting terminal receipt: %v", err)
-					}
-					d = readNew()
-					if d.Status != "awaiting_user" || d.TaskID.Valid {
-						t.Fatal("question did not park")
-					}
-					// Exercise the ordinary issue write in a savepoint, then continue the live flow.
-					sp, err := tx.Begin(ctx)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err = sp.Exec(ctx, "UPDATE issue SET status='cancelled' WHERE id=$1", issueID); err != nil {
-						t.Fatal(err)
-					}
-					if err = CancelIssueConfirmation(ctx, sp, issue, dbid.NewV7()); err != ErrDemandForbidden {
-						t.Fatal("non-owner", err)
-					}
-					if err = CancelIssueConfirmation(ctx, sp, issue, actor); err != nil {
-						t.Fatal(err)
-					}
-					if err = svc.sweepConfirmationFor(ctx, sp, ws); err != pgx.ErrNoRows {
-						t.Fatal("cancelled reminder", err)
-					}
-					late := DemandRequest{RunID: c.RunID, QuestionID: c.TaskID, Choice: "answer", Note: "late", DemandID: c.DemandID, Revision: d.Revision, RequestID: "late"}
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", late); err != ErrDemandConflict {
-						t.Fatal("late answer", err)
-					}
-					if closed := readNew(); closed.Status != "released" || closed.TaskID.Valid || closed.State.Question != "" {
-						t.Fatal("still active")
-					}
-					if err = sp.Rollback(ctx); err != nil {
-						t.Fatal(err)
-					}
-					viewer := dbid.NewV7()
-					eventID := util.UUIDToString(dbid.NewV7())
-					for j := 0; j < 21; j++ {
-						if j > 0 {
-							eventID = util.UUIDToString(dbid.NewV7())
-						}
-						if _, err = svc.ConfirmationHistory(ctx, ws, issueID, viewer, false, 0, "no_device", eventID); err != nil {
-							t.Fatal(err)
-						}
-					}
-					for range 2 {
-						if _, err = svc.ConfirmationHistory(ctx, ws, issueID, actor, false, 0, "device_mismatch", eventID); err != nil {
-							t.Fatal(err)
-						}
-					}
-					if err = tx.QueryRow(ctx, "SELECT count(*) FROM confirmation_event WHERE demand_id=$1 AND detail->>'event'='access'", d.ID).Scan(&entries); err != nil || entries != 21 {
-						t.Fatal(entries, err)
-					}
-					var broadcasts int
-					svc.Bus.Subscribe(protocol.EventCommentCreated, func(events.Event) {
-						broadcasts++
-						if broadcasts == 1 {
-							panic("offline")
-						}
-					})
-					if err = svc.sweepConfirmationFor(ctx, tx, ws); err != nil {
-						t.Fatal(err)
-					}
-					exec("UPDATE confirmation_notice SET due_at=now() WHERE demand_id=$1 AND due_at IS NOT NULL", d.ID)
-					if e := svc.sweepConfirmationFor(ctx, tx, ws); e != nil {
-						t.Fatal(e)
-					}
-					if err := svc.sweepConfirmationFor(ctx, tx, ws); err != pgx.ErrNoRows {
-						t.Fatalf("duplicate reminder: %v", err)
-					}
-					if err = tx.QueryRow(ctx, "SELECT count(*) FROM comment WHERE issue_id=$1 AND source_task_id::text=$2", issueID, c.TaskID).Scan(&entries); err != nil {
-						t.Fatal(err)
-					}
-					if entries != 1 || broadcasts != 2 {
-						t.Fatal("broadcast recovery", entries, broadcasts)
-					}
-					var sent bool
-					if e := tx.QueryRow(ctx, "SELECT comment_id IS NOT NULL FROM confirmation_notice WHERE workspace_id=$1 AND demand_id=$2", ws, d.ID).Scan(&sent); e != nil || !sent {
-						t.Fatal("notice not sent", e)
-					}
-					exec("DELETE FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND source='direct' AND question_id=$3", ws, issueID, c.TaskID)
-					page, err := svc.QuestionPage(ctx, db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID, Question: c.TaskID}, actor)
-					if err != nil || len(page.Items) != 1 || !page.Items[0].CanAnswer || page.Items[0].CommentID == "" {
-						t.Fatal("legacy notice recovery", err)
-					}
-					if _, e := svc.ConfirmationHistory(ctx, ws, issueID, dbid.NewV7(), false, 0, "", ""); e != ErrDemandForbidden {
-						t.Fatal("unauthorized history")
-					}
-					history, e := svc.ConfirmationHistory(ctx, ws, issueID, dbid.NewV7(), true, 0, "", "")
-					if e != nil || len(history) == 0 || strings.Contains(string(history[0].Detail), ev.Question) {
-						t.Fatal("history access", e)
-					}
-
-					feedback := DemandRequest{RunID: c.RunID, QuestionID: c.TaskID, Choice: "feedback", Note: "context", DemandID: c.DemandID, Revision: d.Revision, RequestID: "feedback"}
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", feedback); err != nil {
-						t.Fatal(err)
-					}
-					d = readNew()
-					if d.TaskID.Valid || d.Status != "awaiting_user" {
-						t.Fatal("feedback advanced")
-					}
-					answer := DemandRequest{RunID: c.RunID, QuestionID: c.TaskID, Choice: "answer", Note: "first", DemandID: c.DemandID, Revision: d.Revision, RequestID: "first"}
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", answer); err != nil {
-						t.Fatal(err)
-					}
-					c = claimNew()
-					if c.Answer != "first" || c.Opinion != "context" {
-						t.Fatal("lost answer")
-					}
-					reportNew(c, protocol.DirectEvidence{Tree: ev.Tree, Confirmation: &protocol.Confirmation{Version: 1, Kind: "complete", Next: "planning"}})
-					finish()
-					c = claimNew()
-					if c.RoleKey != "planning" {
-						t.Fatal("no planning handoff")
-					}
-					planner := readNew().State.Agent
-					reportNew(c, ev)
-					finish()
-					d = readNew()
-					answer = DemandRequest{RunID: c.RunID, QuestionID: c.TaskID, Choice: "answer", Note: "include refunds", DemandID: c.DemandID, Revision: d.Revision, RequestID: "scope"}
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", answer); err != nil {
-						t.Fatal(err)
-					}
-					c = claimNew()
-					reportNew(c, protocol.DirectEvidence{Tree: ev.Tree, Confirmation: &protocol.Confirmation{Version: 1, Kind: "complete", Next: "product"}})
-					finish()
-					c = claimNew()
-					if c.RoleKey != "product" || c.Answer != "include refunds" {
-						t.Fatal("scope decision not passed to product")
-					}
-					reportNew(c, protocol.DirectEvidence{Tree: ev.Tree, Confirmation: &protocol.Confirmation{Version: 1, Kind: "complete", Next: "planning"}})
-					finish()
-					c = claimNew()
-					if c.RoleKey != "planning" || readNew().State.Agent != planner || c.Answer != "" {
-						t.Fatal("planner was not restored")
-					}
-					a := sampleAnalysis()
-					ev.Confirmation.Analysis = a
-					reportNew(c, ev)
-					finish()
-					d = readNew()
-					answer = DemandRequest{RunID: c.RunID, QuestionID: c.TaskID, Choice: "resolve_analysis", Bulk: "ignore", ArtifactDigest: a.ArtifactDigest, FindingsDigest: a.FindingsDigest, DemandID: c.DemandID, Revision: d.Revision, RequestID: "second"}
-					if _, err = svc.ChangeDemand(ctx, issue, actor, "decision", answer); err != nil {
-						t.Fatal(err)
-					}
-					c = claimNew()
-					if len(c.Decisions) != 2 {
-						t.Fatal("missing decisions")
-					}
-					reportNew(c, protocol.DirectEvidence{Tree: ev.Tree, Confirmation: &protocol.Confirmation{Version: 1, Kind: "complete", Next: "developer", Analysis: a}})
-					if readNew().State.Agent != objects[3].ID {
-						t.Fatal("no developer handoff")
-					}
+				if readNew().TaskID.String() != c.TaskID {
+					t.Fatal("rejected receipt changed task")
 				}
 				return
 			}
@@ -1013,52 +756,13 @@ func TestDirectFlow(t *testing.T) {
 				t.Fatal("missing technical document")
 			}
 			if squadMode {
-				original := task.AgentID
-				for step := 1; step <= 2; step++ {
-					qid := materials.TaskID
-					question := protocol.DirectEvidence{Tree: tree, Question: "Provide material?"}
-					malformed, _ := json.Marshal(question)
-					if err := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: materials.DemandID, TaskID: qid, Epoch: materials.Epoch, Phase: materials.Phase, RunID: run, BaseSHA: head, Outcome: "completed", Evidence: malformed, ResultDigest: resourceBlobDigest(malformed)}); err != ErrDemandInvalid {
-						t.Fatal("missing attempt accepted", err)
-					}
-					question.FeishuAccount = step == 1
-					question.MaterialAttempt = strings.Repeat("d", 64)
-					report(materials, question)
-					d := read()
-					if d.State.QuestionID != qid || d.Status != "awaiting_user" || d.TaskID.Valid || d.State.Agent != original {
-						t.Fatal("lost waiting owner")
-					}
-					var count int
-					if err := tx.QueryRow(ctx, `SELECT count(*) FROM comment WHERE workspace_id=$1 AND issue_id=$2 AND source_task_id=$3 AND content LIKE '%mention://member/%' AND content LIKE '%demand-question%'`, ws, issueID, d.State.LastDirectTask).Scan(&count); err != nil || count != 1 {
-						t.Fatal("missing or duplicate notice", err, count)
-					}
-					i, err := q.GetIssue(ctx, issueID)
-					if err != nil || i.Status != "awaiting_confirmation" || !svc.WaitingForDemandAnswer(ctx, i) {
-						t.Fatal(i.Status, err)
-					}
-					r := DemandRequest{Choice: "answer", QuestionID: "stale", Note: "No UI", Revision: d.Revision, RunID: run, RequestID: "answer", ReplyID: qid, DemandID: materials.DemandID}
-					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err == nil {
-						t.Fatal("stale question accepted")
-					}
-					r.QuestionID = qid
-					if step == 1 {
-						if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != ErrDemandInvalid {
-							t.Fatal("accepted free text as account", err)
-						}
-						r.Note = "alice.test"
-					}
-					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil {
-						t.Fatal(err)
-					}
-					next := read().TaskID
-					if _, err := svc.ChangeDemand(ctx, issue, actor, "decision", r); err != nil || read().TaskID != next {
-						t.Fatal("reply not idempotent", err)
-					}
-					materials = claim()
-					if materials.FeishuOwner != util.UUIDToString(actor) || materials.FeishuAccountReply != (step == 1) || materials.Answer != r.Note || materials.QuestionID != qid || task.AgentID != original || materials.RunID != run || materials.RoleKey != "materials" {
-						t.Fatal(materials)
-					}
+				qid := materials.TaskID
+				question := protocol.DirectEvidence{Tree: tree, Question: "Provide material?", MaterialAttempt: strings.Repeat("d", 64)}
+				malformed, _ := json.Marshal(question)
+				if err := svc.ReportDemand(ctx, ws, "local-fixture", protocol.DemandReport{DemandID: materials.DemandID, TaskID: qid, Epoch: materials.Epoch, Phase: materials.Phase, RunID: run, BaseSHA: head, Outcome: "completed", Evidence: malformed, ResultDigest: resourceBlobDigest(malformed)}); err != ErrDemandInvalid {
+					t.Fatal("legacy question accepted", err)
 				}
+
 			}
 			last := task
 			report(materials, protocol.DirectEvidence{Tree: tree})
@@ -1109,8 +813,8 @@ func TestDirectFlow(t *testing.T) {
 					exec("SAVEPOINT legacy_reason")
 					exec("UPDATE demand_workspace SET blocked_reason='execution_failed' WHERE id=$1", read().ID)
 					exec("UPDATE agent_task_queue SET error='platform_configuration_changed' WHERE id=$1", read().State.LastDirectTask)
-					if view, err := svc.GetDemand(ctx, ws, issueID, actor); err != nil || !strings.Contains(string(view), `"blocked_reason":"platform_configuration_changed"`) {
-						t.Fatal("legacy diagnostic missing", err)
+					if view, err := svc.GetDemand(ctx, ws, issueID, actor); err != nil || !strings.Contains(string(view), `"blocked_reason":"execution_failed"`) {
+						t.Fatal("task error overwrote the recorded failure", err)
 					}
 					exec("ROLLBACK TO SAVEPOINT legacy_reason")
 					writer = resume("")
@@ -1224,69 +928,6 @@ func TestDirectFlow(t *testing.T) {
 						t.Fatal("replay", choice, e)
 					}
 					return r
-				}
-				if strings.HasPrefix(name, "single-ui") {
-					d := read()
-					d.State.Interaction = true
-					d.State.ExecutionMode = "in_place"
-					d.State.Release = strings.Repeat("a", 64)
-					exec("UPDATE demand_workspace SET state=$2 WHERE id=$1", d.ID, d.State)
-					if name == "single-ui-assigned" {
-						issue.AssigneeID = objects[len(objects)-1].ID
-						exec("UPDATE issue SET assignee_type='agent',assignee_id=$2,revision=revision+1 WHERE id=$1", issueID, issue.AssigneeID)
-						issue, err = q.GetIssue(ctx, issueID)
-						if err != nil {
-							t.Fatal(err)
-						}
-						task, err = svc.EnqueueTaskForIssueByActor(ctx, issue, actor)
-						if err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						act("start_ui_test", "")
-					}
-					c := claim()
-					if c.UI == nil || c.UI.Source != c.TaskID || c.UI.Independent != (name == "single-ui-assigned") {
-						t.Fatal("unbound UI session")
-					}
-					source := c.TaskID
-					for _, step := range []string{"login-confirmation", "selection", "report"} {
-						p := &protocol.UIPrompt{ID: strings.Repeat("a", 32), Step: step, Scope: strings.Repeat("a", 64), Device: "fixture", Lines: []string{"preview"}}
-						var cases []string
-						switch step {
-						case "login-confirmation":
-							p.Actions = []string{"login"}
-						case "selection":
-							p.Actions = []string{"select"}
-							p.Cases = map[string]string{"1": "example"}
-							cases = []string{"1"}
-						case "report":
-							p.Actions = []string{"ack"}
-							p.Report = strings.Repeat("b", 64)
-						}
-						report(c, protocol.DirectEvidence{Tree: tree, Diff: diff, UI: p})
-						d = read()
-						page, e := svc.QuestionPage(ctx, db.ListIssueQuestionsParams{WorkspaceID: ws, IssueID: issueID}, actor)
-						if e != nil || len(page.Items) == 0 || !page.Items[0].CanAnswer || page.Items[0].Kind != "ui" {
-							t.Fatal(step, "missing card", e)
-						}
-						a := &protocol.UIAction{Session: c.UI.ID, Round: 1, Step: step, Revision: d.Revision, ReplyID: step, Action: p.Actions[0], Cases: cases, Report: p.Report}
-						r := DemandRequest{Interaction: true, UI: a, QuestionID: page.Items[0].ID, RequestID: step, ReplyID: step, Revision: d.Revision, DemandID: d.ID.String(), RunID: run, Choice: "ui:" + a.Action, Selected: cases, ReportDigest: p.Report, Digest: a.Session, Round: 1, Phase: step}
-						for range 2 {
-							if _, e = svc.ChangeDemand(ctx, issue, actor, "decision", r); e != nil {
-								t.Fatal(step, e)
-							}
-						}
-						c = claim()
-						if c.UI == nil || c.UI.Source != source || c.UI.Action == nil || c.UI.Action.Step != step {
-							t.Fatal(step, "scope changed")
-						}
-					}
-					report(c, protocol.DirectEvidence{Tree: tree, Diff: diff})
-					if after := read(); after.State.Approval != nil || after.State.UI != nil || after.Status != "awaiting_user" {
-						t.Fatal("UI report must not authorize delivery")
-					}
-					return
 				}
 				if squadMode {
 					act("defer_self_test", "")

@@ -15,7 +15,7 @@ func (w *demandWorkspace) prepareGeneral(ctx context.Context) error {
 	if !demandUUID.MatchString(w.Issue) || !demandUUID.MatchString(w.RunID) || w.FeatureRel != "specs/general-"+w.Issue || !demandClean(w.Tree) {
 		return errOwnership
 	}
-	release, err := execenv.DemandRepoLock(w.Tree)
+	release, err := execenv.WorkflowRepoLock(w.Tree)
 	if err != nil {
 		return err
 	}

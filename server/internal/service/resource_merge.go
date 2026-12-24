@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/skill"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -200,8 +201,18 @@ func ReadLocalResources(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, current 
 			o.Name = s.Name
 			o.Value, _ = json.Marshal(s)
 		case "workflow":
-			if err = tx.QueryRow(ctx, "SELECT version FROM resource_workflow WHERE workspace_id=$1 AND id=$2", ws, o.ID).Scan(&o.Version); err != nil {
+			if len(upstream.Steps) == 0 {
+				return l, ResourceBindingError(objectKey(*o))
+			}
+			var raw []byte
+			var description string
+			if err = tx.QueryRow(ctx, "SELECT name,steps,description FROM issue_workflow WHERE workspace_id=$1 AND id=$2 AND NOT is_default FOR NO KEY UPDATE NOWAIT", ws, o.ID).Scan(&o.Name, &raw, &description); err != nil {
 				return l, bindingError(*o, err)
+			}
+			o.Description = &description
+			o.Steps, err = issueworkflow.DecodeSteps(raw)
+			if err != nil {
+				return l, err
 			}
 		}
 	}
@@ -363,6 +374,24 @@ func (l LocalResourceState) Merge(ctx context.Context, tx pgx.Tx, ws pgtype.UUID
 			return result
 		}
 		switch o.Kind {
+		case "workflow":
+			base := l.Baseline[key]
+			w := p.Workflows[o.Key]
+			if base.Name != o.Name || !slices.Equal(base.Steps, o.Steps) {
+				// Compare the package definition after resolving agent keys. A
+				// version bump or JSON formatting change alone is not an edit.
+				var prior ResourceWorkflow
+				if json.Unmarshal(base.Value, &prior) != nil {
+					return nil, pgx.ErrNoRows
+				}
+				prior.StatusKeys = map[string]string{}
+				if prior.resolveSteps(base.Roles) && prior.Name == w.Name && slices.Equal(prior.Resolved, w.Resolved) && sameResourceStatuses(prior.Steps, w.Steps) {
+					w.Preserved = &o
+					p.Workflows[o.Key] = w
+				} else if !accept {
+					changes = append(changes, key+"/steps")
+				}
+			}
 		case "skill":
 			baseDesc := l.Baseline[key].Description
 			if baseDesc != nil {
@@ -466,4 +495,13 @@ func squadLinks(s ResourceSquad) []string {
 		links = append(links, s.Workflow)
 	}
 	return links
+}
+
+func sameResourceStatuses(a, b []ResourceStep) bool {
+	return slices.EqualFunc(a, b, func(x, y ResourceStep) bool {
+		if x.NewStatus == nil || y.NewStatus == nil {
+			return x.NewStatus == y.NewStatus
+		}
+		return *x.NewStatus == *y.NewStatus
+	})
 }

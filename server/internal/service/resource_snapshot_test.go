@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service/resourcetest"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -80,5 +81,53 @@ func TestResourceSnapshotRoundTrip(t *testing.T) {
 	}
 	if _, _, err := LoadResourceSnapshot(ctx, q, ws, snapshot); err == nil {
 		t.Fatal("loaded incomplete snapshot")
+	}
+}
+
+func TestResourceWorkflowSnapshot(t *testing.T) {
+	f := resourcetest.Build(resourcetest.Analysis)
+	var input []ResourceFile
+	for k, b := range f.Files {
+		input = append(input, ResourceFile{k, "100644", b})
+	}
+	p, err := ParseResourcePackage(f.Manifest, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	tx, err := sharedTestPool(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	q := db.New(tx)
+	id := func() pgtype.UUID { return pgtype.UUID{Bytes: uuid.New(), Valid: true} }
+	ws := id()
+	raw, err := json.Marshal(p.Objects())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := SaveResourceSnapshot(ctx, q, ws, id(), id(), p.Files, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, data, err := LoadResourceSnapshot(ctx, q, ws, snap)
+	const path = "workflows/analysis-demo.json"
+	var objects []ResourceObject
+	if err != nil || !bytes.Equal(files[path], f.Files[path]) || json.Unmarshal(data, &objects) != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	var workflow ResourceObject
+	for _, o := range objects {
+		if o.Kind == "workflow" {
+			workflow = o
+		}
+	}
+	if len(workflow.Steps) != 5 || workflow.Steps[1].Handler.ID != "review" || workflow.StatusKeys["deliver"] != "deliver" || workflow.Roles["分析员"] != "analyst" {
+		t.Fatal("lost workflow bindings")
+	}
+	digest := resourceBlobDigest(files[path])
+	if _, err := resolveResourceBlobs(map[string]string{path: digest}, []db.ListResourceBlobsRow{{Sha256: digest, Content: []byte("{}")}}); !errors.Is(err, errInvalidResourceSnapshot) {
+		t.Fatalf("tampered workflow: %v", err)
 	}
 }

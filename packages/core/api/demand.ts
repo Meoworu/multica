@@ -1,9 +1,5 @@
-import { AgentQuestionItemSchema } from "./schemas";
-import type { AgentQuestionAnswerItem } from "../types/comment";
 import { z } from "zod";
 import { parseWithFallback } from "./schema";
-import { materialStateSchema } from "./demand-materials";
-import type { MaterialChange } from "./demand-materials";
 
 const text = z
   .string()
@@ -89,11 +85,6 @@ const generalSchema = z.object({
   })).nullish().transform(rows => rows ?? []),
 });
 
-const analysisSchema=z.object({
- gate_passed:z.boolean().optional(), gate_reason:z.string().optional(),
- artifact_digest:z.string(), findings_digest:z.string(),
- findings:z.array(z.object({id:z.string(),level:z.string(),location:z.string(),impact:z.string(),suggestion:z.string()}))
-})
 const historySchema=z.array(z.object({seq:z.number(),at:z.string(),detail:z.object({
  app_version:text,daemon_version:text,event:z.string(),stage:text,result:text,before:text,after:text,role:text,release:text,run:text,task:text,question_id:text,attempt:z.number(),epoch:z.number()
 })}))
@@ -129,19 +120,8 @@ export const demandSchema = z.object({
     authorization_id:text, actual_directory:text,
     interaction:z.boolean().optional(), upgrade_required:z.boolean().optional(),
     confirm_version:z.number().optional(),
-    confirmation:z.object({questions:z.array(AgentQuestionItemSchema).min(1).max(4).optional(),question_digest:z.string().optional(),analysis:analysisSchema.optional()}).optional(),
-    decisions:z.record(z.string(),z.enum(["fix","ignore"])).optional(),
-    materials: materialStateSchema.optional().catch(undefined),
     general: generalSchema.optional(),
-    ui_session:z.object({
-      session_id:z.string().uuid(),round:z.number().int().positive(),candidate:z.string(),
-      prompt:z.object({id:z.string(),step:z.enum(["login-confirmation","selection","report"]),device:z.string(),
-        lines:z.array(z.string()),actions:z.array(z.string()),cases:z.record(z.string(),z.string()).optional(),
-        report_digest:z.string().optional()}).optional()
-    }).optional(),
     manual: manualSchema.optional(),
-    question: text,
-    question_id: text,
     tech_doc_url: text,
     source_revision: z.number().int().nonnegative().default(0),
     constitution_source: z.string().optional(),
@@ -163,9 +143,9 @@ export type GeneralDecision =
   | { choice: "revise"; revision_kind: "requirement" | "defect"; note: string };
 
 export type DemandOperation = "edit" | "redevelop" | "start" | "decision" | "resume" | "cancel";
-export type DemandInput = MaterialChange | Record<
+export type DemandInput = Record<
   string,
-  string | string[] | z.infer<typeof draftPath>[] | AgentQuestionAnswerItem[] | {finding_id:string;action:string}[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
+  string | string[] | z.infer<typeof draftPath>[] | number | boolean | { pmo: string; branch: string; tech_doc_url?: string }
 >;
 
 export function parseDemand(

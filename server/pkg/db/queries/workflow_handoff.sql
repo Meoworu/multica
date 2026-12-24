@@ -99,3 +99,13 @@ WHERE issue_id = @issue_id
   AND context->>'workflow_handoff_revision' = sqlc.arg('issue_revision')::bigint::text
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
+
+-- name: SupersededWorkflowRun :one
+SELECT EXISTS (
+ SELECT FROM agent_task_queue newer JOIN issue i ON i.id=newer.issue_id
+ WHERE i.workspace_id=sqlc.arg(workspace_id) AND i.id=sqlc.arg(issue_id) AND newer.workflow_step=i.status
+ AND newer.context ? 'workflow_handoff_revision'
+ AND (newer.context->>'workflow_handoff_revision')::bigint >
+ COALESCE((current_run.context->>'workflow_handoff_revision')::bigint,0)
+ AND (newer.created_at>current_run.created_at OR current_run.context ? 'workflow_handoff_revision')
+ ) FROM agent_task_queue current_run WHERE current_run.id=sqlc.arg(task_id) AND current_run.issue_id=sqlc.arg(issue_id);

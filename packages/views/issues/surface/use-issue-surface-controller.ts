@@ -505,6 +505,7 @@ export function useIssueSurfaceController({
           columnStatus.negated,
         ),
         projectWorkflow,
+        projectId,
       );
       return effectiveViewMode === "list"
         ? visible.filter((status) => !listCollapsedStatuses.includes(status))
@@ -516,6 +517,7 @@ export function useIssueSurfaceController({
       catalog,
       columnStatus,
       projectWorkflow,
+      projectId,
     ],
   );
 

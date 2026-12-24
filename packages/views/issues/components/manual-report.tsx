@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Demand } from "@multica/core/issues";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import { StepChoices } from "./agent-question-card";
+import { Button } from "@multica/ui/components/ui/button";
 import ReactMarkdown from "react-markdown";
 import { useT } from "../../i18n";
 import type { Manual, Decide } from "./demand-approval";
@@ -119,14 +119,14 @@ export function ManualReport({
         </fieldset>
       )}
       {session.report_digest && (
-        <StepChoices
-          title={t(($) => $.demand.report)}
-          options={actions
-            .filter((id) => labels[id] && (id !== "accept_commit" || !blocked))
-            .map((id) => ({ id, label: labels[id]! }))}
-          disabledChoice={selected.length ? undefined : "retest"}
-          onChoose={(id) => decide(id, id === "retest" ? { selected } : {})}
-        />
+        <div className="flex flex-wrap gap-2">
+          {actions.filter(id => labels[id] && (id !== "accept_commit" || !blocked)).map(id => (
+            <Button key={id} size="sm" disabled={id === "retest" && !selected.length}
+              onClick={() => decide(id, id === "retest" ? { selected } : {})}>
+              {labels[id]}
+            </Button>
+          ))}
+        </div>
       )}
     </section>
   );

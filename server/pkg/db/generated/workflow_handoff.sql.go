@@ -399,3 +399,27 @@ func (q *Queries) RebindUnclaimedAssignmentTasks(ctx context.Context, arg Rebind
 	}
 	return items, nil
 }
+
+const supersededWorkflowRun = `-- name: SupersededWorkflowRun :one
+SELECT EXISTS (
+ SELECT FROM agent_task_queue newer JOIN issue i ON i.id=newer.issue_id
+ WHERE i.workspace_id=$1 AND i.id=$2 AND newer.workflow_step=i.status
+ AND newer.context ? 'workflow_handoff_revision'
+ AND (newer.context->>'workflow_handoff_revision')::bigint >
+ COALESCE((current_run.context->>'workflow_handoff_revision')::bigint,0)
+ AND (newer.created_at>current_run.created_at OR current_run.context ? 'workflow_handoff_revision')
+ ) FROM agent_task_queue current_run WHERE current_run.id=$3 AND current_run.issue_id=$2
+`
+
+type SupersededWorkflowRunParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) SupersededWorkflowRun(ctx context.Context, arg SupersededWorkflowRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, supersededWorkflowRun, arg.WorkspaceID, arg.IssueID, arg.TaskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}

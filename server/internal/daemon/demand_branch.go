@@ -20,6 +20,12 @@ var errBranch = errors.New("branch_conflict")
 func demandGit(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	cmd := checkoutGitCommand(ctx, dir, extra, args...)
+	out, err := cmd.Output()
+	return strings.TrimSuffix(string(out), "\n"), err
+}
+
+func checkoutGitCommand(ctx context.Context, dir string, extra []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "maintenance.auto=false", "-c", "submodule.recurse=false", "-c", "push.followTags=false"}, args...)...)
 	cmd.Dir = dir
 	for _, kv := range os.Environ() {
@@ -29,8 +35,7 @@ func demandGit(ctx context.Context, dir string, extra []string, args ...string) 
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1")
 	cmd.Env = append(cmd.Env, extra...)
-	out, err := cmd.Output()
-	return strings.TrimSuffix(string(out), "\n"), err
+	return cmd
 }
 
 func (w *demandWorkspace) git(ctx context.Context, args ...string) (string, error) {
@@ -70,6 +75,10 @@ func prepareDirect(ctx context.Context, root, name, expected string) (string, er
 	return prepareTarget(ctx, root, root, name, expected, nil)
 }
 func prepareTarget(ctx context.Context, root, tree, name, expected string, intent func(string) error) (string, error) {
+	return prepareCheckout(ctx, root, tree, name, expected, "master", true, intent)
+}
+
+func prepareCheckout(ctx context.Context, root, tree, name, expected, baseBranch string, legacy bool, intent func(string) error) (string, error) {
 	git := func(args ...string) (string, error) { return demandGit(ctx, root, nil, args...) }
 	if !demandClean(root) || strings.EqualFold(name, "master") || strings.EqualFold(name, "main") || strings.EqualFold(name, "HEAD") || strings.HasPrefix(name, "-") || strings.HasPrefix(name, "refs/") {
 		return "", errBranch
@@ -104,7 +113,7 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 		}
 		return head, nil
 	}
-	release, e := execenv.DemandRepoLock(root)
+	release, e := execenv.WorkflowRepoLock(root)
 	if e != nil {
 		return "", e
 	}
@@ -125,7 +134,7 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 	}
 	var upstream, remoteSource string
 	var selected *demandWorkspace
-	if intent != nil && tree == root && current != name {
+	if legacy && intent != nil && tree == root && current != name {
 		if changes, err := git("status", "--porcelain", "-z", "--untracked-files=all", "--", ".gitignore"); err != nil || changes != "" {
 			return "", errors.New("dirty_gitignore")
 		}
@@ -148,7 +157,13 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 			return "", e
 		}
 		if start == "" {
-			source = "master"
+			if baseBranch == "" || strings.HasPrefix(baseBranch, "-") || strings.HasPrefix(baseBranch, "refs/") {
+				return "", errBranch
+			}
+			if _, err := git("check-ref-format", "refs/heads/"+baseBranch); err != nil {
+				return "", errBranch
+			}
+			source = baseBranch
 			start, e = w.remoteHead(ctx, source)
 		}
 		if e != nil || start == "" || w.fetch(ctx, source, start) != nil {
@@ -184,7 +199,7 @@ func prepareTarget(ctx context.Context, root, tree, name, expected string, inten
 			return "", errors.New("tracked_specs")
 		}
 	} else {
-		if tree == root {
+		if legacy && tree == root {
 			e = preflightManaged(ctx, root, start)
 		}
 		if e != nil {

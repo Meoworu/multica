@@ -48,7 +48,7 @@ func (w *demandWorkspace) isolateGeneralReview(ctx context.Context, t *Task, dir
 		return errGeneralIsolation
 	}
 	patch := filepath.Join(copyRoot, w.FeatureRel, "runs", w.RunID, "review.diff")
-	if !demandClean(filepath.Dir(patch)) || os.WriteFile(patch, []byte(prior.Diff), 0400) != nil {
+	if w.writeReviewDiff(ctx, prior.Tree, prior.Diff, patch) != nil {
 		return errGeneralIsolation
 	}
 	t.generalReviewDir = copyRoot

@@ -3148,19 +3148,10 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
-	var attachmentIDs []string
-	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
-	for _, att := range pending {
-		// Comment attachments are linked by the comment request; upload them unbound first.
-		result, uploadErr := client.UploadIssueAttachment(ctx, att.data, att.path, "")
-		if uploadErr != nil {
-			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
-		}
-		attachmentIDs = append(attachmentIDs, result.ID)
-		uploaded = append(uploaded, result)
-		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	content, attachmentIDs, err := uploadCommentAttachments(ctx, client, content, "comment body", pending)
+	if err != nil {
+		return err
 	}
-	content = applyAttachmentLinks(os.Stderr, content, "comment body", pending, uploaded)
 
 	body := map[string]any{"content": content}
 	if len(steerTargets) > 0 {
@@ -3199,6 +3190,21 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("add comment: %w", err)
 	}
 	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+}
+
+func uploadCommentAttachments(ctx context.Context, client *cli.APIClient, body, field string, pending []pendingAttachment) (string, []string, error) {
+	var ids []string
+	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
+	for _, att := range pending {
+		result, err := client.UploadIssueAttachment(ctx, att.data, att.path, "")
+		if err != nil {
+			return "", nil, fmt.Errorf("upload attachment %s: %w", att.path, err)
+		}
+		ids = append(ids, result.ID)
+		uploaded = append(uploaded, result)
+		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	}
+	return applyAttachmentLinks(os.Stderr, body, field, pending, uploaded), ids, nil
 }
 
 func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets []steerTarget, result map[string]any, replayed bool) error {
@@ -3261,6 +3267,20 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 	return "The comment may have been posted. " + rerun + " is safe: the server returns the comment already posted instead of posting it twice (servers that do not support Idempotency-Key ignore it)."
 }
 
+type attachmentKeyInput struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func attachmentKeyInputs(attachments []pendingAttachment) []attachmentKeyInput {
+	files := make([]attachmentKeyInput, 0, len(attachments))
+	for _, att := range attachments {
+		sum := sha256.Sum256(att.data)
+		files = append(files, attachmentKeyInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return files
+}
+
 // deriveCommentIdempotencyKey names one logical comment inside one agent run.
 // An agent whose comment add timed out typically reruns the same command; the
 // same run, target and input produce the same key, so the server returns the
@@ -3271,26 +3291,18 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 // uploads, so the request body itself differs between attempts. Attachments
 // count by content, so a rerun with an edited file is a different comment.
 func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment) string {
-	type attachmentInput struct {
-		Path   string `json:"path"`
-		SHA256 string `json:"sha256"`
-	}
-	files := make([]attachmentInput, 0, len(attachments))
-	for _, att := range attachments {
-		sum := sha256.Sum256(att.data)
-		files = append(files, attachmentInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
-	}
+	files := attachmentKeyInputs(attachments)
 	steerSorted := append([]string(nil), steer...)
 	sort.Strings(steerSorted)
 	// A structured encoding keeps field boundaries unambiguous.
 	payload, _ := json.Marshal(struct {
-		TaskID      string            `json:"task_id"`
-		IssueID     string            `json:"issue_id"`
-		ParentID    string            `json:"parent_id"`
-		Content     string            `json:"content"`
-		Steer       []string          `json:"steer"`
-		SteerActive bool              `json:"steer_active"`
-		Attachments []attachmentInput `json:"attachments"`
+		TaskID      string               `json:"task_id"`
+		IssueID     string               `json:"issue_id"`
+		ParentID    string               `json:"parent_id"`
+		Content     string               `json:"content"`
+		Steer       []string             `json:"steer"`
+		SteerActive bool                 `json:"steer_active"`
+		Attachments []attachmentKeyInput `json:"attachments"`
 	}{taskID, issueID, parentID, content, steerSorted, steerActive, files})
 	sum := sha256.Sum256(payload)
 	return "cli-task-v1:" + hex.EncodeToString(sum[:])

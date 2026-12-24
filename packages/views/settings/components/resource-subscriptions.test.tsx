@@ -72,7 +72,7 @@ describe("ResourceSubscriptionsTab", () => {
       workflow_roles: { flow: [{ role: "Reviewer", name: "Local Reader", agent_id: "agent-1" }] },
       resources: [
         { id: "skill", key: "sample", name: "Sample", kind: "skill", files: ["scripts/read.js"], bindings: [] },
-        { id: "flow", key: "flow", name: "Flow", kind: "workflow", files: [], version: "2", bindings: ["Reviewer"] },
+        { id: "flow", key: "flow", name: "Flow", kind: "workflow", files: [], version: "2", steps: [{ status_key: "todo" }, { status_key: "done" }], bindings: ["Reviewer"] },
       ],
     });
     invoke.mockImplementation(async ({ action }) => action === "status"
@@ -88,7 +88,7 @@ describe("ResourceSubscriptionsTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "View details" }));
     expect(await screen.findByText(/scripts\/read\.js/)).toBeInTheDocument();
     expect(screen.getByText("Reviewer → Local Reader · agent-1")).toBeInTheDocument();
-    expect(screen.getByText(/not executable/i)).toBeInTheDocument();
+    expect(screen.getByText("todo → done")).toBeInTheDocument();
   });
 
   it.each(["resume", "cancel"])("can %s the original runtime candidate without a second install", async (action) => {
@@ -97,6 +97,7 @@ describe("ResourceSubscriptionsTab", () => {
       if (action === "install") return {
         state: "runtime", operation_id: "op", candidate_id: "candidate",
         git_commit: card.git_commit, manifest_sha256: card.manifest_sha256,
+        changes: ["+ Analysis · 1", "= analysis/todo · todo → Reader", "! started → done · Delivery"],
         runtimes: [{ id: "rt", name: "My runtime" }],
       };
       return { state: action === "resume" ? "applied" : "cancelled" };
@@ -105,6 +106,8 @@ describe("ResourceSubscriptionsTab", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Add Git repository" })).toBeEnabled());
     addSource();
     await screen.findByText("My runtime");
+    expect(screen.getByText("= analysis/todo · todo → Reader")).toBeInTheDocument();
+    expect(screen.getByText("! started → done · Delivery")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: action === "resume" ? "Continue" : "Cancel" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
       action, operation_id: "op", workspace_id: "ws-1",

@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/util"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -194,137 +193,14 @@ func TestQuestionDigestChangesWithOption(t *testing.T) {
 	}
 }
 
-func TestQuestionAnswerVersionAndCancel(t *testing.T) {
-	q := protocol.Confirmation{}
-	if err := json.Unmarshal([]byte(`{"version":1,"kind":"ask","questions":[{"id":"a","title":"Choose","options":[{"id":"x","label":"One"},{"id":"y","label":"Two"}]}]}`), &q); err != nil {
-		t.Fatal(err)
-	}
+func TestQuestionBusinessAnswerRejected(t *testing.T) {
 	run := dbid.NewV7()
-	d := demandRecord{Phase: "product", Status: "awaiting_user", RunID: run, ActorID: dbid.NewV7(), State: demandState{Interaction: true, Question: "Pick", QuestionID: "q"}}
-	if !d.acceptConfirmation(protocol.DirectEvidence{Confirmation: &q, Question: "Pick"}) {
-		t.Fatal("valid question rejected")
+	d := demandRecord{Phase: "product", Status: "awaiting_user", RunID: run, ActorID: dbid.NewV7(), State: demandState{Interaction: true, Question: "Pick", QuestionID: "q", Confirmation: &protocol.Confirmation{Version: 1, Kind: "ask"}}}
+	r := DemandRequest{Choice: "answer", QuestionID: "q", RunID: util.UUIDToString(run), Note: "old reply"}
+	if ok, err := d.confirmationAction(t.Context(), nil, "decision", r); ok || err != ErrDemandInvalid {
+		t.Fatal("business answer accepted", err)
 	}
-	var r DemandRequest
-	if err := json.Unmarshal([]byte(`{"choice":"answer","question_id":"q","answers":[{"question_id":"a","option_ids":["x"]}]}`), &r); err != nil {
+	if _, err := d.confirmationAction(t.Context(), nil, "cancel", r); err != nil {
 		t.Fatal(err)
-	}
-	r.RunID = util.UUIDToString(run)
-	r.QuestionDigest = q.QuestionsDigest("Reworded")
-	if _, err := d.confirmationAction(t.Context(), nil, "decision", r); !errors.Is(err, ErrDemandConflict) {
-		t.Fatal("stale digest accepted")
-	}
-	r.QuestionDigest = q.QuestionDigest
-	cancelled := d
-	if _, err := cancelled.confirmationAction(t.Context(), nil, "cancel", r); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cancelled.confirmationAction(t.Context(), nil, "decision", r); !errors.Is(err, ErrDemandConflict) {
-		t.Fatal("answered cancelled question")
-	}
-	if ok, err := d.confirmationAction(t.Context(), nil, "decision", r); err != nil || !ok || !strings.Contains(d.State.Answer, "One") || !strings.Contains(d.State.Answer, "x") {
-		t.Fatal("missing label or option", err)
-	}
-	if _, err := d.confirmationAction(t.Context(), nil, "cancel", r); !errors.Is(err, ErrDemandConflict) {
-		t.Fatal("cancelled answered question")
-	}
-}
-
-func TestQuestionConcurrentExecutionRetry(t *testing.T) {
-	pool := sharedTestPool(t)
-	for _, phase := range []string{"planning", "developer", "senior"} {
-		t.Run(phase, func(t *testing.T) {
-			ctx := t.Context()
-			ws, id, q := dbid.NewV7(), dbid.NewV7(), dbid.NewV7()
-			defer func() {
-				for _, table := range []string{"issue_question_execution", "issue_question_reply", "issue_question", "demand_workspace"} {
-					if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE workspace_id=$1", ws); err != nil {
-						t.Error(err)
-					}
-				}
-			}()
-			// Leave the agent unavailable so the committed retry remains observable.
-			insert := func(stmt string, args ...any) {
-				t.Helper()
-				if _, err := pool.Exec(ctx, stmt, args...); err != nil {
-					t.Fatal(err)
-				}
-			}
-			insert(`INSERT INTO demand_workspace(id,workspace_id,issue_id,project_id,actor_id,resource_id,daemon_id,subscription_id,workflow_version,pmo,branch,owner,run_id,phase,status,blocked_reason,state)
- VALUES($1,$2,$1,$1,$1,$1,'fixture',$1,'direct','FD-1','test','squad',$1,$4,'blocked','member_failed',jsonb_build_object('agent',$3::uuid,'interaction',true))`, id, ws, q, phase)
-			insert(`INSERT INTO issue_question(id,workspace_id,issue_id,source,ask_key,digest,actor_id,author_agent,demand_id,run_id,phase,round,question_id,kind,subject_id,subject_revision,step,snapshot,allowed_actions,status,delivery)
- VALUES($3,$2,$1,'direct','ask','digest',$1,$3,$1,$1,$4,1,'q','demand',$1,1,$4,'{}','{}','answered','sent')`, id, ws, q, phase)
-			insert(`INSERT INTO issue_question_reply(workspace_id,issue_id,question_id,reply_id,actor_id,digest,snapshot) VALUES($2,$1,$3,'answer',$1,'digest','{}')`, id, ws, q)
-			insert(`INSERT INTO issue_question_execution(workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status) VALUES($2,$1,'answer',$4,$3,1,$3,'failed')`, id, ws, q, phase)
-			svc := TaskService{TxStarter: pool}
-			issue := db.Issue{ID: id, WorkspaceID: ws, ProjectID: id}
-			start := make(chan struct{})
-			results := make(chan error, 2)
-			for _, key := range []string{"window1", "window2"} {
-				go func() {
-					<-start
-					results <- svc.RetryExecution(ctx, issue, q, id, protocol.QuestionRetry{Step: "execution", Attempt: 1, RequestID: key})
-				}()
-			}
-			close(start)
-			a, b := <-results, <-results
-			if a != nil {
-				a, b = b, a
-			}
-			if a != nil || !errors.Is(b, ErrDemandConflict) {
-				t.Fatalf("retry results: %v, %v", a, b)
-			}
-			var ok bool
-			if err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(e.attempt=2 AND e.status='waiting' AND e.predecessor=$2 AND e.task_id IS NULL)
- FROM issue_question_execution e JOIN issue_question_reply r USING(workspace_id,issue_id,reply_id) WHERE e.workspace_id=$1`, ws, q).Scan(&ok); err != nil || !ok {
-				t.Fatalf("retry lost or duplicated: %v", err)
-			}
-			var recoverWrites bool
-			if err := pool.QueryRow(ctx, `SELECT coalesce((state->>'recover_writes')::boolean,false) FROM demand_workspace WHERE id=$1`, id).Scan(&recoverWrites); err != nil || recoverWrites != (phase != "planning") {
-				t.Fatalf("unexpected recovery for %s: %t, %v", phase, recoverWrites, err)
-			}
-		})
-	}
-}
-
-func TestQuestionMissingReceiptOnlyBlocksCurrentExecution(t *testing.T) {
-	pool := sharedTestPool(t)
-	for _, tc := range []struct {
-		name, status string
-		epoch        any
-		want         string
-	}{
-		{"before claim", "queued", nil, "unverified"},
-		{"after claim", "running", 3, "unverified"},
-		{"older lease", "running", 2, "running"},
-		{"completed", "completed", 3, "completed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			tx, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(ctx)
-			d := demandRecord{WorkspaceID: dbid.NewV7(), IssueID: dbid.NewV7(), TaskID: dbid.NewV7(), Epoch: 3, Revision: 8}
-			_, err = tx.Exec(ctx, `INSERT INTO issue_question_execution
- (workspace_id,issue_id,reply_id,step,target_agent,expected_revision,task_id,status,epoch)
- VALUES ($1,$2,'current','planning',$2,7,$3,$4,$5),
- ($1,$2,'other','planning',$2,7,$6,'queued',NULL)`, d.WorkspaceID, d.IssueID, d.TaskID, tc.status, tc.epoch, dbid.NewV7())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = d.blockMissingReceipt(ctx, tx); err != nil || d.Status != "blocked" || d.BlockedReason != "missing_receipt" {
-				t.Fatalf("block: %v", err)
-			}
-			var ok bool
-			err = tx.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(CASE
- WHEN reply_id='other' THEN status='queued' AND expected_revision=7
- WHEN $3::text='unverified' THEN status=$3 AND reason='missing_receipt' AND due_at IS NULL AND expected_revision=9
- ELSE status=$3 AND expected_revision=7 END)
- FROM issue_question_execution WHERE workspace_id=$1 AND issue_id=$2`, d.WorkspaceID, d.IssueID, tc.want).Scan(&ok)
-			if err != nil || !ok {
-				t.Fatalf("incorrect execution state: %v", err)
-			}
-		})
 	}
 }

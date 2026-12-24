@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"github.com/jackc/pgx/v5"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -29,12 +29,7 @@ func (s *TaskService) updateDocument(ctx context.Context, tx pgx.Tx, i db.Issue,
 		d.State.DocumentWriter = d.TaskID
 		d.TaskID = pgtype.UUID{}
 	}
-	if err = d.finishWait(ctx, tx); err != nil {
-		return nil, err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE issue_question SET status='replaced' WHERE workspace_id=$1 AND demand_id=$2 AND status='open'`, i.WorkspaceID, d.ID); err != nil {
-		return nil, err
-	}
+	d.finishWait()
 	d.replaceDevelopmentDocument(r.Development.TechDocURL)
 	d.State.Agent = materials
 	var task db.AgentTaskQueue

@@ -23,9 +23,13 @@ it("refuses misrouted responses", () => {
   expect(parseDemand(null, id, id)).toBeNull();
 });
 
-it("preserves an active question and its explicitly bound source", () => {
-  const state = { question: "UI?", question_id: id, tech_doc_url: "https://demo.feishu.cn/docx/a", source_revision: 3 };
-  expect(parseDemand({ ...raw, state }, id, id)?.state).toMatchObject(state);
+it("keeps the source without reading questions from demand state", () => {
+  const state = { tech_doc_url: "https://demo.feishu.cn/docx/a", source_revision: 3 };
+  const parsed = parseDemand({ ...raw, state: { ...state, question: "UI?", question_id: id, materials: { question: {} } } }, id, id)?.state;
+  expect(parsed).toMatchObject(state);
+  expect(parsed).not.toHaveProperty("question");
+  expect(parsed).not.toHaveProperty("question_id");
+  expect(parsed).not.toHaveProperty("materials");
   expect(() => parseDemand({ ...raw, state: { ...state, source_revision: -1 } }, id, id)).toThrow();
 });
 

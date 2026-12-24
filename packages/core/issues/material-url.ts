@@ -1,4 +1,3 @@
-// Keep navigation aligned with normalizeMaterialSource in material_decision.go.
 export function materialURL(raw: string, kind: "ui" | "prd" | "tech-doc") {
   if (!URL.canParse(raw) || /[\s\\]/.test(raw)) return;
   const url = new URL(raw);

@@ -13,9 +13,14 @@ import (
 
 const countProjectIssuesByStatus = `-- name: CountProjectIssuesByStatus :many
 SELECT status, COUNT(*)::bigint AS issue_count
-FROM issue
-WHERE workspace_id = $1::uuid
-  AND project_id = ANY($2::uuid[])
+FROM issue AS i
+WHERE i.workspace_id = $1::uuid
+  AND i.project_id = ANY($2::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM resource_cycle c
+    WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id
+      AND c.workflow_id IS NOT NULL AND c.closed_at IS NULL
+  )
 GROUP BY status
 ORDER BY status
 `
@@ -31,7 +36,7 @@ type CountProjectIssuesByStatusRow struct {
 }
 
 // Status census for a workflow switch or step removal, including terminal
-// issues: every issue of the project must end on a status its workflow lists.
+// issues. Active pinned issues keep the workflow selected at dispatch.
 func (q *Queries) CountProjectIssuesByStatus(ctx context.Context, arg CountProjectIssuesByStatusParams) ([]CountProjectIssuesByStatusRow, error) {
 	rows, err := q.db.Query(ctx, countProjectIssuesByStatus, arg.WorkspaceID, arg.ProjectIds)
 	if err != nil {
@@ -499,6 +504,11 @@ WHERE i.workspace_id = $2::uuid
   AND i.project_id = ANY($3::uuid[])
   AND i.status = $4::text
   AND i.status <> $1::text
+  AND NOT EXISTS (
+    SELECT 1 FROM resource_cycle c
+    WHERE c.workspace_id=i.workspace_id AND c.issue_id=i.id
+      AND c.workflow_id IS NOT NULL AND c.closed_at IS NULL
+  )
 RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 
@@ -509,7 +519,7 @@ type RemapProjectIssueStatusParams struct {
 	FromStatus  string        `json:"from_status"`
 }
 
-// Moves every issue of the given projects from one status to another as part
+// Moves unpinned issues of the given projects from one status to another as part
 // of an administrative workflow change. Mirrors UpdateIssueStatus: the issue
 // is re-ranked to the top of its new column, the revision advances, and a
 // duplicate mark only survives cancelled -> cancelled (never the case here,

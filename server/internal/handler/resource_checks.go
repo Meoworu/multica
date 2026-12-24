@@ -2,12 +2,16 @@ package handler
 
 import (
 	"context"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"net/http"
 )
 
 func (h *Handler) prepareUpdate(w http.ResponseWriter, r *http.Request, ws, user pgtype.UUID, req resourceRequest, restore bool) {
@@ -137,4 +141,56 @@ func finishCheck(ctx context.Context, tx pgx.Tx, ws, id pgtype.UUID, commit stri
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Preview the same aliases used by installation without seeding the catalog.
+func resourceWorkflowChanges(ctx context.Context, q *db.Queries, ws pgtype.UUID, p *service.ResourcePackage, old []service.ResourceObject) ([]string, error) {
+	previous := map[string]bool{}
+	for _, o := range old {
+		if o.Kind == "workflow" {
+			previous[o.Key] = true
+		}
+	}
+	if len(p.Workflows)+len(previous) == 0 {
+		return nil, nil
+	}
+	entries, err := q.ListIssueStatusEntries(ctx, db.ListIssueStatusEntriesParams{WorkspaceID: ws})
+	if err != nil {
+		return nil, err
+	}
+	var changes []string
+	for _, key := range slices.Sorted(maps.Keys(p.Workflows)) {
+		w := p.Workflows[key]
+		action := "+"
+		if previous[key] {
+			action = "↻"
+		}
+		delete(previous, key)
+		changes = append(changes, action+" "+w.Name+" · "+w.Version)
+		for _, step := range w.Steps {
+			name := step.StatusKey
+			marker := "="
+			if status := step.NewStatus; status != nil {
+				name = strings.TrimSpace(status.Name)
+				marker = "+"
+				for _, existing := range entries {
+					if strings.EqualFold(existing.Name, name) {
+						marker = "="
+						if existing.Category != status.Category {
+							marker = "! " + existing.Category + " → " + status.Category
+						}
+						break
+					}
+				}
+			}
+			if step.Handler != nil {
+				name += " → " + step.Handler.Name
+			}
+			changes = append(changes, marker+" "+key+"/"+step.StatusKey+" · "+name)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(previous)) {
+		changes = append(changes, "− workflows/"+key+".json")
+	}
+	return changes, nil
 }

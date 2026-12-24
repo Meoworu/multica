@@ -79,3 +79,12 @@ describe("useColumnWorkflow (MUL-7420)", () => {
     expect(workflowColumns(["blocked"], selected)).toEqual(["blocked"]);
   });
 });
+
+it("shows occupied pinned columns only on the matching project board", () => {
+  const next = { ...workflow, retained_statuses: { launch: ["previous", "todo"] } };
+  expect(workflowColumns(["todo", "previous"], next, "launch")).toEqual(["todo", "previous"]);
+  expect(workflowColumns(["todo", "previous"], next, "other")).toEqual(["todo"]);
+  expect(workflowColumns(["todo"], next, "launch")).toEqual(["todo"]);
+  expect(workflowColumns(null, next)).not.toContain("previous");
+  expect(next.steps.some((step) => step.status_key === "previous")).toBe(false);
+});

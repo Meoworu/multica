@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -109,17 +109,6 @@ func (d *demandRecord) generalDecision(ctx context.Context, tx pgx.Tx, op string
 	}
 	phase, round, tree, report := d.Phase, d.Round, d.State.CandidateTree, g.ReportDigest
 	switch r.Choice {
-	case "answer":
-		if phase != "product" || d.State.QuestionID == "" || r.QuestionID != d.State.QuestionID {
-			return ErrDemandConflict
-		}
-		if !safeDemandText(r.Note) {
-			return ErrDemandInvalid
-		}
-		d.State.Answer = r.Note
-		d.State.Question = ""
-		d.Status = "preparing"
-		d.Attempt++
 	case "revise", "accept":
 		if phase != "self_test" || g.Verdict != "PASS" || report == "" || d.State.Review == nil {
 			return ErrDemandConflict

@@ -21,6 +21,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@multica/core/issue-workflows", () => ({
+  useIssueWorkflows: () => ({ workflows: [{ id: "flow", name: "Analysis", resource: { squad_ids: ["sq-1"], version: "2" } }] }),
+}));
+
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey?: readonly unknown[] }) => ({
     isError: false,
@@ -224,6 +228,7 @@ beforeEach(() => {
 describe("SquadDetailPage", () => {
   it("puts the squads list in the breadcrumb and the squad in the leaf", () => {
     renderPage();
+    expect(screen.getByText("Analysis · 2")).toBeInTheDocument();
     const header = screen.getByRole("banner");
     expect(within(header).getByRole("link", { name: "Squads" })).toHaveAttribute("href", "/acme/squads");
     expect(within(header).getByText("Strike Team")).toBeInTheDocument();

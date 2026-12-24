@@ -126,3 +126,40 @@ func TestResourceStaleCandidate(t *testing.T) {
 	}
 	resourceInstallPost(t, ws, "evaluate", old, 409)
 }
+
+func TestResourceWorkflowPreservesLocalEdits(t *testing.T) {
+	ws, sub := installResourceFixture(t)
+	dbfx.Exec(t, "UPDATE issue_workflow SET name='Local sample',description='keep' WHERE workspace_id=$1 AND NOT is_default", ws)
+	var rev int
+	dbfx.QueryRow(t, "SELECT revision FROM resource_subscription WHERE workspace_id=$1 AND id=$2", ws, sub).Scan(&rev)
+	if result := checkResourceFixture(t, ws, sub, rev, true, resourcetest.ScriptUpdate, 200); result["state"] != "applied" {
+		t.Fatal(result)
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM issue_workflow WHERE workspace_id=$1 AND name='Local sample' AND description='keep'", ws) != 1 {
+		t.Fatal("lost local workflow edits")
+	}
+}
+
+func TestResourceWorkflowOwnership(t *testing.T) {
+	ws, rt := resourceInstallWorkspace(t)
+	source := resourceInstallSource()
+	source["runtime_id"] = rt
+	start := resourceInstallPost(t, ws, "prepare", source, 200)
+	result := resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(start["operation_id"], resourcetest.Build(resourcetest.Analysis)), 200)
+	sub := result["subscription_id"].(string)
+	var owner string
+	dbfx.QueryRow(t, "SELECT id FROM agent WHERE workspace_id=$1 AND name='分析员'", ws).Scan(&owner)
+	if r := checkResourceFixture(t, ws, sub, 1, true, resourcetest.RenamedRole, 200); r["state"] != "applied" {
+		t.Fatal(r)
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM agent WHERE workspace_id=$1 AND id=$2 AND name='研究员'", ws, owner) != 1 {
+		t.Fatal("agent identity changed")
+	}
+	source["repository"] = "https://example.invalid/other/package.git"
+	other := resourceInstallPost(t, ws, "prepare", source, 200)
+	resourceInstallPost(t, ws, "evaluate", resourceInstallCandidate(other["operation_id"], resourcetest.Build(resourcetest.Alternate)), 409)
+	checkResourceFixture(t, ws, sub, 2, true, resourcetest.ConflictingCategory, 409)
+	if dbfx.Count(t, "SELECT count(*) FROM resource_subscription WHERE workspace_id=$1", ws) != 1 || dbfx.Count(t, "SELECT count(*) FROM agent WHERE workspace_id=$1 AND id=$2 AND name='研究员'", ws, owner) != 1 {
+		t.Fatal("conflict did not roll back")
+	}
+}

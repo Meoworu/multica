@@ -156,8 +156,39 @@ func (q *Queries) ManagedSkillIDs(ctx context.Context, arg ManagedSkillIDsParams
 	return items, nil
 }
 
+const readPinnedIssueWorkflow = `-- name: ReadPinnedIssueWorkflow :one
+SELECT c.workflow_id, pinned.snapshot_id, COALESCE(pinned.effective_sha256, '')::text AS effective_sha256
+FROM resource_cycle c
+LEFT JOIN LATERAL (
+  SELECT p.snapshot_id, p.effective_sha256
+  FROM resource_pin p
+  JOIN resource_snapshot s ON s.workspace_id=p.workspace_id AND s.id=p.snapshot_id
+  WHERE p.workspace_id=c.workspace_id AND p.cycle_id=c.id AND s.effective_sha256=p.effective_sha256
+    AND s.resources->'bindings' @> jsonb_build_array(jsonb_build_object('kind','workflow','id',c.workflow_id::text))
+) pinned ON true
+WHERE c.workspace_id=$1 AND c.issue_id=$2 AND c.closed_at IS NULL AND c.workflow_id IS NOT NULL
+`
+
+type ReadPinnedIssueWorkflowParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ReadPinnedIssueWorkflowRow struct {
+	WorkflowID      pgtype.UUID `json:"workflow_id"`
+	SnapshotID      pgtype.UUID `json:"snapshot_id"`
+	EffectiveSha256 string      `json:"effective_sha256"`
+}
+
+func (q *Queries) ReadPinnedIssueWorkflow(ctx context.Context, arg ReadPinnedIssueWorkflowParams) (ReadPinnedIssueWorkflowRow, error) {
+	row := q.db.QueryRow(ctx, readPinnedIssueWorkflow, arg.WorkspaceID, arg.IssueID)
+	var i ReadPinnedIssueWorkflowRow
+	err := row.Scan(&i.WorkflowID, &i.SnapshotID, &i.EffectiveSha256)
+	return i, err
+}
+
 const readTaskResourceCycle = `-- name: ReadTaskResourceCycle :one
-SELECT c.id, c.workspace_id, c.issue_id, c.generation, c.fixed_at, c.released_at, c.closed_at, c.skill_links FROM resource_execution e JOIN resource_cycle c
+SELECT c.id, c.workspace_id, c.issue_id, c.generation, c.fixed_at, c.released_at, c.closed_at, c.skill_links, c.workflow_id FROM resource_execution e JOIN resource_cycle c
   ON c.id=e.cycle_id AND c.workspace_id=e.workspace_id
 WHERE e.workspace_id=$1 AND e.task_id=$2 AND c.issue_id=$3 AND c.released_at IS NULL
 `
@@ -180,6 +211,7 @@ func (q *Queries) ReadTaskResourceCycle(ctx context.Context, arg ReadTaskResourc
 		&i.ReleasedAt,
 		&i.ClosedAt,
 		&i.SkillLinks,
+		&i.WorkflowID,
 	)
 	return i, err
 }
@@ -211,6 +243,32 @@ func (q *Queries) ResourceCycleChanged(ctx context.Context, arg ResourceCycleCha
 		arg.Generation,
 		arg.CycleID,
 	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const supersededResourceExecution = `-- name: SupersededResourceExecution :one
+SELECT EXISTS (
+  SELECT FROM resource_execution e
+  JOIN resource_cycle prior ON prior.workspace_id=e.workspace_id AND prior.id=e.cycle_id
+  JOIN resource_cycle newer ON newer.workspace_id=prior.workspace_id AND newer.issue_id=prior.issue_id
+    AND newer.generation>prior.generation
+  WHERE e.workspace_id=$1 AND e.task_id=$2
+    AND prior.issue_id=$3
+)
+`
+
+type SupersededResourceExecutionParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// A closed cycle can retain its pins while a previous execution drains.
+// Compare generations even after the old snapshot is released.
+func (q *Queries) SupersededResourceExecution(ctx context.Context, arg SupersededResourceExecutionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, supersededResourceExecution, arg.WorkspaceID, arg.TaskID, arg.IssueID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

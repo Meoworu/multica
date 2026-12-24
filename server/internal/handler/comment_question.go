@@ -2,13 +2,10 @@ package handler
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -67,19 +64,19 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 // AnswerCommentQuestionRequest is the body of POST
 // /api/comments/{commentId}/question-answer.
 type AnswerCommentQuestionRequest struct {
-	AuthorizationID string                 `json:"authorization_id,omitempty"`
-	Revision        int64                  `json:"revision,omitempty"`
-	ReplyID         string                 `json:"reply_id,omitempty"`
-	Answers         []agentquestion.Answer `json:"answers"`
+	Answers     []agentquestion.Answer     `json:"answers"`
+	Annotations []agentquestion.Annotation `json:"annotations,omitempty"`
+	Note        string                     `json:"note,omitempty"`
 }
 
 // AnswerCommentQuestionResponse returns both sides of the exchange so the
 // client can update the card and append the answer without a refetch.
 type AnswerCommentQuestionResponse struct {
-	ReplyID  string          `json:"reply_id"`
 	Question CommentResponse `json:"question"`
 	Answer   CommentResponse `json:"answer"`
-	// Queued and deferred dispatches have not started yet.
+	// AgentStarted is false only when the answer is saved but the asking
+	// agent could not be started and the answer could not be taken back
+	// either. A reply under the answered question starts the agent.
 	AgentStarted bool `json:"agent_started"`
 }
 
@@ -90,18 +87,12 @@ type AnswerCommentQuestionResponse struct {
 // once produce one answer comment and one follow-up run; the second gets 409
 // with the question as it now stands.
 func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) {
-	h.answerCommentQuestion(w, r, pgtype.UUID{}, pgtype.UUID{})
-}
-func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, cardID, linkedComment pgtype.UUID) {
 	r = h.withWakeupActor(r)
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
 	}
-	commentUUID := linkedComment
-	if !linkedComment.Valid {
-		commentUUID, ok = parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
-	}
+	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
 	if !ok {
 		return
 	}
@@ -128,21 +119,16 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	var managed bool
-	if err = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND comment_id=$3 AND kind='coordinator')`, wsUUID, issue.ID, commentUUID).Scan(&managed); err != nil {
-		writeError(w, 500, "cannot verify question")
-		return
-	}
-	if managed != cardID.Valid || actorType != "member" {
+	if actorType != "member" {
 		writeError(w, http.StatusForbidden, "only a member can answer a question")
-		return
-	}
-	if issue.Status == "done" || issue.Status == "cancelled" || issue.Status == "closed" {
-		writeError(w, 409, "issue is closed")
 		return
 	}
 	if question.Question == nil {
 		writeError(w, http.StatusBadRequest, "comment is not a question")
+		return
+	}
+	if question.QuestionAnsweredAt.Valid {
+		h.writeQuestionAlreadyAnswered(w, r, question)
 		return
 	}
 	// Only someone who may start the asking agent can close its question: an
@@ -167,10 +153,6 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 	if !decodeCommentRequest(w, r, &req) {
 		return
 	}
-	if len(req.ReplyID) > 128 || cardID.Valid && (req.AuthorizationID == "" || req.Revision <= 0 || strings.TrimSpace(req.ReplyID) == "") {
-		writeError(w, 400, "invalid authorization")
-		return
-	}
 	var payload agentquestion.Payload
 	if err := json.Unmarshal(question.Question, &payload); err != nil {
 		slog.Warn("stored question payload unreadable", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
@@ -185,14 +167,35 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, "invalid answer: "+err.Error())
 		return
 	}
-	content := agentquestion.RenderAnswer(payload, answers)
+	note, err := agentquestion.NormalizeNote(sanitizeNullBytes(req.Note))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid note: "+err.Error())
+		return
+	}
+	for i := range req.Annotations {
+		req.Annotations[i].Quote = sanitizeNullBytes(req.Annotations[i].Quote)
+		req.Annotations[i].Note = sanitizeNullBytes(req.Annotations[i].Note)
+	}
+	annotations, err := agentquestion.NormalizeAnnotations(req.Annotations)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid annotation: "+err.Error())
+		return
+	}
+	if len(answers) == 0 && len(annotations) == 0 && note == "" {
+		writeError(w, http.StatusBadRequest, "answer at least one question, or add an annotation or a note")
+		return
+	}
+	answerPayload := agentquestion.AnswerPayload{
+		QuestionCommentID: uuidToString(question.ID),
+		Answers:           answers,
+		Annotations:       annotations,
+		Note:              note,
+	}
+	content := agentquestion.RenderAnswer(payload, answerPayload)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
 	}
-	answerJSON, err := json.Marshal(agentquestion.AnswerPayload{
-		QuestionCommentID: uuidToString(question.ID),
-		Answers:           answers,
-	})
+	answerJSON, err := json.Marshal(answerPayload)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode answer")
 		return
@@ -208,36 +211,30 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 	// other comment write uses. When the question was answered or deleted in
 	// the meantime the update matches nothing and the insert rolls back with
 	// it.
-	replyKey := answerID.String()
-	if question.QuestionAnsweredAt.Valid {
-		if req.ReplyID != "" {
-			var found bool
-			err = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM issue_question q JOIN issue_question_reply r ON r.workspace_id=q.workspace_id AND r.issue_id=q.issue_id AND r.question_id=q.id
- WHERE q.workspace_id=$1 AND q.issue_id=$2 AND q.comment_id=$3 AND r.actor_id=$4 AND r.reply_id=$5 AND r.digest=$6 AND r.comment_id=$7
- AND (q.kind='agent' OR (q.id=$8 AND q.authorization_id::text=$9 AND q.subject_revision=$10)))`, wsUUID, issue.ID, question.ID, parseUUID(actorID), req.ReplyID, fmt.Sprintf("%x", sha256.Sum256(answerJSON)), question.QuestionAnswerCommentID, cardID, req.AuthorizationID, req.Revision).Scan(&found)
-			if err != nil {
-				writeError(w, 500, "cannot verify saved answer")
-				return
-			}
-			if found {
-				original, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: question.QuestionAnswerCommentID, WorkspaceID: wsUUID})
-				if err == nil && !original.DeletedAt.Valid && original.IssueID == issue.ID {
-					started, _ := answerTakenByRun(r.Context(), h.Queries, issue, agent, original.ID)
-					writeJSON(w, http.StatusOK, AnswerCommentQuestionResponse{ReplyID: req.ReplyID, Question: h.questionCommentResponse(r, question), Answer: h.questionCommentResponse(r, original), AgentStarted: started})
-					return
-				}
-			}
-		}
-		h.writeQuestionAlreadyAnswered(w, r, question)
-		return
-	}
-	if req.ReplyID != "" {
-		replyKey = req.ReplyID
-	}
+	errStepMoved := errors.New("question belongs to a previous workflow step")
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
-		if cardID.Valid {
-			if _, err := q.LockCoordinatorQuestion(r.Context(), db.LockCoordinatorQuestionParams{WorkspaceID: wsUUID, IssueID: issue.ID, ID: cardID, ActorID: parseUUID(actorID), Revision: req.Revision, AuthKey: req.AuthorizationID}); err != nil {
+		// A question from a workflow step cannot wake its previous handler
+		// after handoff. Ordinary questions have no workflow step.
+		if question.SourceTaskID.Valid {
+			run, err := q.GetAgentTask(r.Context(), question.SourceTaskID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return written{}, err
+			}
+			if run.WorkflowStep.Valid && run.IssueID == issue.ID {
+				current, err := q.LockIssueForDescriptionUpdate(r.Context(), db.LockIssueForDescriptionUpdateParams{WorkspaceID: wsUUID, ID: issue.ID})
+				if err != nil {
+					return written{}, err
+				}
+				if current.Status != run.WorkflowStep.String {
+					return written{}, errStepMoved
+				}
+				stale, err := supersededWorkflowRun(r.Context(), q, current, run)
+				if err != nil {
+					return written{}, err
+				}
+				if stale {
+					return written{}, errStepMoved
+				}
 			}
 		}
 		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
@@ -262,9 +259,12 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return written{}, err
 		}
-		err = q.SaveOrdinaryReply(r.Context(), db.SaveOrdinaryReplyParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, CommentID: question.ID, ActorID: parseUUID(actorID), ReplyID: replyKey, AnswerID: answerID, Digest: fmt.Sprintf("%x", sha256.Sum256(answerJSON)), Snapshot: answerJSON})
-		return written{question: marked, answer: created}, err
+		return written{question: marked, answer: created}, nil
 	})
+	if errors.Is(err, errStepMoved) {
+		writeError(w, http.StatusConflict, "the issue has moved on; ask the current handler to confirm whether this question is still needed")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Answered or deleted between the read above and this write.
 		current, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
@@ -291,21 +291,15 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 	startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(r.Context()), questionStartTimeout)
 	defer cancelStart()
 
-	// The answer is durable even when the original agent cannot start.
+	// Start the asking agent before anyone hears about the answer. If no run
+	// takes it (the agent lost its runtime a moment ago, a store error), the
+	// answer is taken back and the question reopened, so the card stays
+	// answerable instead of closed with nothing acting on it.
 	triggers, _ := h.computeCommentAgentTriggers(startCtx, issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: answer.ID,
 		OriginatorUserID:        originatorUserID,
-		QuestionAnswer:          true,
-		FreshReply:              true,
 	})
-	onlyAsker := triggers[:0]
-	for _, trigger := range triggers {
-		if trigger.Agent.ID == agent.ID {
-			onlyAsker = append(onlyAsker, trigger)
-		}
-	}
-	results := h.enqueueCommentAgentTriggers(startCtx, issue, answer.ID, onlyAsker)
-	started := commentResultsTriggeredAgent(results)
+	started := commentResultsTriggeredAgent(h.enqueueCommentAgentTriggers(startCtx, issue, answer.ID, triggers))
 
 	// Everything after the start attempt has its own deadline, so a start
 	// that used up its time cannot also starve the follow-up.
@@ -319,6 +313,28 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 			started = true
 		}
 	}
+	if !started {
+		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
+			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
+		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer); {
+		case err == nil:
+			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
+			return
+		case errors.Is(err, errAnswerTaken):
+			// A run took the answer after all: the agent has started.
+			started = true
+		default:
+			// The answer could not be taken back, so it stands. It is saved,
+			// which is a success for the caller; agent_started says the agent
+			// did not start, and a reply under the answered question starts it.
+			slog.Error("answer question: withdraw failed; the answer stands", append(logger.RequestAttrs(r),
+				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
+		}
+	}
+	if started {
+		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+	}
+
 	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
 
 	var root *db.Comment
@@ -336,16 +352,16 @@ func (h *Handler) answerCommentQuestion(w http.ResponseWriter, r *http.Request, 
 		"issue_id", uuidToString(issue.ID),
 	)...)
 	writeJSON(w, http.StatusCreated, AnswerCommentQuestionResponse{
-		ReplyID:      replyKey,
 		Question:     questionResp,
 		Answer:       answerResp,
-		AgentStarted: started && results[uuidToString(agent.ID)].status == DispatchSteered,
+		AgentStarted: started,
 	})
 }
 
 // questionStartTimeout bounds starting the asking agent after an answer
-// commits. Reserve a separate budget to reconcile a lost response and
-// publish the saved answer, even when the initial dispatch timed out.
+// commits; questionFollowUpTimeout bounds what comes after: confirming the
+// start, taking the answer back, telling clients. Separate budgets, so a slow
+// start cannot leave no time to undo it.
 const (
 	questionStartTimeout    = 2 * time.Minute
 	questionFollowUpTimeout = 30 * time.Second
@@ -478,84 +494,6 @@ func (h *Handler) writeQuestionAlreadyAnswered(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// ListPendingQuestions shares a single workspace query across board cards.
-// Return identifiers only and apply the same project and invocation policy as answer.
-func (h *Handler) ListPendingQuestions(w http.ResponseWriter, r *http.Request) {
-	user, ok := requireUserID(w, r)
-	if !ok {
-		return
-	}
-	ws, ok := parseUUIDOrBadRequest(w, ctxWorkspaceID(r.Context()), "workspace id")
-	if !ok {
-		return
-	}
-	workspace := uuidToString(ws)
-	if member, ok := ctxMember(r.Context()); ok && member.Role == "guest" {
-		writeJSON(w, http.StatusOK, map[string][]string{})
-		return
-	}
-	hidden, ok := h.requestHiddenProjects(w, r, workspace)
-	if !ok {
-		return
-	}
-	rows, err := h.DB.Query(r.Context(), `
- SELECT i.id,i.project_id,c.id::text AS target,c.author_id FROM comment c JOIN issue i ON i.id=c.issue_id AND i.workspace_id=c.workspace_id
- LEFT JOIN issue_question mapped ON mapped.workspace_id=c.workspace_id AND mapped.issue_id=c.issue_id AND mapped.comment_id=c.id
- WHERE c.workspace_id=$1 AND ((coalesce(mapped.kind,'agent')='agent') OR
- (mapped.kind='coordinator' AND mapped.actor_id=$2 AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=c.issue_id AND a.id=mapped.authorization_id AND a.revision=mapped.subject_revision AND a.demand_id IS NULL AND a.active)))
- AND coalesce(mapped.status,'open')='open' AND i.status NOT IN ('done','closed','cancelled') AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL AND c.author_type='agent'
- UNION ALL
- SELECT i.id,i.project_id,CASE WHEN d.status='awaiting_user' AND d.state->>'question_id'<>''
-   THEN d.state->>'question_id'
-   ELSE concat('manual-',d.run_id,'-',coalesce(d.state#>>'{manual,round}','0'),'-',d.state#>>'{manual,stage}') END,NULL::uuid
- FROM demand_workspace d JOIN issue i ON i.id=d.issue_id AND i.workspace_id=d.workspace_id
- WHERE d.workspace_id=$1 AND d.actor_id=$2 AND i.status NOT IN ('done','closed','cancelled') AND d.state->'ui_session' IS NULL AND (d.status<>'deferred' OR d.state->>'authorization_id' IS NULL) AND (
- (NOT EXISTS(SELECT FROM issue_question q WHERE q.workspace_id=$1 AND q.demand_id=d.id AND q.question_id=d.state->>'question_id' AND q.delivery<>'sent') AND
-   (d.status='awaiting_user' AND d.state->>'question_id'<>'')) OR
-   (d.status IN ('awaiting_user','verifying','deferred') AND d.run_id IS NOT NULL
-    AND d.state#>>'{manual,recorded}' IS DISTINCT FROM 'true' AND d.state#>>'{manual,stage}' IN ('choice','environment','paused','path','report','deferred'))
- )
- UNION SELECT i.id,i.project_id,q.question_id,NULL::uuid FROM issue_question q
- JOIN issue i ON i.id=q.issue_id AND i.workspace_id=q.workspace_id
- WHERE q.workspace_id=$1 AND q.actor_id=$2 AND EXISTS(SELECT FROM comment c WHERE c.workspace_id=$1 AND c.issue_id=q.issue_id AND c.id=q.comment_id AND c.deleted_at IS NULL)
- AND (q.kind IN ('blocked','ui') AND EXISTS(SELECT FROM demand_workspace d WHERE d.workspace_id=$1 AND d.issue_id=q.issue_id AND d.id=q.demand_id AND d.run_id=q.run_id AND d.revision=q.subject_revision AND d.project_id=i.project_id AND d.actor_id=$2)
- OR q.kind='binding' AND EXISTS(SELECT FROM development_request a WHERE a.workspace_id=$1 AND a.issue_id=q.issue_id AND a.id=q.authorization_id AND a.active AND a.revision=q.subject_revision AND a.demand_id IS NULL)) AND q.status='open' AND q.delivery='sent' AND i.status NOT IN ('done','closed','cancelled')
- ORDER BY target
- `, ws, parseUUID(user))
-	if err != nil {
-		writeError(w, 500, "cannot load questions")
-		return
-	}
-	type item struct {
-		Issue   pgtype.UUID
-		Project pgtype.UUID
-		ID      string
-		Agent   pgtype.UUID
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[item])
-	if err != nil {
-		writeError(w, 500, "cannot read questions")
-		return
-	}
-	result := map[string][]string{}
-	for _, v := range items {
-		if !hidden.CanSeeProject(v.Project) {
-			continue
-		}
-		prefix := "demand-question-"
-		if v.Agent.Valid {
-			a, e := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: v.Agent, WorkspaceID: ws})
-			if e != nil || a.ArchivedAt.Valid || !a.RuntimeID.Valid || !h.canInvokeAgent(r.Context(), a, "member", user, user, workspace) {
-				continue
-			}
-			prefix = "comment-"
-		}
-		key := uuidToString(v.Issue)
-		result[key] = append(result[key], prefix+v.ID)
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
 // An answered timestamp without an answer comment closes the ordinary question.
 func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
@@ -593,15 +531,6 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 	}
 	if question.Question == nil {
 		writeError(w, http.StatusBadRequest, "comment is not a question")
-		return
-	}
-	var ordinary bool
-	if err := h.DB.QueryRow(r.Context(), `SELECT NOT EXISTS(SELECT FROM issue_question WHERE workspace_id=$1 AND issue_id=$2 AND comment_id=$3 AND kind<>'agent')`, wsUUID, issue.ID, question.ID).Scan(&ordinary); err != nil {
-		writeError(w, 500, "cannot verify question")
-		return
-	}
-	if !ordinary {
-		writeError(w, 403, "not an ordinary question")
 		return
 	}
 	if question.QuestionAnsweredAt.Valid {
